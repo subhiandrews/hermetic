@@ -27,6 +27,13 @@ from hermetic.redact import (
 from hermetic.report.curl import build_curl
 
 MAX_MESSAGE_CHARS = 4000
+# A mount of None sends a request over the client's own transport, which replaces the proxy
+# httpx would build from HTTP_PROXY, HTTPS_PROXY or ALL_PROXY for that pattern.
+_NO_PROXY: dict[str, httpx.BaseTransport | None] = {
+    "http://": None,
+    "https://": None,
+    "all://": None,
+}
 
 
 class OriginError(Exception):
@@ -199,8 +206,10 @@ class HermeticPlugin:
             timeout=self._timeout,
             follow_redirects=False,
             # With a credential, ignore proxy variables: a proxy on the way would see it in
-            # clear on an http:// target. Without one, a proxy that reaches the target works.
-            trust_env=not self._auth.secrets,
+            # clear on an http:// target. The rest of what the environment sets (a CA bundle,
+            # netrc) stays, which trust_env=False would drop. Without a credential, a proxy
+            # that reaches the target works as before.
+            mounts=_NO_PROXY if self._auth.secrets else None,
             # Identity keeps bodies readable and bounded, so credentials in them can be
             # collected and masked; a compressed body is never decoded by the hook. The run's
             # credentials ride on every request, and the origin check above keeps them from
