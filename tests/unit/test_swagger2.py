@@ -11,7 +11,8 @@ import yaml
 import hermetic.ingest as ingest_module
 import hermetic.ingest.swagger2 as swagger2_module
 from hermetic.ingest import IngestError, ingest
-from hermetic.ingest.openapi import validate_spec, validate_swagger2
+from hermetic.ingest.models import OAuthFlow, SecurityScheme
+from hermetic.ingest.openapi import build_operations_and_schemes, validate_spec, validate_swagger2
 from hermetic.ingest.swagger2 import upgrade
 
 OK = {"200": {"description": "ok"}}
@@ -390,6 +391,28 @@ def test_named_responses_become_component_responses() -> None:
 
 
 # --- security --------------------------------------------------------------------------------
+
+
+def test_converted_scheme_definitions_reach_the_model_as_they_do_from_3x() -> None:
+    out = converted(
+        {},
+        securityDefinitions={
+            "pw": {
+                "type": "oauth2",
+                "flow": "password",
+                "tokenUrl": TOKEN_URL,
+                "scopes": {"r": "x"},
+            },
+            "app": {"type": "oauth2", "flow": "application", "tokenUrl": TOKEN_URL, "scopes": {}},
+            "basic": {"type": "basic"},
+            "key": {"type": "apiKey", "name": "k", "in": "query"},
+        },
+    )
+    got = build_operations_and_schemes(out)[1]
+    assert got["pw"].flows == {"password": OAuthFlow(token_url=TOKEN_URL, scopes={"r": "x"})}
+    assert got["app"].flows == {"clientCredentials": OAuthFlow(token_url=TOKEN_URL)}
+    assert got["basic"] == SecurityScheme(type="http", scheme="basic")
+    assert got["key"] == SecurityScheme(type="apiKey", name="k", location="query")
 
 
 def test_security_schemes_are_converted() -> None:

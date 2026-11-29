@@ -11,8 +11,9 @@ import yaml
 import hermetic.ingest as ingest_module
 from hermetic.ingest import IngestError, ingest
 from hermetic.ingest import openapi as openapi_module
+from hermetic.ingest.models import OAuthFlow, Operation, SecurityScheme
 from hermetic.ingest.openapi import (
-    build_operations,
+    build_operations_and_schemes,
     canonical_hash,
     deref,
     load_spec_file,
@@ -25,6 +26,14 @@ OK = {"200": {"description": "ok"}}
 
 def make_spec(paths: dict[str, Any], **extra: Any) -> dict[str, Any]:
     return {"openapi": "3.0.3", "info": {"title": "T", "version": "1"}, "paths": paths, **extra}
+
+
+def build_operations(spec: dict[str, Any]) -> list[Operation]:
+    return build_operations_and_schemes(spec)[0]
+
+
+def schemes_of(spec: dict[str, Any]) -> dict[str, SecurityScheme]:
+    return build_operations_and_schemes(spec)[1]
 
 
 def fragment_hashes(spec: dict[str, Any]) -> dict[str, str]:
@@ -238,6 +247,112 @@ def test_optional_parameter_without_schema() -> None:
     )
     (param,) = build_operations(spec)[0].parameters
     assert (param.required, param.json_schema) == (False, {})
+
+
+def test_petstore_security_schemes_keep_what_an_oauth2_and_an_api_key_scheme_define() -> None:
+    schemes = ingest(PETSTORE).security_schemes
+    assert schemes["api_key"] == SecurityScheme(type="apiKey", name="api_key", location="header")
+    oauth = schemes["petstore_auth"]
+    assert oauth.type == "oauth2" and list(oauth.flows) == ["implicit"]
+    flow = oauth.flows["implicit"]
+    assert flow.authorization_url == "https://petstore3.swagger.io/oauth/authorize"
+    assert flow.token_url is None
+    assert flow.scopes == {
+        "write:pets": "modify pets in your account",
+        "read:pets": "read your pets",
+    }
+
+
+def test_each_scheme_type_keeps_what_the_standard_defines_for_it() -> None:
+    spec = make_spec(
+        {},
+        components={
+            "securitySchemes": {
+                "pw": {
+                    "type": "oauth2",
+                    "description": "free text is not kept",
+                    "flows": {
+                        "password": {
+                            "tokenUrl": "/token",
+                            "refreshUrl": "/r",
+                            "scopes": {"a": "x"},
+                        },
+                        "clientCredentials": {"tokenUrl": "https://idp.example/t", "scopes": {}},
+                    },
+                },
+                "bearer": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+                "oidc": {"type": "openIdConnect", "openIdConnectUrl": "https://idp.example/oidc"},
+                "mtls": {"type": "mutualTLS"},
+                "cookie": {"type": "apiKey", "name": "sid", "in": "cookie"},
+            }
+        },
+    )
+    got = schemes_of(spec)
+    assert set(got) == {"pw", "bearer", "oidc", "mtls", "cookie"}
+    assert got["pw"].flows == {
+        "password": OAuthFlow(token_url="/token", refresh_url="/r", scopes={"a": "x"}),
+        "clientCredentials": OAuthFlow(token_url="https://idp.example/t"),
+    }
+    assert got["bearer"] == SecurityScheme(type="http", scheme="bearer", bearer_format="JWT")
+    assert got["oidc"].open_id_connect_url == "https://idp.example/oidc"
+    assert got["mtls"] == SecurityScheme(type="mutualTLS")
+    assert (got["cookie"].name, got["cookie"].location) == ("sid", "cookie")
+    assert "free text" not in got["pw"].model_dump_json()
+
+
+def test_a_spec_without_security_schemes_has_none() -> None:
+    assert schemes_of(make_spec({})) == {}
+
+
+def test_a_scheme_given_by_reference_is_resolved() -> None:
+    spec = make_spec(
+        {},
+        components={
+            "securitySchemes": {
+                "alias": {"$ref": "#/components/securitySchemes/real"},
+                "real": {"type": "http", "scheme": "bearer"},
+            }
+        },
+    )
+    got = schemes_of(spec)
+    assert got["alias"] == got["real"] == SecurityScheme(type="http", scheme="bearer")
+
+
+def test_a_malformed_scheme_is_left_out_and_never_an_error() -> None:
+    odd_flows = {
+        "password": "not an object",
+        "implicit": {"scopes": ["a"], "tokenUrl": 3},
+        "clientCredentials": {"scopes": {"a": 1, "c": "kept"}},
+    }
+    spec = make_spec(
+        {},
+        components={
+            "securitySchemes": {
+                "ok": {"type": "http", "scheme": "basic"},
+                "not-an-object": 5,
+                "no-type": {"scheme": "basic"},
+                "odd-type": {"type": 7},
+                "wrong-kinds": {
+                    "type": "apiKey",
+                    "name": 5,
+                    "in": ["header"],
+                    "scheme": {},
+                    "bearerFormat": 1,
+                    "openIdConnectUrl": 2,
+                },
+                "odd-flows": {"type": "oauth2", "flows": odd_flows},
+                "flows-not-an-object": {"type": "oauth2", "flows": []},
+            }
+        },
+    )
+    got = schemes_of(spec)
+    assert set(got) == {"ok", "wrong-kinds", "odd-flows", "flows-not-an-object"}
+    assert got["wrong-kinds"] == SecurityScheme(type="apiKey")
+    assert got["flows-not-an-object"].flows == {}
+    assert got["odd-flows"].flows == {
+        "implicit": OAuthFlow(),
+        "clientCredentials": OAuthFlow(scopes={"c": "kept"}),
+    }
 
 
 def test_security_defaults_and_overrides() -> None:
@@ -656,7 +771,23 @@ def test_model_construction_failures_become_ingest_errors(
 ) -> None:
     path = tmp_path / "api.json"
     path.write_text(json.dumps(make_spec({"/a": {"get": {"responses": OK}}})))
-    monkeypatch.setattr(ingest_module, "build_operations", lambda spec: [object()])
+    monkeypatch.setattr(
+        ingest_module, "build_operations_and_schemes", lambda spec: ([object()], {})
+    )
+    with pytest.raises(IngestError, match="does not fit the service model"):
+        ingest(path)
+
+
+def test_an_operation_the_model_rejects_becomes_an_ingest_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "api.json"
+    path.write_text(json.dumps(make_spec({"/a": {"get": {"responses": OK}}})))
+
+    def reject(spec: Any) -> Any:
+        return Operation.model_validate({})  # raises a ValidationError, as a bad operation would
+
+    monkeypatch.setattr(ingest_module, "build_operations_and_schemes", reject)
     with pytest.raises(IngestError, match="does not fit the service model"):
         ingest(path)
 

@@ -290,6 +290,20 @@ def test_ingest_prints_service_model_json(tmp_path: Path) -> None:
     model = json.loads(result.stdout)
     assert model["title"].startswith("Swagger Petstore")
     assert [d["path"] for d in model["docs"]] == ["design.md"]
+    # the schemes an operation's `security` names are shown with what the spec defines for them
+    assert model["security_schemes"]["api_key"] == {
+        "type": "apiKey",
+        "name": "api_key",
+        "location": "header",
+        "scheme": None,
+        "bearer_format": None,
+        "flows": {},
+        "open_id_connect_url": None,
+    }
+    assert model["security_schemes"]["petstore_auth"]["flows"]["implicit"]["scopes"] == {
+        "write:pets": "modify pets in your account",
+        "read:pets": "read your pets",
+    }
 
 
 def test_ingest_reports_errors_and_exits_nonzero(tmp_path: Path) -> None:

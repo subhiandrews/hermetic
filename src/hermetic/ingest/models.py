@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 Json = dict[str, Any]
 # JSON schemas in the model have their local `$ref`s inlined. The one exception is recursion:
@@ -74,6 +74,34 @@ class DocFile(_Frozen):
     text: str
 
 
+class OAuthFlow(_Frozen):
+    """One OAuth2 flow of a security scheme, with the URLs and scopes the spec gives it."""
+
+    token_url: str | None = None
+    authorization_url: str | None = None
+    refresh_url: str | None = None
+    scopes: dict[str, str] = Field(default_factory=dict)  # scope -> what it allows
+
+
+class SecurityScheme(_Frozen):
+    """What the spec says about one security scheme, by the names the spec itself uses.
+
+    It holds what a later stage needs to act on a scheme, as the standard defines it, and not
+    the scheme's own description (free text; the description of each scope is kept). Each
+    field is read as the spec wrote it, whatever the `type`, and is None (or empty) when the
+    spec does not give it or gives it in the wrong form; a later stage reads only the fields
+    that belong to the `type`.
+    """
+
+    type: str  # apiKey, http, oauth2, openIdConnect or mutualTLS; others are kept as written
+    name: str | None = None  # apiKey: the header, query parameter or cookie
+    location: str | None = None  # apiKey: "header", "query" or "cookie" (the spec's `in`)
+    scheme: str | None = None  # http: "basic", "bearer", ...
+    bearer_format: str | None = None
+    flows: dict[str, OAuthFlow] = Field(default_factory=dict)  # oauth2: "password", ...
+    open_id_connect_url: str | None = None
+
+
 class ServiceModel(_Frozen):
     title: str
     version: str
@@ -82,3 +110,6 @@ class ServiceModel(_Frozen):
     operations: list[Operation]
     docs: list[DocFile]
     spec_hash: str
+    # The spec's security schemes by name, as `components.securitySchemes` (a Swagger 2.0
+    # `securityDefinitions` is converted). An operation's `security` names them.
+    security_schemes: dict[str, SecurityScheme] = Field(default_factory=dict)

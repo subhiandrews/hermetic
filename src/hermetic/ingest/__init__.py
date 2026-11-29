@@ -10,7 +10,7 @@ from hermetic.ingest.docs import load_docs
 from hermetic.ingest.errors import IngestError
 from hermetic.ingest.models import ServiceModel
 from hermetic.ingest.openapi import (
-    build_operations,
+    build_operations_and_schemes,
     canonical_hash,
     load_spec_file,
     validate_spec,
@@ -35,15 +35,17 @@ def ingest(spec_path: Path, docs_dir: Path | None = None) -> ServiceModel:
                 f"cannot convert the Swagger 2.0 document ({type(exc).__name__}: {exc})"
             ) from exc
     validate_spec(spec)
-    try:
+    try:  # the operation models can reject a valid spec too, so the builder is inside it
+        operations, security_schemes = build_operations_and_schemes(spec)
         return ServiceModel(
             title=spec["info"]["title"],
             version=spec["info"]["version"],
             openapi_version=spec["openapi"],
             servers=[server["url"] for server in spec.get("servers", [])],
-            operations=build_operations(spec),
+            operations=operations,
             docs=load_docs(docs_dir) if docs_dir is not None else [],
             spec_hash=canonical_hash(spec),
+            security_schemes=security_schemes,
         )
     except ValidationError as exc:  # backstop: a valid spec shape the model does not hold
         raise IngestError(f"the spec does not fit the service model: {exc}") from exc
