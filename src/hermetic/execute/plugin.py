@@ -202,7 +202,8 @@ class HermeticPlugin:
         Both fixtures share one recording per test, so a test that uses both has its requests
         in the order it made them, and everything is masked with the run's credentials.
         """
-        self._auth.ensure()  # a token that is about to expire is replaced before the test starts
+        if not anonymous:  # an anonymous client sends no token, so it needs no login either
+            self._auth.ensure()  # a token about to expire is replaced before the test starts
         recording = self._recordings.setdefault(
             request.node.nodeid, _Recording(self._allowed, self._auth.all_secrets())
         )

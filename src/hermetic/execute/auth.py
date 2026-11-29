@@ -315,6 +315,9 @@ def _token_endpoint(model: ServiceModel, flow: str, picked: str | None) -> tuple
 
 def _read_capped(response: httpx.Response) -> bytes:
     """The reply body, refused above a size: a token endpoint's reply is small."""
+    # Reading decodes a compressed body, so its size would not be bounded by the cap below.
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        raise AuthError("the login reply is compressed, and Hermetic asked for it not to be")
     chunks: list[bytes] = []
     size = 0
     for chunk in response.iter_bytes():
@@ -390,6 +393,10 @@ def _read(variable: str, environ: Mapping[str, str], *, ascii_only: bool = False
             f"environment variable {variable} holds a character outside ASCII, "
             "which a header cannot carry"
         )
+    try:
+        value.encode()
+    except UnicodeEncodeError:  # a lone surrogate: the shell held bytes that are not text
+        raise AuthError(f"environment variable {variable} does not hold valid text") from None
     if value != value.strip() or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise AuthError(f"environment variable {variable} holds a line break or spaces at its ends")
     if len(value) < MIN_MASKED_LENGTH:

@@ -124,6 +124,8 @@ class _Handler(BaseHTTPRequestHandler):
         TOKEN_CALLS.append({"path": path, "form": form, "authorization": authorization})
         if path == "/token-redirect":
             self._raw(302, b"", {"Location": "http://elsewhere.invalid/token"})
+        elif path == "/token-gzip":  # a reply that ignores `Accept-Encoding: identity`
+            self._raw(200, gzip.compress(b"{}"), {"Content-Encoding": "gzip"})
         elif path in TOKEN_FIXED:
             self._raw(*TOKEN_FIXED[path])
         elif form.get("grant_type") == "password":

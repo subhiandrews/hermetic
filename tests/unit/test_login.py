@@ -277,6 +277,7 @@ def test_a_client_id_with_a_colon_is_refused(server: str, tmp_path: Path) -> Non
         ("/token-bad-token", "the access token cannot be sent in a header or hidden in reports"),
         ("/token-short-token", "the access token cannot be sent in a header or hidden in reports"),
         ("/token-huge", "the login reply is larger than 64 KiB"),
+        ("/token-gzip", "the login reply is compressed, and Hermetic asked for it not to be"),
     ],
 )
 def test_a_login_that_goes_wrong_is_one_clear_error_that_shows_no_body_or_secret(
@@ -413,6 +414,45 @@ def test_tests_carry_the_token_and_it_is_hidden_in_what_is_recorded(
     assert results[0].exchanges[0].request_headers["authorization"] == REDACTED
     everything = "".join(r.model_dump_json() for r in results)
     assert "tok-" not in everything and GOOD_PASSWORD not in everything
+
+
+def test_an_anonymous_test_never_starts_a_login(server: str, tmp_path: Path) -> None:
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "test_api.py").write_text(
+        "def test_a(hermetic_anonymous):\n"
+        "    assert hermetic_anonymous.get('/whoami').status_code == 200\n"
+    )
+    auth = login(
+        ["oauth2-password=A_USER:A_PASS"],
+        tmp_path,
+        server,
+        schemes={"pw": password("/token-short")},  # always due, so a fixture would log in
+    )
+    assert len(TOKEN_CALLS) == 1
+    results = execute_suite(suite, server, auth=auth)
+    assert [r.status for r in results] == ["passed"]
+    assert len(TOKEN_CALLS) == 1
+
+
+@pytest.mark.parametrize("value", ["secret-" + chr(0xDCFF) * 3, chr(0xDCFF) + "ok-value-1"])
+def test_a_credential_that_is_not_valid_text_is_refused_before_anything_is_sent(
+    server: str, tmp_path: Path, value: str
+) -> None:
+    for values in (["oauth2-password=A_USER:A_PASS"], ["oauth2-client=C_ID:C_SECRET"]):
+        env = {**ENV, "A_PASS": value, "C_SECRET": value}
+        with pytest.raises(AuthError) as caught:
+            login(
+                values,
+                tmp_path,
+                server,
+                schemes={"pw": password(), "machine": client()},
+                environ=env,
+            )
+        assert str(caught.value).endswith("does not hold valid text")
+    with pytest.raises(AuthError, match="does not hold valid text"):  # a fixed credential too
+        resolve_auth(["query:k=A_PASS"], no_auth=False, model=None, environ={"A_PASS": value})
+    assert TOKEN_CALLS == []
 
 
 def run_args(server: str, tmp_path: Path, spec: Path, *extra: str) -> list[str]:
