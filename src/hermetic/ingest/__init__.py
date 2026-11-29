@@ -35,8 +35,8 @@ def ingest(spec_path: Path, docs_dir: Path | None = None) -> ServiceModel:
                 f"cannot convert the Swagger 2.0 document ({type(exc).__name__}: {exc})"
             ) from exc
     validate_spec(spec)
-    operations, security_schemes = build_operations_and_schemes(spec)
-    try:
+    try:  # the operation models can reject a valid spec too, so the builder is inside it
+        operations, security_schemes = build_operations_and_schemes(spec)
         return ServiceModel(
             title=spec["info"]["title"],
             version=spec["info"]["version"],

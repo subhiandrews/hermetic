@@ -11,7 +11,7 @@ import yaml
 import hermetic.ingest as ingest_module
 from hermetic.ingest import IngestError, ingest
 from hermetic.ingest import openapi as openapi_module
-from hermetic.ingest.models import OAuthFlow, SecurityScheme
+from hermetic.ingest.models import OAuthFlow, Operation, SecurityScheme
 from hermetic.ingest.openapi import (
     build_operations,
     build_operations_and_schemes,
@@ -771,6 +771,20 @@ def test_model_construction_failures_become_ingest_errors(
     monkeypatch.setattr(
         ingest_module, "build_operations_and_schemes", lambda spec: ([object()], {})
     )
+    with pytest.raises(IngestError, match="does not fit the service model"):
+        ingest(path)
+
+
+def test_an_operation_the_model_rejects_becomes_an_ingest_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "api.json"
+    path.write_text(json.dumps(make_spec({"/a": {"get": {"responses": OK}}})))
+
+    def reject(spec: Any) -> Any:
+        return Operation.model_validate({})  # raises a ValidationError, as a bad operation would
+
+    monkeypatch.setattr(ingest_module, "build_operations_and_schemes", reject)
     with pytest.raises(IngestError, match="does not fit the service model"):
         ingest(path)
 
