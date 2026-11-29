@@ -21,7 +21,15 @@ from referencing.exceptions import Unresolvable
 from yaml.nodes import MappingNode
 
 from hermetic.ingest.errors import IngestError
-from hermetic.ingest.models import Json, Operation, Parameter, RequestBody, Response
+from hermetic.ingest.models import (
+    Json,
+    OAuthFlow,
+    Operation,
+    Parameter,
+    RequestBody,
+    Response,
+    SecurityScheme,
+)
 
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
@@ -380,13 +388,70 @@ def _security_schemes(digests: dict[str, str], security: list[dict[str, list[str
     return {name: digests[name] for name in names if name in digests}
 
 
+def _text(value: object) -> str | None:
+    """A string from the spec, or None: a malformed field is left out, not an error."""
+    return value if isinstance(value, str) else None
+
+
+def _flow(raw: Json) -> OAuthFlow:
+    scopes = raw.get("scopes")
+    return OAuthFlow(
+        token_url=_text(raw.get("tokenUrl")),
+        authorization_url=_text(raw.get("authorizationUrl")),
+        refresh_url=_text(raw.get("refreshUrl")),
+        scopes={
+            key: value
+            for key, value in (scopes.items() if isinstance(scopes, dict) else ())
+            if isinstance(value, str)  # keys are strings: the loader converts them
+        },
+    )
+
+
+def _scheme_models(resolved: Json) -> dict[str, SecurityScheme]:
+    """The spec's security schemes by name, for a later stage that has to act on one.
+
+    Only what the standard defines for each type, and not a scheme's own description. Tolerant: a
+    scheme that is not an object with a string `type`, or a field of the wrong kind, is left
+    out, because a spec that ingested before must still ingest.
+    """
+    found: dict[str, SecurityScheme] = {}
+    for name, raw in resolved.items():
+        kind = raw.get("type") if isinstance(raw, dict) else None
+        if not isinstance(kind, str):
+            continue
+        flows = raw.get("flows")
+        found[str(name)] = SecurityScheme(
+            type=kind,
+            name=_text(raw.get("name")),
+            location=_text(raw.get("in")),
+            scheme=_text(raw.get("scheme")),
+            bearer_format=_text(raw.get("bearerFormat")),
+            flows={
+                str(flow): _flow(body)
+                for flow, body in (flows.items() if isinstance(flows, dict) else ())
+                if isinstance(body, dict)
+            },
+            open_id_connect_url=_text(raw.get("openIdConnectUrl")),
+        )
+    return found
+
+
+def build_operations_and_schemes(spec: Json) -> tuple[list[Operation], dict[str, SecurityScheme]]:
+    """The operations and the security schemes, the schemes resolved once under one budget."""
+    total = Budget(MAX_TOTAL_EXPANDED_NODES, "document after inlining references")
+    resolved = _resolve_security_schemes(spec, total)
+    return _operations(spec, total, resolved), _scheme_models(resolved)
+
+
 def build_operations(spec: Json) -> list[Operation]:
     """One Operation per path+method, in document order, with references resolved."""
+    return build_operations_and_schemes(spec)[0]
+
+
+def _operations(spec: Json, total: Budget, schemes: Json) -> list[Operation]:
     operations: list[Operation] = []
     seen_ids: set[str] = set()
     default_security = spec.get("security", [])
-    total = Budget(MAX_TOTAL_EXPANDED_NODES, "document after inlining references")
-    schemes = _resolve_security_schemes(spec, total)
     scheme_digests = {name: canonical_hash(definition) for name, definition in schemes.items()}
     for path, raw_item in spec.get("paths", {}).items():
         if not path.startswith("/"):
