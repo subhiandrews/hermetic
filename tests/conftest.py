@@ -2,16 +2,37 @@
 
 from __future__ import annotations
 
+import base64
 import gzip
 import json
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from tests.fake_admin import FakeAdmin
+
+GOOD_USER, GOOD_PASSWORD = "good-user", "good-pass-1"
+GOOD_CLIENT, GOOD_SECRET = "client-id-1", "client-secret-1"
+TOKEN_CALLS: list[dict[str, Any]] = []  # what each request to a token endpoint carried
+TOKEN_STATE = {"issued": 0}  # how many tokens the endpoint has given this test
+TOKEN_LIFETIMES = {"/token": 3600, "/token-short": 10}  # seconds; others give none
+TOKEN_FIXED: dict[str, tuple[int, bytes]] = {
+    "/token-refused": (400, b'{"detail": "bad"}'),
+    "/token-weird-error": (400, b'{"error": "<script>"}'),
+    "/token-boom": (500, b"oops"),
+    "/token-not-json": (200, b"nope"),
+    "/token-not-object": (200, b"[1]"),
+    "/token-no-token": (200, b'{"token_type": "bearer"}'),
+    "/token-bad-type": (200, b'{"access_token": "tok-9999-abcd", "token_type": "mac"}'),
+    "/token-bad-token": (200, b'{"access_token": "has space", "token_type": "bearer"}'),
+    "/token-short-token": (200, b'{"access_token": "abc", "token_type": "bearer"}'),
+    "/token-huge": (200, b" " * (70 * 1024)),
+    "/token-deep": (200, b"[" * 60_000),
+}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -87,7 +108,49 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._reply(200, {"ok": True})
 
+    def _raw(self, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
+        self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _token(self, path: str) -> None:
+        """An OAuth2 token endpoint: `/token` and its variants, each a way a real one answers."""
+        length = int(self.headers.get("Content-Length", "0"))
+        form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode()).items()}
+        authorization = self.headers.get("Authorization")
+        TOKEN_CALLS.append({"path": path, "form": form, "authorization": authorization})
+        if path == "/token-redirect":
+            self._raw(302, b"", {"Location": "http://elsewhere.invalid/token"})
+        elif path in TOKEN_FIXED:
+            self._raw(*TOKEN_FIXED[path])
+        elif form.get("grant_type") == "password":
+            granted = (form.get("username"), form.get("password")) == (GOOD_USER, GOOD_PASSWORD)
+            self._granted(path, granted, 400)
+        else:
+            basic = base64.b64encode(f"{GOOD_CLIENT}:{GOOD_SECRET}".encode()).decode()
+            self._granted(path, authorization == f"Basic {basic}", 401)
+
+    def _granted(self, path: str, granted: bool, refusal: int) -> None:
+        if not granted:
+            self._reply(refusal, {"error": "invalid_grant"})
+            return
+        TOKEN_STATE["issued"] += 1
+        reply: dict[str, Any] = {
+            "access_token": f"tok-{TOKEN_STATE['issued']:04d}-abcd",
+            "token_type": "Bearer",
+        }
+        if path in TOKEN_LIFETIMES:
+            reply["expires_in"] = TOKEN_LIFETIMES[path]
+        self._reply(200, reply)
+
     def do_POST(self) -> None:
+        path = urlsplit(self.path).path
+        if path.startswith("/token"):
+            self._token(path)
+            return
         length = int(self.headers.get("Content-Length", "0"))
         self._reply(201, {"received": json.loads(self.rfile.read(length) or b"null")})
 
@@ -109,6 +172,8 @@ def mock_admin() -> Iterator[FakeAdmin]:
 @pytest.fixture
 def server() -> Iterator[str]:
     """A tiny local HTTP service; yields its base URL."""
+    TOKEN_CALLS.clear()
+    TOKEN_STATE["issued"] = 0
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()

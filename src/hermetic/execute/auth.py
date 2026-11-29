@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urljoin
+
+import httpx
 
 from hermetic.history.models import AuthScheme, AuthUse
 from hermetic.ingest import ServiceModel
+from hermetic.net import is_header_token, origin_of
 from hermetic.redact import MIN_MASKED_LENGTH
 
 # Capitals only, so that a secret pasted by mistake in place of a variable name (a token with
@@ -18,15 +23,94 @@ from hermetic.redact import MIN_MASKED_LENGTH
 _VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]{0,63}\Z")
 _HEADER = re.compile(r"[A-Za-z0-9-]{1,100}\Z")
 _PARAMETER = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
+_SCHEME_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
+_SCOPE = re.compile(r"[A-Za-z0-9:._/-]{1,100}\Z")
+_SCOPE_NEEDS_LOGIN = "--scope needs an --auth oauth2-password or oauth2-client login"
+_ERROR_CODE = re.compile(r"[a-z_]{1,40}\Z")  # an RFC 6749 error code, safe to show
 
 FORMS = (
-    "--auth expects bearer=VAR, basic=USER_VAR:PASS_VAR, header:NAME=VAR or query:NAME=VAR, "
-    "where VAR names an environment variable in capitals, for example HERMETIC_TOKEN"
+    "--auth expects bearer=VAR, basic=USER_VAR:PASS_VAR, header:NAME=VAR, query:NAME=VAR, "
+    "oauth2-password=USER_VAR:PASS_VAR or oauth2-client=ID_VAR:SECRET_VAR (add @SCHEME after "
+    "oauth2-password or oauth2-client to name one of several schemes), where VAR names an "
+    "environment variable in capitals, for example HERMETIC_TOKEN"
 )
+
+# The OAuth2 flows a run can log in with, by the `--auth` form that asks for each: the two
+# that need no person (RFC 6749 sections 4.3 and 4.4).
+_LOGIN_FLOWS: dict[str, tuple[AuthScheme, str]] = {
+    "oauth2-password": ("oauth2-password", "password"),
+    "oauth2-client": ("oauth2-client", "clientCredentials"),
+}
+REFRESH_MARGIN = 30.0  # seconds before expiry at which a token is replaced
+MAX_EXPIRES = 10_000_000.0  # seconds; a longer lifetime is the same as one that never ends
+MAX_LOGIN_BYTES = 64 * 1024
+
+# A mount of None sends a request over the client's own transport, which replaces the proxy
+# httpx would build from HTTP_PROXY, HTTPS_PROXY or ALL_PROXY for that pattern.
+NO_PROXY: dict[str, httpx.BaseTransport | None] = {
+    "http://": None,
+    "https://": None,
+    "all://": None,
+}
 
 
 class AuthError(Exception):
     """The credentials could not be set up. Messages never hold a credential value."""
+
+
+class Login:
+    """A bearer token from an OAuth2 token endpoint, replaced shortly before it expires.
+
+    The request carries the person's credentials, so it goes the way a credentialed test
+    request does: no redirect, no proxy from the environment.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        form: dict[str, str],
+        basic: tuple[str, str] | None,
+        timeout: float,
+        secrets: frozenset[str],
+    ) -> None:
+        self._url = url
+        self._form = form
+        self._basic = basic
+        self._timeout = timeout
+        self._token = ""
+        self._expires_at: float | None = None
+        self.secrets: set[str] = set(secrets)  # what was sent, and every token received
+
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self._token}"} if self._token else {}
+
+    def ensure(self) -> None:
+        """Log in if there is no token yet or it is about to expire."""
+        due = self._expires_at is not None and time.monotonic() >= self._expires_at - REFRESH_MARGIN
+        if not self._token or due:
+            self._login()
+
+    def _login(self) -> None:
+        try:
+            with (
+                httpx.Client(
+                    timeout=self._timeout,
+                    follow_redirects=False,
+                    mounts=NO_PROXY,
+                    headers={"Accept": "application/json", "Accept-Encoding": "identity"},
+                ) as client,
+                client.stream("POST", self._url, data=self._form, auth=self._basic) as response,
+            ):
+                status = response.status_code
+                body = _read_capped(response)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL is not an HTTPError
+            raise AuthError(f"the login request failed ({type(exc).__name__})") from exc
+        if status != 200:
+            raise AuthError(f"the login was refused with status {status}{_error_code(body)}")
+        token, lifetime = _token_from(body)
+        self._token = token
+        self.secrets.add(token)
+        self._expires_at = None if lifetime is None else time.monotonic() + lifetime
 
 
 @dataclass(frozen=True)
@@ -37,6 +121,20 @@ class Auth:
     params: dict[str, str]
     secrets: frozenset[str]
     uses: tuple[AuthUse, ...]
+    login: Login | None = None  # a token that is fetched, and fetched again when it runs out
+
+    def request_headers(self) -> dict[str, str]:
+        """The headers every request carries: the fixed ones and the login's current token."""
+        return {**self.headers, **(self.login.headers() if self.login else {})}
+
+    def all_secrets(self) -> frozenset[str]:
+        """Every value to hide, the tokens received so far included."""
+        return self.secrets | (frozenset(self.login.secrets) if self.login else frozenset())
+
+    def ensure(self) -> None:
+        """Replace a token that is about to expire."""
+        if self.login is not None:
+            self.login.ensure()
 
 
 def parse_auth(values: Sequence[str], environ: Mapping[str, str]) -> Auth:
@@ -93,18 +191,34 @@ def resolve_auth(
     no_auth: bool,
     model: ServiceModel | None,
     environ: Mapping[str, str] | None = None,
+    target: str | None = None,
+    timeout: float = 30.0,
+    scopes: Sequence[str] = (),
 ) -> Auth | None:
     """The credentials for a run, or None when it runs without any on purpose.
 
     A spec with protected operations and no choice made is refused: a skipped or refused test
-    must not pass as an authenticated result, least of all in a pipeline nobody watches.
+    must not pass as an authenticated result, least of all in a pipeline nobody watches. An
+    OAuth2 login is done here, once, so a refused one stops the run before any test or any
+    paid step.
     """
     if no_auth and values:
         raise AuthError("--auth and --no-auth cannot be used together")
     if no_auth:
+        if scopes:
+            raise AuthError(_SCOPE_NEEDS_LOGIN)
         return None
     if values:
-        return parse_auth(values, os.environ if environ is None else environ)
+        env = os.environ if environ is None else environ
+        logins = [v for v in values if v.partition("=")[0].startswith("oauth2-")]
+        fixed = parse_auth([v for v in values if v not in logins], env)
+        if not logins:
+            if scopes:
+                raise AuthError(_SCOPE_NEEDS_LOGIN)
+            return fixed
+        return _with_login(fixed, logins, env, model, target, timeout, scopes)
+    if scopes:
+        raise AuthError(_SCOPE_NEEDS_LOGIN)
     protected = protected_operations(model) if model is not None else []
     if protected:
         raise AuthError(
@@ -112,6 +226,135 @@ def resolve_auth(
             f"given. {FORMS}; or pass --no-auth to run without credentials"
         )
     return None
+
+
+def _with_login(
+    fixed: Auth,
+    logins: list[str],
+    environ: Mapping[str, str],
+    model: ServiceModel | None,
+    target: str | None,
+    timeout: float,
+    scopes: Sequence[str],
+) -> Auth:
+    """`fixed` plus the token an OAuth2 login gives, fetched now so a refusal stops the run."""
+    if len(logins) > 1:
+        raise AuthError("--auth gives an OAuth2 login twice: a run carries one token")
+    if any(name.lower() == "authorization" for name in fixed.headers):
+        raise AuthError("--auth gives Authorization twice")
+    if model is None or target is None:
+        raise AuthError("an OAuth2 login needs --spec, to find the token URL, and --target")
+    if not all(_SCOPE.match(scope) for scope in scopes):
+        raise AuthError("--scope holds a value that is not a scope name")
+    kind, picked, variables = _parse_login(logins[0])
+    flow = _LOGIN_FLOWS[kind][1]
+    first, second = (_read(variable, environ) for variable in variables)
+    scheme, token_url = _token_endpoint(model, flow, picked)
+    try:
+        url = urljoin(target.rstrip("/") + "/", token_url)  # a token URL may be relative
+        same_origin = origin_of(url) == origin_of(target)
+    except ValueError as exc:  # the spec is untrusted: a bad bracket or port is not a URL
+        raise AuthError("the spec's token URL is not a valid URL") from exc
+    if not same_origin:
+        raise AuthError(
+            "the spec's token URL is not on the target's origin, and a login may only go "
+            "to the target"
+        )
+    form = {"grant_type": "password" if flow == "password" else "client_credentials"}
+    basic: tuple[str, str] | None = None
+    if flow == "password":
+        form |= {"username": first, "password": second}
+    else:
+        if ":" in first:
+            raise AuthError(f"the client id in {variables[0]} holds a colon, which basic forbids")
+        basic = (first, second)
+    if scopes:
+        form["scope"] = " ".join(scopes)
+    login = Login(url, form, basic, timeout, frozenset({first, second}))
+    login.ensure()
+    use = AuthUse(scheme=kind, variables=variables, name=scheme)
+    return Auth(fixed.headers, fixed.params, fixed.secrets, (*fixed.uses, use), login)
+
+
+def _parse_login(value: str) -> tuple[AuthScheme, str | None, list[str]]:
+    """(form, scheme named after `@` if any, environment variables) of an OAuth2 `--auth`."""
+    kind, separator, rest = value.partition("=")
+    base, at, picked = kind.partition("@")
+    if (
+        not separator
+        or not rest
+        or base not in _LOGIN_FLOWS
+        or (at and not _SCHEME_NAME.match(picked))
+    ):
+        raise AuthError(FORMS)
+    return _LOGIN_FLOWS[base][0], picked or None, _checked_variables(rest.split(":"), count=2)
+
+
+def _token_endpoint(model: ServiceModel, flow: str, picked: str | None) -> tuple[str, str]:
+    """(scheme name, token URL) of the spec's OAuth2 scheme with this flow."""
+    found = {
+        name: scheme.flows[flow].token_url
+        for name, scheme in model.security_schemes.items()
+        if scheme.type == "oauth2" and flow in scheme.flows and scheme.flows[flow].token_url
+    }
+    if picked is not None:
+        url = found.get(picked)
+        if url is None:
+            raise AuthError(f"the spec has no OAuth2 {flow} scheme with a token URL named {picked}")
+        return picked, url
+    if not found:
+        raise AuthError(f"the spec declares no OAuth2 {flow} flow with a token URL to log in to")
+    if len(found) > 1:
+        names = ", ".join(ascii(name) for name in sorted(found))
+        raise AuthError(
+            f"the spec declares several OAuth2 {flow} schemes ({names}); name one with @"
+        )
+    ((name, url),) = found.items()
+    return name, str(url)
+
+
+def _read_capped(response: httpx.Response) -> bytes:
+    """The reply body, refused above a size: a token endpoint's reply is small."""
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in response.iter_bytes():
+        size += len(chunk)
+        if size > MAX_LOGIN_BYTES:
+            raise AuthError(f"the login reply is larger than {MAX_LOGIN_BYTES // 1024} KiB")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _error_code(body: bytes) -> str:
+    """` (invalid_grant)` when the reply names an RFC 6749 error, else nothing: never a body."""
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return ""
+    code = data.get("error") if isinstance(data, dict) else None
+    return f" ({code})" if isinstance(code, str) and _ERROR_CODE.match(code) else ""
+
+
+def _token_from(body: bytes) -> tuple[str, float | None]:
+    """(access token, seconds it lasts or None) from a token reply, which must be a bearer."""
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError) as exc:
+        raise AuthError("the login reply is not JSON") from exc
+    if not isinstance(data, dict):
+        raise AuthError("the login reply is not a JSON object")
+    token = data.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise AuthError("the login reply has no access_token")
+    kind = data.get("token_type")
+    if not isinstance(kind, str) or kind.lower() != "bearer":
+        raise AuthError("the login reply is not a bearer token")
+    if not is_header_token(token) or len(token) < MIN_MASKED_LENGTH:
+        raise AuthError("the access token cannot be sent in a header or hidden in reports")
+    expires = data.get("expires_in")
+    if isinstance(expires, int | float) and not isinstance(expires, bool) and expires > 0:
+        return token, float(min(expires, MAX_EXPIRES))
+    return token, None
 
 
 def _parse(value: str) -> tuple[AuthScheme, str | None, list[str]]:

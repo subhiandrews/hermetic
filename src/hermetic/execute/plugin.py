@@ -6,14 +6,14 @@ import threading
 import time
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
 
-from hermetic.execute.auth import Auth
+from hermetic.execute.auth import NO_PROXY, Auth
 from hermetic.execute.mocks import Declared, MockControl, Mocks
 from hermetic.history.models import Exchange, TestResult, TestStatus
+from hermetic.net import origin_of
 from hermetic.redact import (
     MAX_BODY_CHARS,
     capture_body,
@@ -27,13 +27,6 @@ from hermetic.redact import (
 from hermetic.report.curl import build_curl
 
 MAX_MESSAGE_CHARS = 4000
-# A mount of None sends a request over the client's own transport, which replaces the proxy
-# httpx would build from HTTP_PROXY, HTTPS_PROXY or ALL_PROXY for that pattern.
-_NO_PROXY: dict[str, httpx.BaseTransport | None] = {
-    "http://": None,
-    "https://": None,
-    "all://": None,
-}
 
 
 ANONYMOUS_MARK = "hermetic_anonymous"
@@ -46,13 +39,6 @@ def _mark_anonymous(request: httpx.Request) -> None:
 
 class OriginError(Exception):
     """A test tried to reach a host other than the target. Tests may only call the target."""
-
-
-def origin_of(url: str) -> tuple[str, str, int]:
-    parts = urlsplit(url)
-    scheme = parts.scheme.lower()
-    port = parts.port or {"http": 80, "https": 443}.get(scheme, 0)
-    return scheme, (parts.hostname or "").lower(), port
 
 
 class _Recording:
@@ -216,8 +202,9 @@ class HermeticPlugin:
         Both fixtures share one recording per test, so a test that uses both has its requests
         in the order it made them, and everything is masked with the run's credentials.
         """
+        self._auth.ensure()  # a token that is about to expire is replaced before the test starts
         recording = self._recordings.setdefault(
-            request.node.nodeid, _Recording(self._allowed, self._auth.secrets)
+            request.node.nodeid, _Recording(self._allowed, self._auth.all_secrets())
         )
         return httpx.Client(
             base_url=self._target,
@@ -228,12 +215,12 @@ class HermeticPlugin:
             # taking another route could be refused by a proxy and not by the target. The rest
             # of what the environment sets (a CA bundle, netrc) stays, which trust_env=False
             # would drop. Without a credential, a proxy that reaches the target works as before.
-            mounts=_NO_PROXY if self._auth.secrets else None,
+            mounts=NO_PROXY if self._auth.all_secrets() else None,
             # Identity keeps bodies readable and bounded, so credentials in them can be
             # collected and masked; a compressed body is never decoded by the hook. The run's
             # credentials ride on every request, and the origin check above keeps them from
             # reaching any host but the target (redirects are not followed).
-            headers={"Accept-Encoding": "identity", **auth.headers},
+            headers={"Accept-Encoding": "identity", **auth.request_headers()},
             params=auth.params,
             auth=httpx.Auth() if anonymous else None,  # a no-op replaces the URL's user info
             event_hooks={
@@ -324,7 +311,9 @@ class HermeticPlugin:
                     operation_id=None,
                     status="error",
                     duration_ms=0.0,
-                    message=_message_of(report, url_secrets(self._target) | self._auth.secrets),
+                    message=_message_of(
+                        report, url_secrets(self._target) | self._auth.all_secrets()
+                    ),
                     exchanges=[],
                     curl=None,
                 )
@@ -333,10 +322,14 @@ class HermeticPlugin:
     def _masked(self, nodeid: str, report: pytest.TestReport) -> str | None:
         """The report's message with any credential this test sent or received masked."""
         recording = self._recordings.get(nodeid)
-        return _message_of(report, recording.known() if recording else set(self._auth.secrets))
+        return _message_of(
+            report, recording.known() if recording else set(self._auth.all_secrets())
+        )
 
     def _result(self, nodeid: str, status: TestStatus, message: str | None) -> TestResult:
-        recording = self._recordings.get(nodeid, _Recording(self._allowed, self._auth.secrets))
+        recording = self._recordings.get(
+            nodeid, _Recording(self._allowed, self._auth.all_secrets())
+        )
         exchanges = recording.final_exchanges()
         return TestResult(
             # Parametrize ids are used verbatim, so one can carry a credential the test also sent.

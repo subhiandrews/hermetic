@@ -76,6 +76,7 @@ app = typer.Typer(
     help="Agentic tester for REST microservices.",
     no_args_is_help=True,
     add_completion=False,
+    pretty_exceptions_show_locals=False,  # a traceback must never print a credential
 )
 
 
@@ -516,7 +517,9 @@ def run(
         typer.Option(
             help="A credential every request carries (repeatable), read from environment "
             "variables so no secret is typed on the command line or kept in a file: "
-            "bearer=VAR, basic=USER_VAR:PASS_VAR, header:NAME=VAR or query:NAME=VAR. Names of "
+            "bearer=VAR, basic=USER_VAR:PASS_VAR, header:NAME=VAR or query:NAME=VAR; or a login "
+            "to the token URL the --spec declares: oauth2-password=USER_VAR:PASS_VAR or "
+            "oauth2-client=ID_VAR:SECRET_VAR (add @SCHEME when the spec has several). Names of "
             "variables are recorded with the run, never their values."
         ),
     ] = None,
@@ -528,6 +531,13 @@ def run(
             "them and no --auth is given; the run is recorded as unauthenticated.",
         ),
     ] = False,
+    scope: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="A scope to ask for with an OAuth2 login (repeatable). By default none is "
+            "asked for and the server decides."
+        ),
+    ] = None,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
 
@@ -551,13 +561,21 @@ def run(
         model: ServiceModel | None = run_ingest(spec, docs) if spec is not None else None
         service_id = resolve_service(model.title if model else None, service)
         suite_dir = suite or _default_suite(service_id)
-        # Before any step that costs money: a missing secret must stop the run here.
-        credentials = resolve_auth(auth or [], no_auth=no_auth, model=model)
+        # Before any step that costs money: a missing secret or a refused login must stop the
+        # run here. The target is checked first, because a login goes to it.
+        check_target(target)
+        credentials = resolve_auth(
+            auth or [],
+            no_auth=no_auth,
+            model=model,
+            target=target,
+            timeout=timeout,
+            scopes=scope or [],
+        )
         changes: list[SuiteChange] = []
         author = make_author() if generate_first else None
         # What a typo can break is checked before the step that pays for model calls and
         # rewrites the suite, so a bad `--report` does not cost a generation.
-        check_target(target)
         mocks = _parse_mocks(mock or [])
         surfaces = _parse_mock_specs(mock_spec or [])
         for surface in surfaces:
