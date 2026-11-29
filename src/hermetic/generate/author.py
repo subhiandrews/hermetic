@@ -25,6 +25,9 @@ class AuthorRequest:
     reason: str  # why this test is being written now
     previous_source: str | None  # the test being replaced, if any
     mocks: tuple[MockSurface, ...] = ()  # empty: the test gets no `hermetic_mocks` fixture
+    # What the operation requires (see Operation.required_security): empty when it needs no
+    # credential, and then the test gets no `hermetic_anonymous` fixture.
+    security: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True)

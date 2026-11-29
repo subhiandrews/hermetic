@@ -56,6 +56,16 @@ class Operation(_Frozen):
     # on changes (including referenced component schemas); the diff stage keys on it.
     fragment_hash: str
 
+    def required_security(self) -> tuple[tuple[str, ...], ...]:
+        """The credentials the spec requires: alternatives, each the schemes that go together.
+
+        Empty when a request may go without one: no security, or an empty requirement among
+        the alternatives (`security: [{}]`).
+        """
+        if not self.security or not all(self.security):
+            return ()
+        return tuple(tuple(sorted(requirement)) for requirement in self.security)
+
 
 class DocFile(_Frozen):
     path: str  # relative to the docs root, POSIX separators

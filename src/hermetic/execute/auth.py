@@ -84,7 +84,7 @@ def protected_operations(model: ServiceModel) -> list[str]:
 
     An empty requirement (`security: [{}]`) makes the others optional, so it does not count.
     """
-    return [o.operation_id for o in model.operations if o.security and all(o.security)]
+    return [o.operation_id for o in model.operations if o.required_security()]
 
 
 def resolve_auth(

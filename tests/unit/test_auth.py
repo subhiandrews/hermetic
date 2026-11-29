@@ -297,8 +297,9 @@ def test_proxy_variables_are_ignored_while_a_credential_is_in_use(
     suite = write_suite(
         tmp_path,
         """
-def test_reaches_the_target(hermetic_client):
+def test_reaches_the_target(hermetic_client, hermetic_anonymous):
     assert hermetic_client.get("/whoami").status_code == 200
+    assert hermetic_anonymous.get("/whoami").status_code == 200
 """,
     )
     (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
@@ -315,6 +316,58 @@ def test_a_failure_in_a_test_that_never_used_the_client_is_masked_too(
     (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
     assert result.status == "failed"
     assert TOKEN not in (result.message or "") and REDACTED in (result.message or "")
+
+
+def test_the_anonymous_client_sends_no_credential_beside_the_credentialed_one(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+def test_both(hermetic_client, hermetic_anonymous):
+    with_it = hermetic_client.get("/whoami").json()
+    without = hermetic_anonymous.get("/whoami").json()
+    assert with_it["authorization"].startswith("Bearer ")
+    assert with_it["query"] == "app_id=key-two-2222"
+    assert without["authorization"] is None and without["query"] == ""
+""",
+    )
+    auth = parse_auth(["bearer=A_TOKEN", "query:app_id=K"], {**ENV, "K": KEY_TWO})
+    (result,) = execute_suite(suite, server, auth=auth)
+    assert result.status == "passed", result.message
+    with_it, without = result.exchanges
+    assert with_it.url == f"{server}/whoami?app_id={REDACTED}"
+    assert without.url == f"{server}/whoami" and "authorization" not in without.request_headers
+    assert TOKEN not in result.model_dump_json() and KEY_TWO not in result.model_dump_json()
+
+
+def test_the_anonymous_client_does_not_send_a_target_urls_user_info(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+def test_both(hermetic_client, hermetic_anonymous):
+    assert hermetic_client.get("/whoami").json()["authorization"].startswith("Basic ")
+    assert hermetic_anonymous.get("/whoami").json()["authorization"] is None
+""",
+    )
+    target = server.replace("http://", "http://urluser:urlpass99@")
+    (result,) = execute_suite(suite, target)
+    assert result.status == "passed", result.message
+    assert "urlpass99" not in result.model_dump_json()
+
+
+def test_the_anonymous_client_still_cannot_leave_the_target(server: str, tmp_path: Path) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+def test_elsewhere(hermetic_anonymous):
+    hermetic_anonymous.get("http://elsewhere.invalid/")
+""",
+    )
+    (result,) = execute_suite(suite, server)
+    assert result.status == "failed" and "tests may only call the target" in (result.message or "")
 
 
 def test_a_redirect_is_not_followed_so_the_credential_stays_with_the_target(

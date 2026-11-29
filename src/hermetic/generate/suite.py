@@ -95,6 +95,7 @@ def generate_suite(
             reason=reason,
             previous_source=previous,
             mocks=tuple(mocks),
+            security=operation.required_security(),
         )
         try:
             result = author.write_test(request)

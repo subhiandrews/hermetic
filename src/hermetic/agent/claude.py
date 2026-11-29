@@ -19,7 +19,7 @@ from hermetic.generate.validate import ALLOWED_IMPORTS, FORBIDDEN_NAMES, MARK_NA
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
 # pins its hash and fails until someone decides whether to bump this.
-PROMPT_VERSION = "3"
+PROMPT_VERSION = "4"
 
 # One rejected test aborts the whole generation, so the names validation refuses are listed.
 _BANNED_NAMES = ", ".join(sorted(FORBIDDEN_NAMES))
@@ -41,6 +41,12 @@ Rules for the module:
 - Make requests only with the `hermetic_client` fixture. It is the only fixture you may use,
   except `hermetic_mocks` when the request has a <mocks> block (below).
   Use relative paths such as hermetic_client.get("/pets/1").
+- `hermetic_client` carries the credential the run was given, if any; a test never writes or
+  reads one. Only when the request has an <auth> block, the operation needs a credential and
+  the `hermetic_anonymous` fixture, an httpx.Client that sends none, is also available. Use it
+  for a test that a request without credentials is refused, asserting the status the spec or
+  docs give for that, or else that the status is 401 or 403. Never use it to test success.
+  Without an <auth> block do not use `hermetic_anonymous`.
 - Only when the request has a <mocks> block, the `hermetic_mocks` fixture lets a test make a
   downstream service the API calls answer with an error its own spec declares:
   hermetic_mocks["carts"].answer("getCart", 404) (the mock name and operationId as a string,
@@ -54,7 +60,7 @@ Rules for the module:
 - Cover the documented success response, each documented error response you can trigger,
   and a request that breaks a documented constraint. Assert on status code and on the
   response shape the spec describes. Do not assert on values the spec does not promise.
-- Never read files, spawn processes or use the network except through hermetic_client.
+- Never read files, spawn processes or use the network except through the fixtures named here.
 - From pytest use only: {_PYTEST_NAMES}. Of the marks use only: {_MARK_NAMES}. Do not rename
   the pytest module or pass it around, and always write pytest.mark.<name> in full.
 - Use each imported module only as module.name, through what it defines itself (json.loads,
@@ -91,6 +97,8 @@ def build_prompt(request: AuthorRequest) -> str:
         data(json.dumps(operation, indent=2, sort_keys=True, ensure_ascii=False)),
         "</spec>",
     ]
+    if request.security:
+        parts.extend(["<auth>", data(_auth_line(request.security)), "</auth>"])
     if request.mocks:
         parts.extend(["<mocks>", data(_mock_lines(request.mocks)), "</mocks>"])
     budget = MAX_DOC_CHARS
@@ -109,6 +117,12 @@ def build_prompt(request: AuthorRequest) -> str:
             ]
         )
     return "\n".join(parts)
+
+
+def _auth_line(security: tuple[tuple[str, ...], ...]) -> str:
+    """The credentials an operation needs, by the spec's scheme names: `"a" or "b" and "c"`."""
+    alternatives = (" and ".join(quoted(scheme) for scheme in each) for each in security)
+    return f"This operation needs one of: {' or '.join(alternatives)}"
 
 
 def _mock_lines(mocks: tuple[MockSurface, ...]) -> str:
