@@ -47,7 +47,11 @@ def parse_auth(values: Sequence[str], environ: Mapping[str, str]) -> Auth:
     uses: list[AuthUse] = []
     for value in values:
         scheme, name, variables = _parse(value)
-        read = [_read(variable, environ) for variable in variables]
+        # Only a header must be ASCII: a query value is percent-encoded and basic is base64.
+        read = [
+            _read(variable, environ, ascii_only=scheme in ("bearer", "header"))
+            for variable in variables
+        ]
         if scheme == "bearer":
             _put(headers, "Authorization", f"Bearer {read[0]}")
             secrets.add(read[0])
@@ -133,10 +137,16 @@ def _checked_variables(variables: list[str], *, count: int = 1) -> list[str]:
     return variables
 
 
-def _read(variable: str, environ: Mapping[str, str]) -> str:
+def _read(variable: str, environ: Mapping[str, str], *, ascii_only: bool = False) -> str:
     value = environ.get(variable, "")
     if not value:
         raise AuthError(f"environment variable {variable} is not set or is empty")
+    if ascii_only and not value.isascii():
+        # httpx would fail on every test's setup; say so once, without quoting the character
+        raise AuthError(
+            f"environment variable {variable} holds a character outside ASCII, "
+            "which a header cannot carry"
+        )
     if value != value.strip() or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise AuthError(f"environment variable {variable} holds a line break or spaces at its ends")
     if len(value) < MIN_MASKED_LENGTH:

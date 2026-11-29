@@ -129,6 +129,27 @@ def test_a_bad_variable_is_named_but_its_value_is_never_shown(
     assert not any(value.strip() and value.strip() in text for value in env.values())
 
 
+CURLY = chr(0x2019)  # a smart quote, as a pasted secret may carry
+
+
+@pytest.mark.parametrize("value", ["bearer=A_TOKEN", "header:X-Key=A_TOKEN"])
+def test_a_non_ascii_header_value_is_refused_without_quoting_it(value: str) -> None:
+    with pytest.raises(AuthError, match="outside ASCII") as caught:
+        parse_auth([value], {"A_TOKEN": f"tok{CURLY}en-value"})
+    assert CURLY not in str(caught.value) and "A_TOKEN" in str(caught.value)
+
+
+def test_non_ascii_is_accepted_where_the_value_is_encoded_not_sent_as_is() -> None:
+    env = {
+        "K": f"k{CURLY}ey-value",
+        "U": "us" + chr(0xE9) + "r-name",
+        "P": "p" + chr(0xE4) + "ssword",
+    }
+    auth = parse_auth(["query:app_id=K", "basic=U:P"], env)
+    assert auth.params == {"app_id": env["K"]}
+    assert auth.headers["Authorization"].startswith("Basic ")
+
+
 def test_the_client_owns_accept_encoding() -> None:
     with pytest.raises(AuthError, match="cannot set Accept-Encoding"):
         parse_auth(["header:accept-encoding=A_TOKEN"], ENV)
@@ -259,6 +280,41 @@ def test_fails_showing_what_it_got(hermetic_client):
     everything = result.model_dump_json()
     assert key not in everything and "ab%2Bcd" not in everything and "ab+cd" not in everything
     assert result.curl is not None and "ab%2B" not in result.curl
+
+
+def test_proxy_variables_are_ignored_while_a_credential_is_in_use(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")  # nothing listens there
+    suite = write_suite(
+        tmp_path,
+        """
+def test_reaches_the_target(hermetic_client):
+    assert hermetic_client.get("/whoami").status_code == 200
+""",
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
+    assert result.status == "passed", result.message
+
+
+def test_a_failure_in_a_test_that_never_used_the_client_is_masked_too(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("A_TOKEN", TOKEN)
+    suite = write_suite(
+        tmp_path, "import os\n\n\ndef test_leaks():\n    assert False, os.environ['A_TOKEN']\n"
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
+    assert result.status == "failed"
+    assert TOKEN not in (result.message or "") and REDACTED in (result.message or "")
 
 
 def test_a_redirect_is_not_followed_so_the_credential_stays_with_the_target(

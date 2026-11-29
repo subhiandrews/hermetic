@@ -198,6 +198,9 @@ class HermeticPlugin:
             base_url=self._target,
             timeout=self._timeout,
             follow_redirects=False,
+            # With a credential, ignore proxy variables: a proxy on the way would see it in
+            # clear on an http:// target. Without one, a proxy that reaches the target works.
+            trust_env=not self._auth.secrets,
             # Identity keeps bodies readable and bounded, so credentials in them can be
             # collected and masked; a compressed body is never decoded by the hook. The run's
             # credentials ride on every request, and the origin check above keeps them from
@@ -285,7 +288,7 @@ class HermeticPlugin:
     def _masked(self, nodeid: str, report: pytest.TestReport) -> str | None:
         """The report's message with any credential this test sent or received masked."""
         recording = self._recordings.get(nodeid)
-        return _message_of(report, recording.known() if recording else set())
+        return _message_of(report, recording.known() if recording else set(self._auth.secrets))
 
     def _result(self, nodeid: str, status: TestStatus, message: str | None) -> TestResult:
         recording = self._recordings.get(nodeid, _Recording(self._allowed, self._auth.secrets))
