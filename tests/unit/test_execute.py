@@ -587,7 +587,8 @@ def test_path(hermetic_client):
 def test_responses_are_paired_with_their_own_request() -> None:
     import httpx
 
-    from hermetic.execute.plugin import _Recording, origin_of
+    from hermetic.execute.plugin import _Recording
+    from hermetic.net import origin_of
 
     recording = _Recording({origin_of("http://svc")})
     first = httpx.Request("GET", "http://svc/first")
@@ -605,7 +606,8 @@ def test_responses_are_paired_with_their_own_request() -> None:
 def test_a_non_ascii_content_length_does_not_break_the_hook() -> None:
     import httpx
 
-    from hermetic.execute.plugin import _Recording, origin_of
+    from hermetic.execute.plugin import _Recording
+    from hermetic.net import origin_of
 
     recording = _Recording({origin_of("http://svc")})
     request = httpx.Request("GET", "http://svc/x")
@@ -653,7 +655,8 @@ def test_the_secrets_set_survives_hooks_running_on_many_threads() -> None:
 
     import httpx
 
-    from hermetic.execute.plugin import _Recording, origin_of
+    from hermetic.execute.plugin import _Recording
+    from hermetic.net import origin_of
 
     recording = _Recording({origin_of("http://svc")})
     errors: list[BaseException] = []
