@@ -5,6 +5,7 @@ from __future__ import annotations
 from html import escape
 
 from hermetic.history.models import Exchange, RunRecord, summarize
+from hermetic.report.auth_notice import auth_notice
 from hermetic.report.sinks import SinkContext
 
 _STYLE = (
@@ -33,6 +34,9 @@ def render_html(record: RunRecord) -> str:
         f"<p>Passed {summary.passed}, failed {summary.failed}, errors {summary.errors}, "
         f"skipped {summary.skipped}</p>",
     ]
+    notice = auth_notice(record)
+    if notice:
+        parts.append(f"<p><strong>Auth:</strong> {escape(notice)}</p>")
     broken = [r for r in record.results if r.status in ("failed", "error")]
     if broken:
         parts.append("<h2>Failures</h2>")

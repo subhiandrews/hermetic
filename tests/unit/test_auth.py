@@ -338,6 +338,7 @@ def test_both(hermetic_client, hermetic_anonymous):
     with_it, without = result.exchanges
     assert with_it.url == f"{server}/whoami?app_id={REDACTED}"
     assert without.url == f"{server}/whoami" and "authorization" not in without.request_headers
+    assert (with_it.anonymous, without.anonymous) == (False, True)  # for the report's notice
     assert TOKEN not in result.model_dump_json() and KEY_TWO not in result.model_dump_json()
 
 

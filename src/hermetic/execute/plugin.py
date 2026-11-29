@@ -36,6 +36,14 @@ _NO_PROXY: dict[str, httpx.BaseTransport | None] = {
 }
 
 
+ANONYMOUS_MARK = "hermetic_anonymous"
+
+
+def _mark_anonymous(request: httpx.Request) -> None:
+    """Tag a request of the anonymous client, so its exchange says no credential was meant."""
+    request.extensions[ANONYMOUS_MARK] = True
+
+
 class OriginError(Exception):
     """A test tried to reach a host other than the target. Tests may only call the target."""
 
@@ -81,6 +89,7 @@ class _Recording:
             request_headers=self._headers(request.headers),
             request_body=captured.text,
             request_body_complete=captured.complete,
+            anonymous=bool(request.extensions.get(ANONYMOUS_MARK)),
             status_code=None,
             response_headers={},
             response_body=None,
@@ -227,7 +236,13 @@ class HermeticPlugin:
             headers={"Accept-Encoding": "identity", **auth.headers},
             params=auth.params,
             auth=httpx.Auth() if anonymous else None,  # a no-op replaces the URL's user info
-            event_hooks={"request": [recording.on_request], "response": [recording.on_response]},
+            event_hooks={
+                # The mark goes on first, so the recording sees it when it makes the exchange.
+                "request": [_mark_anonymous, recording.on_request]
+                if anonymous
+                else [recording.on_request],
+                "response": [recording.on_response],
+            },
         )
 
     @pytest.fixture

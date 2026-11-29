@@ -27,6 +27,8 @@ class Exchange(_Frozen):
     # False when request_body only describes the body (binary) or is cut short, so it cannot
     # be replayed.
     request_body_complete: bool = True
+    # Sent by `hermetic_anonymous`: no credential, on purpose. Older records read as False.
+    anonymous: bool = False
     status_code: int | None  # None when no response arrived (connection error, timeout)
     response_headers: dict[str, str]
     response_body: str | None
