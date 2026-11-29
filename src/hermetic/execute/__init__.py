@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from hermetic.execute.auth import Auth
 from hermetic.execute.mocks import MockError, check_mock, reset_all
 from hermetic.execute.plugin import HermeticPlugin, OriginError
 from hermetic.history.models import TestResult
@@ -21,12 +22,18 @@ class ExecuteError(Exception):
 
 
 def execute_suite(
-    suite: Path, target: str, *, timeout: float = 30.0, mocks: dict[str, str] | None = None
+    suite: Path,
+    target: str,
+    *,
+    timeout: float = 30.0,
+    mocks: dict[str, str] | None = None,
+    auth: Auth | None = None,
 ) -> list[TestResult]:
     """Run the pytest suite at `suite` against `target` and return one result per test.
 
     Tests get an `hermetic_client` fixture (an httpx client for the target). It refuses any
-    request to another origin. `mocks` maps a mock's name to its URL; a test can then make it
+    request to another origin, and sends `auth`'s credentials, if any, with every request.
+    `mocks` maps a mock's name to its URL; a test can then make it
     answer with a declared error through the `hermetic_mocks` fixture, which is the only way a
     test reaches a mock. Failing tests are results, not errors; ExecuteError means the run
     itself broke (bad path, no tests, internal pytest error, a mock name or URL that is unusable).
@@ -43,7 +50,7 @@ def execute_suite(
         reset_all(mocks or {}, timeout=timeout)
     except MockError as exc:
         raise ExecuteError(str(exc)) from exc
-    plugin = HermeticPlugin(target, timeout=timeout, mocks=mocks)
+    plugin = HermeticPlugin(target, timeout=timeout, mocks=mocks, auth=auth)
     root = suite if suite.is_dir() else suite.parent
     args = [
         str(suite),

@@ -6,6 +6,7 @@ from pathlib import Path
 from hermetic.history.file_store import FileRunStore
 from hermetic.history.http_store import HttpRunStore
 from hermetic.history.models import (
+    AuthUse,
     Exchange,
     RunRecord,
     RunSummary,
@@ -30,6 +31,7 @@ def open_store(location: Path | str) -> RunStore:
 
 __all__ = [
     "API_TOKEN_ENV",
+    "AuthUse",
     "Exchange",
     "FileRunStore",
     "HttpRunStore",

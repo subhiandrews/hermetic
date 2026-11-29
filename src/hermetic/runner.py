@@ -8,6 +8,7 @@ from pathlib import Path
 
 from hermetic import __version__
 from hermetic.execute import execute_suite
+from hermetic.execute.auth import Auth
 from hermetic.history import RunRecord, RunStore, RunStoreError, SuiteChange
 from hermetic.ingest import ServiceModel
 from hermetic.redact import redact_url
@@ -31,10 +32,16 @@ def run_suite(
     prompt_version: str | None = None,
     timeout: float = 30.0,
     mocks: dict[str, str] | None = None,
+    auth: Auth | None = None,
+    unauthenticated: bool = False,
 ) -> RunRecord:
-    """Execute the suite, save the run to the store, then publish it to every sink."""
+    """Execute the suite, save the run to the store, then publish it to every sink.
+
+    The record keeps which credentials were used by variable name, never their values, and
+    whether the run chose to go without any (`unauthenticated`).
+    """
     started = datetime.now(UTC)
-    results = execute_suite(suite, target, timeout=timeout, mocks=mocks)
+    results = execute_suite(suite, target, timeout=timeout, mocks=mocks, auth=auth)
     finished = datetime.now(UTC)
     record = RunRecord(
         service=service,
@@ -48,6 +55,8 @@ def run_suite(
         tool_version=__version__,
         results=results,
         changes=changes or [],
+        auth=list(auth.uses) if auth else [],
+        unauthenticated=unauthenticated,
     )
     try:
         store.save(record)
