@@ -443,12 +443,8 @@ def build_operations_and_schemes(spec: Json) -> tuple[list[Operation], dict[str,
     return _operations(spec, total, resolved), _scheme_models(resolved)
 
 
-def build_operations(spec: Json) -> list[Operation]:
-    """One Operation per path+method, in document order, with references resolved."""
-    return build_operations_and_schemes(spec)[0]
-
-
 def _operations(spec: Json, total: Budget, schemes: Json) -> list[Operation]:
+    """One Operation per path+method, in document order, with references resolved."""
     operations: list[Operation] = []
     seen_ids: set[str] = set()
     default_security = spec.get("security", [])

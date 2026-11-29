@@ -300,7 +300,10 @@ def test_ingest_prints_service_model_json(tmp_path: Path) -> None:
         "flows": {},
         "open_id_connect_url": None,
     }
-    assert model["security_schemes"]["petstore_auth"]["flows"]["implicit"]["scopes"]["read:pets"]
+    assert model["security_schemes"]["petstore_auth"]["flows"]["implicit"]["scopes"] == {
+        "write:pets": "modify pets in your account",
+        "read:pets": "read your pets",
+    }
 
 
 def test_ingest_reports_errors_and_exits_nonzero(tmp_path: Path) -> None:

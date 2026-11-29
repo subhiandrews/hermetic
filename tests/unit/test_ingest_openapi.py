@@ -13,7 +13,6 @@ from hermetic.ingest import IngestError, ingest
 from hermetic.ingest import openapi as openapi_module
 from hermetic.ingest.models import OAuthFlow, Operation, SecurityScheme
 from hermetic.ingest.openapi import (
-    build_operations,
     build_operations_and_schemes,
     canonical_hash,
     deref,
@@ -27,6 +26,10 @@ OK = {"200": {"description": "ok"}}
 
 def make_spec(paths: dict[str, Any], **extra: Any) -> dict[str, Any]:
     return {"openapi": "3.0.3", "info": {"title": "T", "version": "1"}, "paths": paths, **extra}
+
+
+def build_operations(spec: dict[str, Any]) -> list[Operation]:
+    return build_operations_and_schemes(spec)[0]
 
 
 def schemes_of(spec: dict[str, Any]) -> dict[str, SecurityScheme]:
