@@ -172,6 +172,23 @@ def mock_admin() -> Iterator[FakeAdmin]:
 
 
 @pytest.fixture
+def idp(server: str) -> Iterator[str]:
+    """A second fake service on another port: another origin, such as an identity provider.
+
+    It answers like `server` and shares its token state, so it needs `server` first.
+    """
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join()
+
+
+@pytest.fixture
 def server() -> Iterator[str]:
     """A tiny local HTTP service; yields its base URL."""
     TOKEN_CALLS.clear()

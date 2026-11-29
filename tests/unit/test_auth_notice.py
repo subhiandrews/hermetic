@@ -102,6 +102,20 @@ def test_a_refused_credential_is_named_by_variable_and_never_by_value() -> None:
     )
 
 
+def test_a_login_on_another_origin_says_where_it_went() -> None:
+    auth = [
+        {
+            "scheme": "oauth2-password",
+            "variables": ["A_USER", "A_PASS"],
+            "name": "pw",
+            "token_origin": "https://idp.example",
+        }
+    ]
+    text = auth_notice(record([401, 401], auth=auth))
+    assert text is not None
+    assert "(oauth2-password pw from A_USER, A_PASS via https://idp.example)" in text
+
+
 def test_a_refusal_of_a_request_that_carried_no_credential_says_nothing_about_the_run() -> None:
     auth = [{"scheme": "bearer", "variables": ["API_TOKEN"]}]
     only_anonymous = make_record(

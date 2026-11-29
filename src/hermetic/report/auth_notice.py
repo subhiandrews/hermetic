@@ -43,4 +43,5 @@ def _refused_with_credential(exchange: Exchange) -> bool:
 def _describe(use: AuthUse) -> str:
     """`bearer from API_TOKEN`: the kind and the variables, never a value."""
     where = f" {use.name}" if use.name else ""
-    return f"{use.scheme}{where} from {', '.join(use.variables)}"
+    via = f" via {use.token_origin}" if use.token_origin else ""
+    return f"{use.scheme}{where} from {', '.join(use.variables)}{via}"
