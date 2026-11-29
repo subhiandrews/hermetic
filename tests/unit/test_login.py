@@ -63,6 +63,7 @@ def login(
     schemes: dict[str, Any] | None = None,
     scopes: tuple[str, ...] = (),
     environ: dict[str, str] | None = None,
+    token_origin: str | None = None,
 ) -> Auth:
     model = ingest(write_spec(tmp_path, schemes or {"pw": password()}))
     auth = resolve_auth(
@@ -73,6 +74,7 @@ def login(
         target=target,
         timeout=5.0,
         scopes=scopes,
+        token_origin=token_origin,
     )
     assert auth is not None
     return auth
@@ -153,6 +155,81 @@ def test_a_url_httpx_refuses_is_a_login_error_not_a_traceback() -> None:
         bad.ensure()
 
 
+def test_a_refused_origin_says_how_to_allow_another(server: str, tmp_path: Path) -> None:
+    schemes = {"pw": password("https://idp.invalid/token")}
+    with pytest.raises(AuthError, match="--token-origin"):
+        login(["oauth2-password=A_USER:A_PASS"], tmp_path, server, schemes=schemes)
+
+
+def test_a_named_origin_lets_the_login_go_there_and_is_recorded(
+    server: str, idp: str, tmp_path: Path
+) -> None:
+    auth = login(
+        ["oauth2-password=A_USER:A_PASS"],
+        tmp_path,
+        server,
+        schemes={"pw": password(f"{idp}/token")},
+        token_origin=idp.upper() + "/",  # case and a bare slash do not matter
+    )
+    assert auth.request_headers() == {"Authorization": f"Bearer {FIRST}"}
+    assert auth.uses[0].token_origin == idp
+    assert [call["path"] for call in TOKEN_CALLS] == ["/token"]
+
+
+def test_a_named_origin_is_not_needed_for_the_target_but_may_be_given(
+    server: str, tmp_path: Path
+) -> None:
+    auth = login(["oauth2-password=A_USER:A_PASS"], tmp_path, server, token_origin=server)
+    assert auth.uses[0].token_origin == server
+
+
+def test_a_named_origin_that_is_not_the_token_urls_is_refused_and_nothing_is_sent(
+    server: str, idp: str, tmp_path: Path
+) -> None:
+    schemes = {"pw": password("http://127.0.0.1:1/token")}  # neither the target nor the named one
+    with pytest.raises(AuthError, match="neither the target's origin nor --token-origin"):
+        login(
+            ["oauth2-password=A_USER:A_PASS"], tmp_path, server, schemes=schemes, token_origin=idp
+        )
+    assert TOKEN_CALLS == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "idp.example",
+        "ftp://idp.example",
+        "https://",
+        "https://user:s3cr3t-pass@idp.example",
+        "https://idp.example/path",
+        "https://idp.example?x=1",
+        "https://idp.example#frag",
+        "https://idp.example:99999",
+        "https://[bad",
+    ],
+)
+def test_a_named_origin_must_be_an_origin_and_is_never_printed_back(
+    server: str, tmp_path: Path, value: str
+) -> None:
+    with pytest.raises(AuthError) as caught:
+        login(["oauth2-password=A_USER:A_PASS"], tmp_path, server, token_origin=value)
+    assert str(caught.value).startswith("--token-origin expects an origin only")
+    assert "s3cr3t-pass" not in str(caught.value) and "idp.example" not in str(caught.value)
+    assert TOKEN_CALLS == []
+
+
+def test_a_named_origin_over_plain_http_is_refused_unless_it_is_this_machine(
+    server: str, tmp_path: Path
+) -> None:
+    with pytest.raises(AuthError, match="over plain http to a host that is not this machine") as e:
+        login(
+            ["oauth2-password=A_USER:A_PASS"], tmp_path, server, token_origin="http://idp.example"
+        )
+    assert "idp.example" not in str(e.value)
+    assert TOKEN_CALLS == []
+
+
 def test_a_login_can_go_with_a_fixed_query_credential(server: str, tmp_path: Path) -> None:
     env = {**ENV, "Q": "query-key-1"}
     auth = login(["query:app_id=Q", "oauth2-password=A_USER:A_PASS"], tmp_path, server, environ=env)
@@ -205,6 +282,17 @@ def test_a_login_needs_the_spec_and_the_target(server: str, tmp_path: Path) -> N
 def test_scope_without_a_login_is_refused(values: list[str], no_auth: bool) -> None:
     with pytest.raises(AuthError, match="--scope needs an --auth oauth2"):
         resolve_auth(values, no_auth=no_auth, model=None, environ=ENV, scopes=("read:pets",))
+
+
+@pytest.mark.parametrize(
+    ("values", "no_auth"), [(["bearer=A_USER"], False), ([], True), ([], False)]
+)
+@pytest.mark.parametrize("origin", ["https://idp.example", ""])  # an empty one is given too
+def test_a_token_origin_without_a_login_is_refused(
+    values: list[str], no_auth: bool, origin: str
+) -> None:
+    with pytest.raises(AuthError, match="--token-origin needs an --auth oauth2"):
+        resolve_auth(values, no_auth=no_auth, model=None, environ=ENV, token_origin=origin)
 
 
 def test_a_scope_that_is_not_a_scope_name_is_refused_and_not_sent(
@@ -482,6 +570,26 @@ def test_run_with_a_login_records_the_scheme_and_variables_never_the_token(
     ]
     kept = "".join(p.read_text() for p in (tmp_path / "h").rglob("*.json")) + result.output
     assert "tok-" not in kept and GOOD_PASSWORD not in kept
+
+
+def test_run_with_a_named_token_origin_logs_in_there_and_records_it(
+    server: str, idp: str, tmp_path: Path
+) -> None:
+    spec = write_spec(tmp_path, {"pw": password(f"{idp}/token")})
+    base = run_args(server, tmp_path, spec, "--auth", "oauth2-password=A_USER:A_PASS")
+    refused = runner.invoke(app, base, env=ENV)  # without the option the login may not go there
+    assert refused.exit_code == 2
+    assert "--token-origin" in refused.output and TOKEN_CALLS == []
+    result = runner.invoke(app, [*base, "--token-origin", idp], env=ENV)
+    assert result.exit_code == 0, result.output
+    (summary,) = FileRunStore(tmp_path / "h").list()
+    record = FileRunStore(tmp_path / "h").get(summary.service, summary.run_id)
+    assert record.auth == [
+        AuthUse(
+            scheme="oauth2-password", variables=["A_USER", "A_PASS"], name="pw", token_origin=idp
+        )
+    ]
+    assert "tok-" not in "".join(p.read_text() for p in (tmp_path / "h").rglob("*.json"))
 
 
 def test_run_with_a_refused_login_stops_before_any_test_and_before_anything_is_paid_for(

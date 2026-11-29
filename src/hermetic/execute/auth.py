@@ -9,13 +9,13 @@ import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from urllib.parse import quote, quote_plus, urljoin
+from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 import httpx
 
 from hermetic.history.models import AuthScheme, AuthUse
 from hermetic.ingest import ServiceModel
-from hermetic.net import is_header_token, origin_of
+from hermetic.net import LOOPBACK_NAMES, is_header_token, origin_of
 from hermetic.redact import MIN_MASKED_LENGTH
 
 # Capitals only, so that a secret pasted by mistake in place of a variable name (a token with
@@ -25,7 +25,7 @@ _HEADER = re.compile(r"[A-Za-z0-9-]{1,100}\Z")
 _PARAMETER = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
 _SCHEME_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
 _SCOPE = re.compile(r"[A-Za-z0-9:._/-]{1,100}\Z")
-_SCOPE_NEEDS_LOGIN = "--scope needs an --auth oauth2-password or oauth2-client login"
+_ORIGIN_FORM = "--token-origin expects an origin only: https://HOST or https://HOST:PORT"
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}\Z")  # an RFC 6749 error code, safe to show
 
 FORMS = (
@@ -194,6 +194,7 @@ def resolve_auth(
     target: str | None = None,
     timeout: float = 30.0,
     scopes: Sequence[str] = (),
+    token_origin: str | None = None,
 ) -> Auth | None:
     """The credentials for a run, or None when it runs without any on purpose.
 
@@ -205,20 +206,17 @@ def resolve_auth(
     if no_auth and values:
         raise AuthError("--auth and --no-auth cannot be used together")
     if no_auth:
-        if scopes:
-            raise AuthError(_SCOPE_NEEDS_LOGIN)
+        _refuse_login_options(scopes, token_origin)
         return None
     if values:
         env = os.environ if environ is None else environ
         logins = [v for v in values if v.partition("=")[0].startswith("oauth2-")]
         fixed = parse_auth([v for v in values if v not in logins], env)
         if not logins:
-            if scopes:
-                raise AuthError(_SCOPE_NEEDS_LOGIN)
+            _refuse_login_options(scopes, token_origin)
             return fixed
-        return _with_login(fixed, logins, env, model, target, timeout, scopes)
-    if scopes:
-        raise AuthError(_SCOPE_NEEDS_LOGIN)
+        return _with_login(fixed, logins, env, model, target, timeout, scopes, token_origin)
+    _refuse_login_options(scopes, token_origin)
     protected = protected_operations(model) if model is not None else []
     if protected:
         raise AuthError(
@@ -236,6 +234,7 @@ def _with_login(
     target: str | None,
     timeout: float,
     scopes: Sequence[str],
+    token_origin: str | None,
 ) -> Auth:
     """`fixed` plus the token an OAuth2 login gives, fetched now so a refusal stops the run."""
     if len(logins) > 1:
@@ -246,19 +245,23 @@ def _with_login(
         raise AuthError("an OAuth2 login needs --spec, to find the token URL, and --target")
     if not all(_SCOPE.match(scope) for scope in scopes):
         raise AuthError("--scope holds a value that is not a scope name")
+    named = _named_origin(token_origin) if token_origin is not None else None
     kind, picked, variables = _parse_login(logins[0])
     flow = _LOGIN_FLOWS[kind][1]
     first, second = (_read(variable, environ) for variable in variables)
     scheme, token_url = _token_endpoint(model, flow, picked)
     try:
         url = urljoin(target.rstrip("/") + "/", token_url)  # a token URL may be relative
-        same_origin = origin_of(url) == origin_of(target)
+        permitted = {origin_of(target)} | ({origin_of(named)} if named else set())
+        allowed = origin_of(url) in permitted
     except ValueError as exc:  # the spec is untrusted: a bad bracket or port is not a URL
         raise AuthError("the spec's token URL is not a valid URL") from exc
-    if not same_origin:
+    if not allowed and named:
+        raise AuthError("the spec's token URL is on neither the target's origin nor --token-origin")
+    if not allowed:
         raise AuthError(
             "the spec's token URL is not on the target's origin, and a login may only go "
-            "to the target"
+            "to the target unless the run names another origin with --token-origin"
         )
     form = {"grant_type": "password" if flow == "password" else "client_credentials"}
     basic: tuple[str, str] | None = None
@@ -272,8 +275,47 @@ def _with_login(
         form["scope"] = " ".join(scopes)
     login = Login(url, form, basic, timeout, frozenset({first, second}))
     login.ensure()
-    use = AuthUse(scheme=kind, variables=variables, name=scheme)
+    use = AuthUse(scheme=kind, variables=variables, name=scheme, token_origin=named)
     return Auth(fixed.headers, fixed.params, fixed.secrets, (*fixed.uses, use), login)
+
+
+def _refuse_login_options(scopes: Sequence[str], token_origin: str | None) -> None:
+    """--scope and --token-origin only mean something to an OAuth2 login: refuse them without one,
+    so a run never goes on as if it had asked for something it did not."""
+    # `is not None` for the origin: an empty value is still one the run was given.
+    for given, option in ((bool(scopes), "--scope"), (token_origin is not None, "--token-origin")):
+        if given:
+            raise AuthError(f"{option} needs an --auth oauth2-password or oauth2-client login")
+
+
+def _named_origin(value: str) -> str:
+    """The origin a `--token-origin` names, as `scheme://host[:port]`, or an error.
+
+    A login sends a password or a client secret, so the origin must be https, or http on this
+    machine. The value is never printed back: it may hold a password in its user info.
+    """
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        parts.port  # noqa: B018  (reading it validates the port; it raises for a bad one)
+    except ValueError as exc:
+        raise AuthError(_ORIGIN_FORM) from exc
+    if (
+        parts.scheme not in ("http", "https")
+        or not host
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise AuthError(_ORIGIN_FORM)
+    if parts.scheme == "http" and host not in LOOPBACK_NAMES:
+        raise AuthError(
+            "--token-origin would send the login's credentials over plain http to a host that "
+            "is not this machine; use https"
+        )
+    return f"{parts.scheme}://{parts.netloc.lower()}"
 
 
 def _parse_login(value: str) -> tuple[AuthScheme, str | None, list[str]]:

@@ -538,6 +538,14 @@ def run(
             "asked for and the server decides."
         ),
     ] = None,
+    token_origin: Annotated[
+        str | None,
+        typer.Option(
+            help="An OAuth2 login may go only to the target. Name another origin, such as "
+            "https://idp.example, to log in there when the spec's token URL is on it; it is "
+            "recorded with the run. Plain http is allowed only on this machine."
+        ),
+    ] = None,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
 
@@ -571,6 +579,7 @@ def run(
             target=target,
             timeout=timeout,
             scopes=scope or [],
+            token_origin=token_origin,
         )
         changes: list[SuiteChange] = []
         author = make_author() if generate_first else None

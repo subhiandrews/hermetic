@@ -69,6 +69,8 @@ class AuthUse(_Frozen):
     scheme: AuthScheme
     variables: list[str]
     name: str | None = None  # the header or query parameter, for those two schemes
+    # For an OAuth2 login: the origin the run named with --token-origin, where it may log in.
+    token_origin: str | None = None
 
 
 class RunRecord(_Frozen):
