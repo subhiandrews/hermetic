@@ -196,28 +196,49 @@ class HermeticPlugin:
             "markers", "operation(operation_id): the OpenAPI operationId this test exercises"
         )
 
-    @pytest.fixture
-    def hermetic_client(self, request: pytest.FixtureRequest) -> Iterator[httpx.Client]:
+    def _client(
+        self, request: pytest.FixtureRequest, auth: Auth, *, anonymous: bool = False
+    ) -> httpx.Client:
+        """A client for the target that sends `auth`'s credentials and records its exchanges.
+
+        An `anonymous` client sends nothing at all: not even the user name and password a
+        `--target` URL may carry, which httpx would otherwise turn into a Basic header.
+
+        Both fixtures share one recording per test, so a test that uses both has its requests
+        in the order it made them, and everything is masked with the run's credentials.
+        """
         recording = self._recordings.setdefault(
             request.node.nodeid, _Recording(self._allowed, self._auth.secrets)
         )
-        with httpx.Client(
+        return httpx.Client(
             base_url=self._target,
             timeout=self._timeout,
             follow_redirects=False,
-            # With a credential, ignore proxy variables: a proxy on the way would see it in
-            # clear on an http:// target. The rest of what the environment sets (a CA bundle,
-            # netrc) stays, which trust_env=False would drop. Without a credential, a proxy
-            # that reaches the target works as before.
+            # While the run has a credential, ignore proxy variables, for both clients: a proxy
+            # on the way would see it in clear on an http:// target, and the anonymous client
+            # taking another route could be refused by a proxy and not by the target. The rest
+            # of what the environment sets (a CA bundle, netrc) stays, which trust_env=False
+            # would drop. Without a credential, a proxy that reaches the target works as before.
             mounts=_NO_PROXY if self._auth.secrets else None,
             # Identity keeps bodies readable and bounded, so credentials in them can be
             # collected and masked; a compressed body is never decoded by the hook. The run's
             # credentials ride on every request, and the origin check above keeps them from
             # reaching any host but the target (redirects are not followed).
-            headers={"Accept-Encoding": "identity", **self._auth.headers},
-            params=self._auth.params,
+            headers={"Accept-Encoding": "identity", **auth.headers},
+            params=auth.params,
+            auth=httpx.Auth() if anonymous else None,  # a no-op replaces the URL's user info
             event_hooks={"request": [recording.on_request], "response": [recording.on_response]},
-        ) as client:
+        )
+
+    @pytest.fixture
+    def hermetic_client(self, request: pytest.FixtureRequest) -> Iterator[httpx.Client]:
+        with self._client(request, self._auth) as client:
+            yield client
+
+    @pytest.fixture
+    def hermetic_anonymous(self, request: pytest.FixtureRequest) -> Iterator[httpx.Client]:
+        """A client that sends no credential, for a test that a request without one is refused."""
+        with self._client(request, Auth({}, {}, frozenset(), ()), anonymous=True) as client:
             yield client
 
     @pytest.fixture

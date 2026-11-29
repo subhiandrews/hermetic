@@ -70,7 +70,8 @@ PYTEST_API = frozenset({"approx", "fail", "mark", "param", "raises", "skip"})
 # `pytest.mark.<anything>` is a valid mark, and `filterwarnings("ignore::pkg.Cls")` imports the
 # module it names when the mark is applied, so only these may follow `pytest.mark`.
 MARK_NAMES = frozenset({"operation", "parametrize", "skip"})
-# Fixtures that give a test the file system or the environment; only `hermetic_client` is meant.
+# Fixtures that give a test the file system or the environment. A test is meant to use only
+# `hermetic_client`, and `hermetic_mocks` or `hermetic_anonymous` where the prompt offers them.
 FORBIDDEN_FIXTURES = frozenset(
     {"cache", "capfd", "capsys", "monkeypatch", "pytestconfig", "pytester", "request", "testdir",
      "tmp_path", "tmp_path_factory", "tmpdir", "tmpdir_factory"}
