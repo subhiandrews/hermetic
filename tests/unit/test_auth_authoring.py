@@ -70,6 +70,12 @@ def test_the_system_prompt_teaches_the_anonymous_fixture_and_its_limits() -> Non
     assert "Never use it to test success" in SYSTEM_PROMPT
 
 
+def test_the_only_fixture_rule_names_every_fixture_a_block_can_offer() -> None:
+    rule = SYSTEM_PROMPT.split("It is the only fixture you may use,")[1].split("Use relative")[0]
+    assert "`hermetic_mocks` when the request has a <mocks> block" in rule
+    assert "`hermetic_anonymous` when" in rule and "<auth> block" in rule
+
+
 def test_a_test_that_uses_the_anonymous_fixture_passes_validation() -> None:
     source = (
         "import pytest\n\n\n"

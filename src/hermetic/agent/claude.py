@@ -39,7 +39,8 @@ Rules for the module:
 - Every test function (named test_...) is decorated with @pytest.mark.operation("<operationId>"),
   using the operationId you were given, exactly.
 - Make requests only with the `hermetic_client` fixture. It is the only fixture you may use,
-  except `hermetic_mocks` when the request has a <mocks> block (below).
+  except `hermetic_mocks` when the request has a <mocks> block and `hermetic_anonymous` when
+  it has an <auth> block (both below).
   Use relative paths such as hermetic_client.get("/pets/1").
 - `hermetic_client` carries the credential the run was given, if any; a test never writes or
   reads one. Only when the request has an <auth> block, the operation needs a credential and
