@@ -7,6 +7,7 @@ import re
 import typer
 
 from hermetic.history.models import RunRecord, summarize
+from hermetic.report.auth_notice import auth_notice
 from hermetic.report.sinks import SinkContext
 
 
@@ -44,6 +45,9 @@ def render_markdown(record: RunRecord) -> str:
             f"- Suite changes: {summary.added} added, {summary.modified} modified, "
             f"{summary.dropped} dropped"
         )
+    notice = auth_notice(record)
+    if notice:
+        lines += ["", f"**Auth:** {_escape(notice)}"]
     broken = [r for r in record.results if r.status in ("failed", "error")]
     if broken:
         lines += ["", "## Failures"]
