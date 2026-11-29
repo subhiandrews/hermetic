@@ -55,6 +55,20 @@ class SuiteChange(_Frozen):
     after: str | None = None  # spec fragment after the change (modified only)
 
 
+AuthScheme = Literal["bearer", "basic", "header", "query"]
+
+
+class AuthUse(_Frozen):
+    """A credential a run sent: its kind and the environment variables it was read from.
+
+    Never the value: a record is kept, shared and shown.
+    """
+
+    scheme: AuthScheme
+    variables: list[str]
+    name: str | None = None  # the header or query parameter, for those two schemes
+
+
 class RunRecord(_Frozen):
     # Records written before services existed have neither field; they read as version 1 of the
     # default service.
@@ -70,6 +84,10 @@ class RunRecord(_Frozen):
     tool_version: str
     results: list[TestResult]
     changes: list[SuiteChange] = Field(default_factory=list)
+    # Records written before credentials existed carry neither: nothing was sent, and nobody
+    # chose to go without.
+    auth: list[AuthUse] = Field(default_factory=list)
+    unauthenticated: bool = False  # the run was started with --no-auth
 
 
 class RunSummary(_Frozen):

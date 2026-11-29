@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
+from hermetic.execute.auth import Auth
 from hermetic.execute.mocks import Declared, MockControl, Mocks
 from hermetic.history.models import Exchange, TestResult, TestStatus
 from hermetic.redact import (
@@ -26,6 +27,13 @@ from hermetic.redact import (
 from hermetic.report.curl import build_curl
 
 MAX_MESSAGE_CHARS = 4000
+# A mount of None sends a request over the client's own transport, which replaces the proxy
+# httpx would build from HTTP_PROXY, HTTPS_PROXY or ALL_PROXY for that pattern.
+_NO_PROXY: dict[str, httpx.BaseTransport | None] = {
+    "http://": None,
+    "https://": None,
+    "all://": None,
+}
 
 
 class OriginError(Exception):
@@ -42,11 +50,15 @@ def origin_of(url: str) -> tuple[str, str, int]:
 class _Recording:
     """Collects exchanges for the test that is running and enforces the origin allowlist."""
 
-    def __init__(self, allowed: set[tuple[str, str, int]]) -> None:
+    def __init__(
+        self, allowed: set[tuple[str, str, int]], secrets: frozenset[str] = frozenset()
+    ) -> None:
         self.allowed = allowed
         self.exchanges: list[Exchange] = []
         self._lock = threading.Lock()  # a test may share the client across threads
-        self.secrets: set[str] = set()  # raw credential values seen, to mask failure text
+        # Raw credential values seen, to mask failure text. The run's own credentials are known
+        # before the first request, so a header the redactor does not recognise by name is masked.
+        self.secrets: set[str] = set(secrets)
 
     def on_request(self, request: httpx.Request) -> None:
         if origin_of(str(request.url)) not in self.allowed:
@@ -155,10 +167,18 @@ class _Recording:
 class HermeticPlugin:
     """Gives tests an `hermetic_client` fixture and turns pytest reports into TestResults."""
 
-    def __init__(self, target: str, *, timeout: float, mocks: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        target: str,
+        *,
+        timeout: float,
+        mocks: dict[str, str] | None = None,
+        auth: Auth | None = None,
+    ) -> None:
         self._target = target
         self._timeout = timeout
         self._mocks = mocks or {}
+        self._auth = auth or Auth({}, {}, frozenset(), ())
         self._listings: dict[str, Declared] = {}  # what each mock declares, read once per run
         self._unreset: set[str] = set()  # mocks a test switched and that could not be reset
         # Only the target: the mocks are switched by this plugin (see `hermetic_mocks`), never
@@ -178,14 +198,24 @@ class HermeticPlugin:
 
     @pytest.fixture
     def hermetic_client(self, request: pytest.FixtureRequest) -> Iterator[httpx.Client]:
-        recording = self._recordings.setdefault(request.node.nodeid, _Recording(self._allowed))
+        recording = self._recordings.setdefault(
+            request.node.nodeid, _Recording(self._allowed, self._auth.secrets)
+        )
         with httpx.Client(
             base_url=self._target,
             timeout=self._timeout,
             follow_redirects=False,
+            # With a credential, ignore proxy variables: a proxy on the way would see it in
+            # clear on an http:// target. The rest of what the environment sets (a CA bundle,
+            # netrc) stays, which trust_env=False would drop. Without a credential, a proxy
+            # that reaches the target works as before.
+            mounts=_NO_PROXY if self._auth.secrets else None,
             # Identity keeps bodies readable and bounded, so credentials in them can be
-            # collected and masked; a compressed body is never decoded by the hook.
-            headers={"Accept-Encoding": "identity"},
+            # collected and masked; a compressed body is never decoded by the hook. The run's
+            # credentials ride on every request, and the origin check above keeps them from
+            # reaching any host but the target (redirects are not followed).
+            headers={"Accept-Encoding": "identity", **self._auth.headers},
+            params=self._auth.params,
             event_hooks={"request": [recording.on_request], "response": [recording.on_response]},
         ) as client:
             yield client
@@ -258,7 +288,7 @@ class HermeticPlugin:
                     operation_id=None,
                     status="error",
                     duration_ms=0.0,
-                    message=_message_of(report, url_secrets(self._target)),
+                    message=_message_of(report, url_secrets(self._target) | self._auth.secrets),
                     exchanges=[],
                     curl=None,
                 )
@@ -267,10 +297,10 @@ class HermeticPlugin:
     def _masked(self, nodeid: str, report: pytest.TestReport) -> str | None:
         """The report's message with any credential this test sent or received masked."""
         recording = self._recordings.get(nodeid)
-        return _message_of(report, recording.known() if recording else set())
+        return _message_of(report, recording.known() if recording else set(self._auth.secrets))
 
     def _result(self, nodeid: str, status: TestStatus, message: str | None) -> TestResult:
-        recording = self._recordings.get(nodeid, _Recording(self._allowed))
+        recording = self._recordings.get(nodeid, _Recording(self._allowed, self._auth.secrets))
         exchanges = recording.final_exchanges()
         return TestResult(
             # Parametrize ids are used verbatim, so one can carry a credential the test also sent.

@@ -22,13 +22,15 @@ hermetic compose --service <service>             # writes the mock stack (compos
 hermetic stubs --service <service> --name <dep> --spec dep.yaml   # WireMock stubs for an HTTP dependency, from its OpenAPI file
 hermetic up --service <service>                   # starts it and prints NAME=URL lines; `hermetic down` removes it
 hermetic generate openapi.yaml --docs docs/      # writes tests/<service>/ from the spec
-hermetic run --target http://localhost:8080 --spec openapi.yaml   # runs it and records the run
+hermetic run --target http://localhost:8080 --spec openapi.yaml --auth bearer=API_TOKEN   # runs it and records the run
 hermetic serve                                   # the web UI, at http://127.0.0.1:8000
 hermetic export --service <service>              # packs the tests into hermetic-tests-<service>.zip
 hermetic publish --service <service>             # hands the tests to a publisher (local, or --publisher github-pr)
 ```
 
 `<service>` is a slug of the spec's title unless you pass `--service`. Each command has `--help`.
+
+If the spec declares security, `hermetic run` needs `--auth` or `--no-auth`. `--auth` names an environment variable that holds the credential (`bearer=VAR`, `basic=USER_VAR:PASS_VAR`, `header:NAME=VAR` or `query:NAME=VAR`), so no secret is typed on the command line or kept in a file, and it is hidden in reports and history. `--no-auth` runs without one and the run is recorded as unauthenticated. In a pipeline, set the variable from your CI secret store.
 
 ### Web UI
 

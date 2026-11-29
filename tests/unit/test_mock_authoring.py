@@ -235,7 +235,7 @@ def test_run_takes_mock_specs_only_with_generate(
     use_fake_author(monkeypatch, author)
     args = [
         "run", str(tmp_path / "suite"), "--target", server, "--service", "svc",
-        "--spec", str(PETSTORE), "--generate", "--mock-spec", f"carts={carts}",
+        "--spec", str(PETSTORE), "--no-auth", "--generate", "--mock-spec", f"carts={carts}",
         "--history-dir", str(tmp_path / "h"),
     ]  # fmt: skip
     unmatched = runner.invoke(app, args)  # tests that switch `carts` could not find it

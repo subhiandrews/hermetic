@@ -7,6 +7,7 @@ import json
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -30,6 +31,15 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
             self.wfile.write(b"5\r\nhello\r\n0\r\n\r\n")
+        elif urlsplit(self.path).path == "/whoami":  # what the request carried, for auth tests
+            self._reply(
+                200,
+                {
+                    "authorization": self.headers.get("Authorization"),
+                    "custom": self.headers.get("X-Custom-Key"),
+                    "query": urlsplit(self.path).query,
+                },
+            )
         elif self.path == "/echo-auth":
             self._reply(401, {"detail": f"bad credential {self.headers.get('Authorization')}"})
         elif self.path == "/echo-header":

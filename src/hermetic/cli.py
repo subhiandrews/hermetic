@@ -22,6 +22,7 @@ from hermetic.discover import (
 )
 from hermetic.discover import discover as run_discovery
 from hermetic.execute import ExecuteError, check_target
+from hermetic.execute.auth import AuthError, resolve_auth
 from hermetic.execute.mocks import MockError, check_mock, check_mock_name
 from hermetic.generate import (
     GenerateError,
@@ -510,12 +511,31 @@ def run(
             "for every mock a kept test switches."
         ),
     ] = None,
+    auth: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="A credential every request carries (repeatable), read from environment "
+            "variables so no secret is typed on the command line or kept in a file: "
+            "bearer=VAR, basic=USER_VAR:PASS_VAR, header:NAME=VAR or query:NAME=VAR. Names of "
+            "variables are recorded with the run, never their values."
+        ),
+    ] = None,
+    no_auth: Annotated[
+        bool,
+        typer.Option(
+            "--no-auth",
+            help="Run without credentials. Needed when --spec declares operations that require "
+            "them and no --auth is given; the run is recorded as unauthenticated.",
+        ),
+    ] = False,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
 
     Tests reach the target only. With --mock, a test can also make that mock answer with an
     error its spec declares, through the `hermetic_mocks` fixture; whatever it switched is
-    reset when the test ends.
+    reset when the test ends. With --auth, every request carries the credential; a spec whose
+    operations declare security needs --auth or --no-auth, so a missing secret cannot pass
+    as a result.
     """
     if docs is not None and spec is None:
         typer.echo("error: --docs needs --spec: the docs are read together with it", err=True)
@@ -531,6 +551,8 @@ def run(
         model: ServiceModel | None = run_ingest(spec, docs) if spec is not None else None
         service_id = resolve_service(model.title if model else None, service)
         suite_dir = suite or _default_suite(service_id)
+        # Before any step that costs money: a missing secret must stop the run here.
+        credentials = resolve_auth(auth or [], no_auth=no_auth, model=model)
         changes: list[SuiteChange] = []
         author = make_author() if generate_first else None
         # What a typo can break is checked before the step that pays for model calls and
@@ -559,6 +581,8 @@ def run(
             prompt_version=author.prompt_version if author else None,
             timeout=timeout,
             mocks=mocks,
+            auth=credentials,
+            unauthenticated=no_auth,
         )
     except (
         IngestError,
@@ -566,6 +590,7 @@ def run(
         GenerateError,
         ManifestError,
         ExecuteError,
+        AuthError,
         RunStoreError,
         SinkError,
         OSError,

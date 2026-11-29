@@ -1,0 +1,415 @@
+"""Credentials for a run: how --auth is read, applied, hidden and recorded."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from hermetic.cli import app
+from hermetic.execute import execute_suite
+from hermetic.execute.auth import FORMS, AuthError, parse_auth, protected_operations, resolve_auth
+from hermetic.history import AuthUse, FileRunStore
+from hermetic.ingest import ingest
+from hermetic.redact import REDACTED
+from tests.fakes import FakeAuthor
+
+runner = CliRunner()
+PETSTORE = Path(__file__).parent.parent / "fixtures" / "petstore" / "openapi.json"
+TOKEN = "tok-3f9a1c77"
+KEY_ONE = "key-one-1111"
+KEY_TWO = "key-two-2222"
+ENV = {"A_TOKEN": TOKEN, "A_USER": "admin@example.com", "A_PASS": "pa55word"}
+
+
+def spec_with(tmp_path: Path, security: Any = None, top: Any = None) -> Path:
+    operation: dict[str, Any] = {
+        "operationId": "getThing",
+        "responses": {"200": {"description": "ok"}},
+    }
+    if security is not None:
+        operation["security"] = security
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "Thing", "version": "1"},
+        "paths": {"/thing": {"get": operation}},
+    }
+    if top is not None:
+        spec["security"] = top
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(spec))
+    return path
+
+
+def write_suite(tmp_path: Path, source: str) -> Path:
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "test_api.py").write_text(source)
+    return suite
+
+
+# --- reading --auth -------------------------------------------------------------------------
+
+
+def test_bearer_adds_an_authorization_header() -> None:
+    auth = parse_auth(["bearer=A_TOKEN"], ENV)
+    assert auth.headers == {"Authorization": f"Bearer {TOKEN}"}
+    assert auth.params == {} and auth.secrets == {TOKEN}
+    assert auth.uses == (AuthUse(scheme="bearer", variables=["A_TOKEN"]),)
+
+
+def test_basic_encodes_the_pair_and_hides_the_password_and_the_encoding() -> None:
+    auth = parse_auth(["basic=A_USER:A_PASS"], ENV)
+    blob = base64.b64encode(b"admin@example.com:pa55word").decode()
+    assert auth.headers == {"Authorization": f"Basic {blob}"}
+    assert auth.secrets == {"admin@example.com", "pa55word", blob}
+    assert auth.uses[0].variables == ["A_USER", "A_PASS"]
+
+
+def test_an_api_key_travels_in_a_named_header_or_query_parameter() -> None:
+    env = {"K1": KEY_ONE, "K2": KEY_TWO}
+    auth = parse_auth(["header:X-Custom-Key=K1", "query:app_id=K2"], env)
+    assert auth.headers == {"X-Custom-Key": KEY_ONE} and auth.params == {"app_id": KEY_TWO}
+    assert [(u.scheme, u.name) for u in auth.uses] == [
+        ("header", "X-Custom-Key"),
+        ("query", "app_id"),
+    ]
+    assert auth.secrets == {KEY_ONE, KEY_TWO}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "bearer",
+        "bearer=",
+        "=A_TOKEN",
+        "bearer=lower",
+        "bearer=eyJhbGciOi.payload.signature",  # a token pasted in place of a variable name
+        "token=A_TOKEN",
+        "bearer:x=A_TOKEN",
+        "basic=ONLY",
+        "basic=A:B:C",
+        "basic=A_USER:lower",
+        "header=A_TOKEN",
+        "header:=A_TOKEN",
+        "header:Bad Name=A_TOKEN",
+        "query=A_TOKEN",
+        "query:=A_TOKEN",
+        "query:bad name=A_TOKEN",
+    ],
+)
+def test_a_malformed_value_is_refused_without_being_printed_back(value: str) -> None:
+    with pytest.raises(AuthError) as caught:
+        parse_auth([value], ENV)
+    assert str(caught.value) == FORMS
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({}, "is not set or is empty"),
+        ({"A_TOKEN": ""}, "is not set or is empty"),
+        ({"A_TOKEN": " padded-secret-value"}, "line break or spaces"),
+        ({"A_TOKEN": "secret-with-newline\n"}, "line break or spaces"),
+        ({"A_TOKEN": "secret\x01inside"}, "line break or spaces"),
+        ({"A_TOKEN": "abc"}, "shorter than 4"),
+    ],
+)
+def test_a_bad_variable_is_named_but_its_value_is_never_shown(
+    env: dict[str, str], message: str
+) -> None:
+    with pytest.raises(AuthError, match=message) as caught:
+        parse_auth(["bearer=A_TOKEN"], env)
+    text = str(caught.value)
+    assert "A_TOKEN" in text
+    assert not any(value.strip() and value.strip() in text for value in env.values())
+
+
+CURLY = chr(0x2019)  # a smart quote, as a pasted secret may carry
+
+
+@pytest.mark.parametrize("value", ["bearer=A_TOKEN", "header:X-Key=A_TOKEN"])
+def test_a_non_ascii_header_value_is_refused_without_quoting_it(value: str) -> None:
+    with pytest.raises(AuthError, match="outside ASCII") as caught:
+        parse_auth([value], {"A_TOKEN": f"tok{CURLY}en-value"})
+    assert CURLY not in str(caught.value) and "A_TOKEN" in str(caught.value)
+
+
+def test_non_ascii_is_accepted_where_the_value_is_encoded_not_sent_as_is() -> None:
+    env = {
+        "K": f"k{CURLY}ey-value",
+        "U": "us" + chr(0xE9) + "r-name",
+        "P": "p" + chr(0xE4) + "ssword",
+    }
+    auth = parse_auth(["query:app_id=K", "basic=U:P"], env)
+    assert auth.params == {"app_id": env["K"]}
+    assert auth.headers["Authorization"].startswith("Basic ")
+
+
+def test_the_client_owns_accept_encoding() -> None:
+    with pytest.raises(AuthError, match="cannot set Accept-Encoding"):
+        parse_auth(["header:accept-encoding=A_TOKEN"], ENV)
+
+
+def test_a_basic_user_name_with_a_colon_is_refused() -> None:
+    with pytest.raises(AuthError, match="holds a colon"):
+        parse_auth(["basic=A_USER:A_PASS"], {**ENV, "A_USER": "ad:min"})
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        ["bearer=A_TOKEN", "basic=A_USER:A_PASS"],
+        ["bearer=A_TOKEN", "header:authorization=A_TOKEN"],
+        ["query:id=A_TOKEN", "query:id=A_PASS"],
+        ["header:X-Key=A_TOKEN", "header:x-key=A_PASS"],
+    ],
+)
+def test_the_same_header_or_parameter_twice_is_refused(values: list[str]) -> None:
+    with pytest.raises(AuthError, match="twice"):
+        parse_auth(values, ENV)
+
+
+# --- choosing: credentials, none on purpose, or a refusal ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("security", "top", "expected"),
+    [
+        (None, None, []),
+        ([{"key": []}], None, ["getThing"]),
+        ([{"key": []}, {}], None, []),  # an empty requirement makes the others optional
+        (None, [{"key": []}], ["getThing"]),  # inherited from the document
+        ([], [{"key": []}], []),  # the operation opts out
+    ],
+)
+def test_an_operation_is_protected_only_when_the_spec_requires_a_credential(
+    tmp_path: Path, security: Any, top: Any, expected: list[str]
+) -> None:
+    assert protected_operations(ingest(spec_with(tmp_path, security, top))) == expected
+
+
+def test_auth_and_no_auth_together_are_refused() -> None:
+    with pytest.raises(AuthError, match="cannot be used together"):
+        resolve_auth(["bearer=A_TOKEN"], no_auth=True, model=None, environ=ENV)
+
+
+def test_no_auth_runs_without_credentials_even_on_a_protected_spec() -> None:
+    assert resolve_auth([], no_auth=True, model=ingest(PETSTORE)) is None
+
+
+def test_a_protected_spec_with_no_choice_is_refused_naming_the_way_out() -> None:
+    with pytest.raises(AuthError, match="declare security") as caught:
+        resolve_auth([], no_auth=False, model=ingest(PETSTORE))
+    assert "--no-auth" in str(caught.value) and "bearer=VAR" in str(caught.value)
+
+
+def test_without_a_spec_or_with_nothing_protected_no_choice_is_needed(tmp_path: Path) -> None:
+    assert resolve_auth([], no_auth=False, model=None) is None
+    assert resolve_auth([], no_auth=False, model=ingest(spec_with(tmp_path))) is None
+
+
+def test_credentials_come_from_the_process_environment_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HERMETIC_TEST_TOKEN", TOKEN)
+    auth = resolve_auth(["bearer=HERMETIC_TEST_TOKEN"], no_auth=False, model=None)
+    assert auth is not None and auth.headers == {"Authorization": f"Bearer {TOKEN}"}
+
+
+# --- sending and hiding them --------------------------------------------------------------------
+
+
+def test_the_bearer_token_is_sent_and_hidden_in_what_is_recorded(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        f"""
+def test_sends_it(hermetic_client):
+    body = hermetic_client.get("/whoami").json()
+    assert body["authorization"] == "Bearer {TOKEN}"
+""",
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
+    assert result.status == "passed", result.message
+    (exchange,) = result.exchanges
+    assert exchange.request_headers["authorization"] == REDACTED
+    body = exchange.response_body or ""
+    assert TOKEN not in body and REDACTED in body
+
+
+def test_a_key_in_a_header_or_query_is_hidden_in_urls_bodies_failures_and_curl(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+def test_fails_showing_what_it_got(hermetic_client):
+    assert False, hermetic_client.get("/whoami").text
+""",
+    )
+    keys = {"K1": KEY_ONE, "K2": KEY_TWO}
+    auth = parse_auth(["header:X-Custom-Key=K1", "query:app_id=K2"], keys)
+    (result,) = execute_suite(suite, server, auth=auth)
+    assert result.status == "failed"
+    (exchange,) = result.exchanges
+    assert exchange.request_headers["x-custom-key"] == REDACTED
+    assert exchange.url == f"{server}/whoami?app_id={REDACTED}"
+    assert REDACTED in (result.message or "") and REDACTED in (exchange.response_body or "")
+    everything = result.model_dump_json()
+    assert KEY_ONE not in everything and KEY_TWO not in everything
+
+
+def test_a_query_key_is_hidden_in_the_form_the_url_carries_it(server: str, tmp_path: Path) -> None:
+    key = "ab+cd/ef=gh"  # base64-like: httpx sends it as ab%2Bcd%2Fef%3Dgh
+    suite = write_suite(
+        tmp_path,
+        """
+def test_fails_showing_what_it_got(hermetic_client):
+    assert False, hermetic_client.get("/whoami").text
+""",
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth(["query:app_id=K"], {"K": key}))
+    (exchange,) = result.exchanges
+    assert exchange.url == f"{server}/whoami?app_id={REDACTED}"
+    everything = result.model_dump_json()
+    assert key not in everything and "ab%2Bcd" not in everything and "ab+cd" not in everything
+    assert result.curl is not None and "ab%2B" not in result.curl
+
+
+def test_proxy_variables_are_ignored_while_a_credential_is_in_use(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")  # nothing listens there
+    suite = write_suite(
+        tmp_path,
+        """
+def test_reaches_the_target(hermetic_client):
+    assert hermetic_client.get("/whoami").status_code == 200
+""",
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
+    assert result.status == "passed", result.message
+
+
+def test_a_failure_in_a_test_that_never_used_the_client_is_masked_too(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("A_TOKEN", TOKEN)
+    suite = write_suite(
+        tmp_path, "import os\n\n\ndef test_leaks():\n    assert False, os.environ['A_TOKEN']\n"
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
+    assert result.status == "failed"
+    assert TOKEN not in (result.message or "") and REDACTED in (result.message or "")
+
+
+def test_a_redirect_is_not_followed_so_the_credential_stays_with_the_target(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+def test_redirect(hermetic_client):
+    assert hermetic_client.get("/redirect").status_code == 302
+""",
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
+    assert result.status == "passed" and len(result.exchanges) == 1
+
+
+# --- the run command --------------------------------------------------------------------------
+
+
+def whoami_suite(tmp_path: Path, expected: str) -> Path:
+    return write_suite(
+        tmp_path,
+        f"""
+def test_whoami(hermetic_client):
+    assert hermetic_client.get("/whoami").json()["authorization"] == {expected!r}
+""",
+    )
+
+
+def run_args(server: str, tmp_path: Path, suite: Path, *extra: str) -> list[str]:
+    return [
+        "run", str(suite), "--target", server, "--service", "svc",
+        "--history-dir", str(tmp_path / "h"), *extra,
+    ]  # fmt: skip
+
+
+def test_run_with_auth_sends_the_credential_and_records_names_not_values(
+    server: str, tmp_path: Path
+) -> None:
+    suite = whoami_suite(tmp_path, f"Bearer {TOKEN}")
+    args = run_args(
+        server, tmp_path, suite, "--spec", str(PETSTORE), "--auth", "bearer=HERMETIC_TOKEN"
+    )
+    result = runner.invoke(app, args, env={"HERMETIC_TOKEN": TOKEN})
+    assert result.exit_code == 0, result.output
+    (summary,) = FileRunStore(tmp_path / "h").list()
+    record = FileRunStore(tmp_path / "h").get(summary.service, summary.run_id)
+    assert record.auth == [AuthUse(scheme="bearer", variables=["HERMETIC_TOKEN"])]
+    assert record.unauthenticated is False
+    kept = "".join(p.read_text() for p in (tmp_path / "h").rglob("*.json"))
+    assert TOKEN not in kept and TOKEN not in result.output
+
+
+def test_run_with_no_auth_goes_without_and_says_so_in_the_record(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+def test_whoami(hermetic_client):
+    assert hermetic_client.get("/whoami").json()["authorization"] is None
+""",
+    )
+    args = run_args(server, tmp_path, suite, "--spec", str(PETSTORE), "--no-auth")
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    (summary,) = FileRunStore(tmp_path / "h").list()
+    record = FileRunStore(tmp_path / "h").get(summary.service, summary.run_id)
+    assert record.unauthenticated is True and record.auth == []
+
+
+def test_run_of_a_protected_spec_with_no_choice_stops_before_anything_is_paid_for(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    author = FakeAuthor()
+    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    suite = whoami_suite(tmp_path, "unused")
+    args = run_args(server, tmp_path, suite, "--spec", str(PETSTORE), "--generate")
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert "declare security" in result.output and "--no-auth" in result.output
+    assert author.requests == [] and not any((tmp_path / "h").rglob("*.json"))
+
+
+def test_run_with_a_missing_variable_exits_2_naming_it(server: str, tmp_path: Path) -> None:
+    suite = whoami_suite(tmp_path, "unused")
+    args = run_args(server, tmp_path, suite, "--auth", "bearer=HERMETIC_MISSING")
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert "HERMETIC_MISSING is not set or is empty" in result.output
+    assert not any((tmp_path / "h").rglob("*.json"))
+
+
+def test_run_refuses_auth_together_with_no_auth(server: str, tmp_path: Path) -> None:
+    suite = whoami_suite(tmp_path, "unused")
+    args = run_args(server, tmp_path, suite, "--auth", "bearer=HERMETIC_TOKEN", "--no-auth")
+    result = runner.invoke(app, args, env={"HERMETIC_TOKEN": TOKEN})
+    assert result.exit_code == 2 and "cannot be used together" in result.output

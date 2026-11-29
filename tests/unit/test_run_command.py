@@ -69,7 +69,7 @@ def test_run_with_spec_records_hashes(server: str, tmp_path: Path) -> None:
         app,
         [
             "run", str(write_suite(tmp_path, "== 200")), "--target", server, "--service", "svc",
-            "--spec", str(SPEC), "--docs", str(docs), "--history-dir", str(history),
+            "--spec", str(SPEC), "--no-auth", "--docs", str(docs), "--history-dir", str(history),
         ],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
@@ -276,7 +276,7 @@ def test_a_bad_report_name_fails_before_any_paid_generation(
         app,
         [
             "run", str(suite), "--target", server, "--service", "svc",
-            "--spec", str(SPEC),
+            "--spec", str(SPEC), "--no-auth",
             "--generate", "--report", "nope",
         ],
     )  # fmt: skip
@@ -293,7 +293,7 @@ def test_run_generate_records_the_changes(
         app,
         [
             "run", str(tmp_path / "suite"), "--target", server, "--service", "svc",
-            "--spec", str(SPEC),
+            "--spec", str(SPEC), "--no-auth",
             "--generate", "--history-dir", str(history),
         ],
     )  # fmt: skip
@@ -324,6 +324,7 @@ def test_run_generate_needs_a_spec_and_a_working_author(
             "svc",
             "--spec",
             str(SPEC),
+            "--no-auth",
             "--generate",
         ],
     )
@@ -364,6 +365,7 @@ def test_write_errors_are_reported_not_raised(
             "svc",
             "--spec",
             str(SPEC),
+            "--no-auth",
             "--generate",
         ],
     )
@@ -378,7 +380,7 @@ def test_a_bad_target_fails_before_any_paid_generation(
     suite = tmp_path / "suite"
     result = runner.invoke(
         app,
-        ["run", str(suite), "--target", "ftp://x", "--spec", str(SPEC), "--generate"],
+        ["run", str(suite), "--target", "ftp://x", "--spec", str(SPEC), "--no-auth", "--generate"],
     )
     assert result.exit_code == 2 and "invalid --target" in result.output
     assert author.requests == [] and not suite.exists()
@@ -397,7 +399,17 @@ def test_tests_are_kept_per_service_and_the_service_comes_from_the_spec_title(
     assert (tmp_path / "tests" / PETSTORE_SERVICE / ".hermetic" / "manifest.json").is_file()
     history = tmp_path / "h"
     ran = runner.invoke(
-        app, ["run", "--target", server, "--spec", str(SPEC), "--history-dir", str(history)]
+        app,
+        [
+            "run",
+            "--target",
+            server,
+            "--spec",
+            str(SPEC),
+            "--no-auth",
+            "--history-dir",
+            str(history),
+        ],
     )
     assert ran.exit_code == 0, ran.output
     (summary,) = FileRunStore(history).list(PETSTORE_SERVICE)
@@ -414,7 +426,7 @@ def test_two_services_keep_separate_tests_and_history(
         result = runner.invoke(
             app,
             [
-                *["run", "--target", server, "--spec", str(SPEC), "--generate"],
+                *["run", "--target", server, "--spec", str(SPEC), "--no-auth", "--generate"],
                 *["--service", name, "--history-dir", str(history)],
             ],
         )
