@@ -135,7 +135,7 @@ Each folder's README says where its files came from, at which commit, and under 
 
 ## Known limits
 
-These are gaps in v0.2 that are known and not yet planned in detail:
+These are gaps in v0.3 that are known and not yet planned in detail:
 
 - **Mock error cases depend on the agent's judgment.** Nothing in code says which target operation calls which downstream operation (see Generate and diff), so the agent may skip a call that is there or add a test for one that is not (a wrong one fails or errors when run). Ranges, `default` and 1xx or 3xx responses are not mocked at all, and only WireMock 3.9.1, the pinned image, has been checked.
 - **The `up` lock is narrow.** It is a file beside the compose file, so two `hermetic up` runs that use different compose files for one service are not stopped by it (a stack that is already running still is), and `hermetic down` does not take it, so a `down` during an `up` is not refused. It uses `fcntl`, so `up` does not run on Windows.
