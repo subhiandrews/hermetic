@@ -41,12 +41,12 @@ def seed_access(model: ServiceModel, auth: Auth | None, access: AccessFile) -> S
     undecided = 0
     if logins:
         for operation in model.operations:
-            if not _scoped(operation, model):
-                continue
+            if not _scoped(operation, model) or operation.operation_id in kept:
+                continue  # an entry written by hand stands, and is not "left for you to write"
             allowed = _decide(operation, logins)
             if allowed is None:
                 undecided += 1
-            elif len(allowed) < len(logins) and operation.operation_id not in kept:
+            elif len(allowed) < len(logins):
                 # Everyone may call it otherwise: nothing is refused, so there is no entry.
                 found[operation.operation_id] = AccessEntry(allow=allowed, origin="found")
     result = AccessFile(version=ACCESS_VERSION, operations={**kept, **found})

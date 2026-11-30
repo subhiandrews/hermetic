@@ -253,6 +253,16 @@ def test_what_was_written_by_hand_is_never_changed_and_found_entries_are_replace
     assert after.operations["b"].allow == ["admin"] and after.operations["b"].origin == "found"
 
 
+def test_an_operation_with_an_entry_written_by_hand_is_not_counted_as_left_undecided(
+    tmp_path: Path,
+) -> None:
+    model = ingest(spec_file(tmp_path, {"a": [{"oauth": ["root"]}]}))  # nobody holds `root`
+    auth = run_of(logged_in(scopes("read")), admin=logged_in(scopes("write")))
+    assert seed_access(model, auth, AccessFile()).undecided == 1
+    seeded = seed_access(model, auth, access_of({"a": {"allow": []}}))
+    assert seeded.undecided == 0 and seeded.access.operations["a"].allow == []
+
+
 # --- writing the file --------------------------------------------------------------------------
 
 
