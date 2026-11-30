@@ -70,9 +70,14 @@ def test_embedded_text_cannot_close_its_block() -> None:
     assert '<docs path="a\\".md">' in prompt
 
 
+def test_the_system_prompt_forbids_destroying_the_identity_the_run_uses() -> None:
+    assert "Never delete, deactivate, lock out or change the password" in SYSTEM_PROMPT
+    assert "cover only its refusals and its validation errors" in SYSTEM_PROMPT
+
+
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("5", "b817bbc52584"), (
+    assert (PROMPT_VERSION, digest) == ("6", "dc628e6dbc64"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )
