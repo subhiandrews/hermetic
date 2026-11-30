@@ -18,8 +18,10 @@ _STYLE = (
 def _exchange(exchange: Exchange) -> str:
     status = "no response" if exchange.status_code is None else str(exchange.status_code)
     body = exchange.response_body or ""
+    who = f" (as {exchange.identity})" if exchange.identity else ""
     return (
-        f"<p>{escape(exchange.method)} {escape(exchange.url)} &rarr; {escape(status)}</p>"
+        f"<p>{escape(exchange.method)} {escape(exchange.url)} &rarr; {escape(status)}"
+        f"{escape(who)}</p>"
         f"<pre>{escape(body)}</pre>"
     )
 

@@ -8,7 +8,7 @@ import os
 import re
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 import httpx
@@ -25,6 +25,13 @@ _HEADER = re.compile(r"[A-Za-z0-9-]{1,100}\Z")
 _PARAMETER = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
 _SCHEME_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
 _SCOPE = re.compile(r"[A-Za-z0-9:._/-]{1,100}\Z")
+DEFAULT_IDENTITY = "default"  # what `--auth` gives, and what `hermetic_client` sends
+_IDENTITY_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
+IDENTITY_FORM = (
+    "--identity expects NAME=<an --auth value>, for example admin=bearer=ADMIN_TOKEN: a name "
+    "of lower-case letters, digits, - and _ that starts with a letter, and is not "
+    f"{DEFAULT_IDENTITY!r}"
+)
 _ORIGIN_FORM = "--token-origin expects an origin only: https://HOST or https://HOST:PORT"
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}\Z")  # an RFC 6749 error code, safe to show
 
@@ -122,14 +129,26 @@ class Auth:
     secrets: frozenset[str]
     uses: tuple[AuthUse, ...]
     login: Login | None = None  # a token that is fetched, and fetched again when it runs out
+    # The other identities of the run, by name (`--identity`). This one, the default, is what
+    # `--auth` gives; each of these has its own credentials and its own login.
+    identities: dict[str, Auth] = field(default_factory=dict)
 
     def request_headers(self) -> dict[str, str]:
         """The headers every request carries: the fixed ones and the login's current token."""
         return {**self.headers, **(self.login.headers() if self.login else {})}
 
     def all_secrets(self) -> frozenset[str]:
-        """Every value to hide, the tokens received so far included."""
-        return self.secrets | (frozenset(self.login.secrets) if self.login else frozenset())
+        """Every value to hide, the tokens received so far included, of every identity."""
+        own = self.secrets | (frozenset(self.login.secrets) if self.login else frozenset())
+        return own.union(*(other.all_secrets() for other in self.identities.values()))
+
+    def recorded_uses(self) -> list[AuthUse]:
+        """What the run record keeps: every credential of every identity, never a value."""
+        return [*self.uses, *(u for other in self.identities.values() for u in other.uses)]
+
+    def is_empty(self) -> bool:
+        """Whether the run was given no credential at all, as with `--no-auth`."""
+        return not (self.headers or self.params or self.login or self.identities or self.uses)
 
     def ensure(self) -> None:
         """Replace a token that is about to expire."""
@@ -195,35 +214,86 @@ def resolve_auth(
     timeout: float = 30.0,
     scopes: Sequence[str] = (),
     token_origin: str | None = None,
+    identities: Sequence[str] = (),
 ) -> Auth | None:
     """The credentials for a run, or None when it runs without any on purpose.
 
-    A spec with protected operations and no choice made is refused: a skipped or refused test
-    must not pass as an authenticated result, least of all in a pipeline nobody watches. An
-    OAuth2 login is done here, once, so a refused one stops the run before any test or any
-    paid step.
+    `values` are the `--auth` ones: the default identity. `identities` are `--identity
+    NAME=<an --auth value>`; a name given twice adds a credential to it. A spec with protected
+    operations and no choice made is refused: a skipped or refused test must not pass as an
+    authenticated result, least of all in a pipeline nobody watches. An OAuth2 login is done
+    here, once for each identity, so a refused one stops the run before any test or any paid
+    step.
     """
     if no_auth and values:
         raise AuthError("--auth and --no-auth cannot be used together")
+    if no_auth and identities:
+        raise AuthError("--identity and --no-auth cannot be used together")
+    named = parse_identities(identities)
     if no_auth:
         _refuse_login_options(scopes, token_origin)
         return None
-    if values:
-        env = os.environ if environ is None else environ
-        logins = [v for v in values if v.partition("=")[0].startswith("oauth2-")]
-        fixed = parse_auth([v for v in values if v not in logins], env)
-        if not logins:
-            _refuse_login_options(scopes, token_origin)
-            return fixed
-        return _with_login(fixed, logins, env, model, target, timeout, scopes, token_origin)
-    _refuse_login_options(scopes, token_origin)
-    protected = protected_operations(model) if model is not None else []
-    if protected:
-        raise AuthError(
-            f"{len(protected)} operation(s) in the spec declare security, and no credential was "
-            f"given. {FORMS}; or pass --no-auth to run without credentials"
-        )
-    return None
+    env = os.environ if environ is None else environ
+    asked = [*values, *(v for vs in named.values() for v in vs)]
+    if not any(_is_login(v) for v in asked):
+        _refuse_login_options(scopes, token_origin)
+    if not values:
+        protected = protected_operations(model) if model is not None else []
+        if protected and named:
+            raise AuthError(
+                f"{len(protected)} operation(s) in the spec declare security, and --auth gave "
+                f"the default identity no credential: --identity names only the others. {FORMS}"
+            )
+        if protected:
+            raise AuthError(
+                f"{len(protected)} operation(s) in the spec declare security, and no credential "
+                f"was given. {FORMS}; or pass --no-auth to run without credentials"
+            )
+        if not named:
+            return None
+    ask = (env, model, target, timeout, scopes, token_origin)
+    default = _credentials(values, *ask) if values else Auth({}, {}, frozenset(), ())
+    others: dict[str, Auth] = {}
+    for name, own in named.items():
+        try:
+            found = _credentials(own, *ask)
+        except AuthError as exc:
+            raise AuthError(f"identity {name}: {exc}") from exc
+        uses = tuple(u.model_copy(update={"identity": name}) for u in found.uses)
+        others[name] = replace(found, uses=uses)
+    return replace(default, identities=others)
+
+
+def parse_identities(values: Sequence[str]) -> dict[str, list[str]]:
+    """`--identity NAME=<an --auth value>` as name -> the --auth values, in the order given."""
+    named: dict[str, list[str]] = {}
+    for value in values:
+        name, separator, rest = value.partition("=")
+        if not separator or not rest or not _IDENTITY_NAME.match(name) or name == DEFAULT_IDENTITY:
+            raise AuthError(IDENTITY_FORM)
+        named.setdefault(name, []).append(rest)
+    return named
+
+
+def _is_login(value: str) -> bool:
+    return value.partition("=")[0].startswith("oauth2-")
+
+
+def _credentials(
+    values: Sequence[str],
+    environ: Mapping[str, str],
+    model: ServiceModel | None,
+    target: str | None,
+    timeout: float,
+    scopes: Sequence[str],
+    token_origin: str | None,
+) -> Auth:
+    """One identity's credentials: the fixed ones, and the token its login gives, if any."""
+    logins = [v for v in values if _is_login(v)]
+    fixed = parse_auth([v for v in values if v not in logins], environ)
+    if not logins:
+        return fixed
+    return _with_login(fixed, logins, environ, model, target, timeout, scopes, token_origin)
 
 
 def _with_login(

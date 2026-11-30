@@ -29,6 +29,8 @@ class Exchange(_Frozen):
     request_body_complete: bool = True
     # Sent by `hermetic_anonymous`: no credential, on purpose. Older records read as False.
     anonymous: bool = False
+    # The `--identity` that sent it, through `hermetic_as`; none for the default identity.
+    identity: str | None = None
     status_code: int | None  # None when no response arrived (connection error, timeout)
     response_headers: dict[str, str]
     response_body: str | None
@@ -71,6 +73,8 @@ class AuthUse(_Frozen):
     name: str | None = None  # the header or query parameter, for those two schemes
     # For an OAuth2 login: the origin the run named with --token-origin, where it may log in.
     token_origin: str | None = None
+    # The `--identity` it belongs to; none for `--auth`, the default identity.
+    identity: str | None = None
 
 
 class RunRecord(_Frozen):

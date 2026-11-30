@@ -23,6 +23,7 @@ from hermetic.discover import (
 from hermetic.discover import discover as run_discovery
 from hermetic.execute import ExecuteError, check_target
 from hermetic.execute.auth import AuthError, resolve_auth
+from hermetic.execute.identities import check_identities
 from hermetic.execute.mocks import MockError, check_mock, check_mock_name
 from hermetic.generate import (
     GenerateError,
@@ -531,6 +532,15 @@ def run(
             "them and no --auth is given; the run is recorded as unauthenticated.",
         ),
     ] = False,
+    identity: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Another identity the tests can act as (repeatable): NAME=<an --auth value>, "
+            "for example admin=bearer=ADMIN_TOKEN or user=oauth2-password=U_VAR:P_VAR. --auth "
+            "is the default identity, which `hermetic_client` sends; a test picks another with "
+            '`hermetic_as("admin")`. A name given twice adds a credential to it.'
+        ),
+    ] = None,
     scope: Annotated[
         list[str] | None,
         typer.Option(
@@ -580,7 +590,9 @@ def run(
             timeout=timeout,
             scopes=scope or [],
             token_origin=token_origin,
+            identities=identity or [],
         )
+        check_identities(suite_dir, credentials)
         changes: list[SuiteChange] = []
         author = make_author() if generate_first else None
         # What a typo can break is checked before the step that pays for model calls and
