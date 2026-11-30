@@ -33,6 +33,9 @@ from hermetic.generate.validate import MAX_SOURCE_BYTES, SourceRejected, validat
 from hermetic.history.models import SuiteChange
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
+from hermetic.security import SecurityTestError
+from hermetic.security import apply as security_apply
+from hermetic.security import plan as security_plan
 
 MANIFEST_NAME = Path(".hermetic") / "manifest.json"
 MAX_CONCURRENT_AUTHORS = 4
@@ -66,6 +69,7 @@ def generate_suite(
     identities: Sequence[str] = (),
     access: AccessFile | None = None,
     failures: list[OperationFailure] | None = None,
+    security: bool = False,
 ) -> list[SuiteChange]:
     """Bring the suite in `suite_dir` in line with the spec and return what changed.
 
@@ -73,6 +77,9 @@ def generate_suite(
     identities a test may act as, and `access` says which of them may call each operation. None
     of these is part of an operation's fragment hash, so a change to one rewrites nothing by
     itself: use `force`.
+
+    With `security`, the authentication probes of `hermetic.security` are brought in line with
+    the spec as well, after the functional tests, and their changes are returned with theirs.
 
     Every new test is authored and validated before any file is written, so an authoring or
     validation failure leaves the suite and the manifest as they were, and the first one in
@@ -91,6 +98,12 @@ def generate_suite(
     if unknown:  # a typo here would silently record nothing for the operation it meant
         names = ", ".join(ascii(name) for name in unknown[:10])
         raise GenerateError(f"the access file names operations the spec does not have: {names}")
+    probes = None
+    if security:  # decided now, so a conflict stops the run before any paid call
+        try:
+            probes = security_plan(model, suite_dir)
+        except SecurityTestError as exc:
+            raise GenerateError(str(exc)) from exc
     manifest_path = suite_dir / MANIFEST_NAME
     manifest = load_manifest(manifest_path)
     plan = plan_changes(
@@ -234,6 +247,8 @@ def generate_suite(
     reasons = {key: _reason(reason, result.note) for key, (result, reason) in authored.items()}
     entries = _next_entries(manifest, plan, author.prompt_version, reasons)
     save_manifest(manifest_path, Manifest(entries=entries))
+    if probes is not None:  # written by code from the spec, so free to rewrite whenever it changes
+        changes.extend(security_apply(probes, suite_dir))
     return changes
 
 

@@ -347,6 +347,15 @@ def generate(
             "Changing either rewrites no test by itself; use --force."
         ),
     ] = None,
+    security: Annotated[
+        bool,
+        typer.Option(
+            "--security/--no-security",
+            help="Also write the security tests that code derives from the spec (today: that "
+            "every protected operation refuses a request with no credential or a junk one). "
+            "They cost no model call and are rewritten when the spec changes.",
+        ),
+    ] = True,
 ) -> None:
     """Write or update the test suite for the spec; only changed operations are rewritten."""
     try:
@@ -366,6 +375,7 @@ def generate(
             identities=names,
             access=access,
             failures=failures,
+            security=security,
         )
     except (
         IngestError,
@@ -623,6 +633,15 @@ def run(
             "recorded with the run. Plain http is allowed only on this machine."
         ),
     ] = None,
+    security: Annotated[
+        bool,
+        typer.Option(
+            "--security/--no-security",
+            help="With --generate: also write the security tests that code derives from the "
+            "spec (today: that every protected operation refuses a request with no credential "
+            "or a junk one). They cost no model call and are rewritten when the spec changes.",
+        ),
+    ] = True,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
 
@@ -698,6 +717,7 @@ def run(
                 identities=names,
                 access=access,
                 failures=failures,
+                security=security,
             )
             _echo_changes(changes, failed=bool(failures))
             if failures:  # a run of a suite with a gap would pass and hide it

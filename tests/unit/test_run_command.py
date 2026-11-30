@@ -294,7 +294,7 @@ def test_run_generate_records_the_changes(
         [
             "run", str(tmp_path / "suite"), "--target", server, "--service", "svc",
             "--spec", str(SPEC), "--no-auth",
-            "--generate", "--history-dir", str(history),
+            "--generate", "--no-security", "--history-dir", str(history),
         ],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
@@ -307,7 +307,17 @@ def test_run_generate_needs_a_spec_and_a_working_author(
     server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     no_spec = runner.invoke(
-        app, ["run", str(tmp_path), "--target", server, "--service", "svc", "--generate"]
+        app,
+        [
+            "run",
+            str(tmp_path),
+            "--target",
+            server,
+            "--service",
+            "svc",
+            "--generate",
+            "--no-security",
+        ],
     )
     assert no_spec.exit_code == 2 and "--generate needs --spec" in no_spec.output
     author = FakeAuthor()
@@ -326,6 +336,7 @@ def test_run_generate_needs_a_spec_and_a_working_author(
             str(SPEC),
             "--no-auth",
             "--generate",
+            "--no-security",
         ],
     )
     assert broken.exit_code == 2 and "could not write a test" in broken.output
@@ -367,6 +378,7 @@ def test_write_errors_are_reported_not_raised(
             str(SPEC),
             "--no-auth",
             "--generate",
+            "--no-security",
         ],
     )
     assert run.exit_code == 2 and "error:" in run.output
@@ -394,7 +406,7 @@ def test_tests_are_kept_per_service_and_the_service_comes_from_the_spec_title(
 ) -> None:
     use_fake_author(monkeypatch, FakeAuthor())
     monkeypatch.chdir(tmp_path)
-    generated = runner.invoke(app, ["generate", str(SPEC)])
+    generated = runner.invoke(app, ["generate", str(SPEC), "--no-security"])
     assert generated.exit_code == 0, generated.output
     assert (tmp_path / "tests" / PETSTORE_SERVICE / ".hermetic" / "manifest.json").is_file()
     history = tmp_path / "h"
@@ -426,7 +438,16 @@ def test_two_services_keep_separate_tests_and_history(
         result = runner.invoke(
             app,
             [
-                *["run", "--target", server, "--spec", str(SPEC), "--no-auth", "--generate"],
+                *[
+                    "run",
+                    "--target",
+                    server,
+                    "--spec",
+                    str(SPEC),
+                    "--no-auth",
+                    "--generate",
+                    "--no-security",
+                ],
                 *["--service", name, "--history-dir", str(history)],
             ],
         )
