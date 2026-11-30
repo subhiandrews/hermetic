@@ -87,6 +87,9 @@ class Login:
         self._token = ""
         self._expires_at: float | None = None
         self.secrets: set[str] = set(secrets)  # what was sent, and every token received
+        # The scopes the token carries: what the server says it granted, or else what the
+        # login asked for (RFC 6749 section 5.1). None when neither is known.
+        self.granted: frozenset[str] | None = None
 
     def headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._token}"} if self._token else {}
@@ -116,6 +119,7 @@ class Login:
             raise AuthError(f"the login was refused with status {status}{_error_code(body)}")
         token, lifetime = _token_from(body)
         self._token = token
+        self.granted = _granted_from(body, self._form.get("scope"))
         self.secrets.add(token)
         self._expires_at = None if lifetime is None else time.monotonic() + lifetime
 
@@ -145,6 +149,16 @@ class Auth:
     def recorded_uses(self) -> list[AuthUse]:
         """What the run record keeps: every credential of every identity, never a value."""
         return [*self.uses, *(u for other in self.identities.values() for u in other.uses)]
+
+    def known_scopes(self) -> frozenset[str] | None:
+        """The scopes this identity's token carries, or None when they are not known.
+
+        Only a login can say: a fixed credential carries whatever the service decides, and a
+        login with a fixed credential beside it may too.
+        """
+        if self.login is None or self.headers or self.params:
+            return None
+        return self.login.granted
 
     def is_empty(self) -> bool:
         """Whether the run was given no credential at all, as with `--no-auth`."""
@@ -481,6 +495,27 @@ def _token_from(body: bytes) -> tuple[str, float | None]:
     if isinstance(expires, int | float) and not isinstance(expires, bool) and expires > 0:
         return token, float(min(expires, MAX_EXPIRES))
     return token, None
+
+
+def _granted_from(body: bytes, requested: str | None) -> frozenset[str] | None:
+    """The scopes of a token reply that `_token_from` accepted, or None when they are not known.
+
+    A reply may leave `scope` out when it is what the login asked for (RFC 6749 section 5.1).
+    A `scope` that is not a list of scope names is not trusted: it is treated as unknown. So is
+    one that holds more than the login asked for, which a server that ignores the request may
+    do. That is the only check there is: without `--scope` nothing was asked, and the server's
+    own account of what it granted is taken as it stands.
+    """
+    data = json.loads(body)
+    scope = data.get("scope", requested)
+    if not isinstance(scope, str):
+        return None
+    names = scope.split()
+    if not names or not all(_SCOPE.match(name) for name in names):
+        return None
+    if requested is not None and not set(names) <= set(requested.split()):
+        return None
+    return frozenset(names)
 
 
 def _parse(value: str) -> tuple[AuthScheme, str | None, list[str]]:

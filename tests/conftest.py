@@ -17,6 +17,8 @@ from tests.fake_admin import FakeAdmin
 
 GOOD_USER, GOOD_PASSWORD = "good-user", "good-pass-1"
 GOOD_CLIENT, GOOD_SECRET = "client-id-1", "client-secret-1"
+ADMIN_USER = "admin-user"  # on /token-scoped only: logs in with GOOD_PASSWORD, holds more scopes
+SCOPED_PATH = "/token-scoped"  # a token endpoint whose reply says which scopes it granted
 TOKEN_CALLS: list[dict[str, Any]] = []  # what each request to a token endpoint carried
 TOKEN_STATE = {"issued": 0}  # how many tokens the endpoint has given this test
 TOKEN_LIFETIMES = {"/token": 3600, "/token-short": 10}  # seconds; others give none
@@ -129,13 +131,14 @@ class _Handler(BaseHTTPRequestHandler):
         elif path in TOKEN_FIXED:
             self._raw(*TOKEN_FIXED[path])
         elif form.get("grant_type") == "password":
-            granted = (form.get("username"), form.get("password")) == (GOOD_USER, GOOD_PASSWORD)
-            self._granted(path, granted, 400)
+            users = {GOOD_USER, ADMIN_USER} if path == SCOPED_PATH else {GOOD_USER}
+            granted = form.get("username") in users and form.get("password") == GOOD_PASSWORD
+            self._granted(path, granted, 400, form.get("username"))
         else:
             basic = base64.b64encode(f"{GOOD_CLIENT}:{GOOD_SECRET}".encode()).decode()
             self._granted(path, authorization == f"Basic {basic}", 401)
 
-    def _granted(self, path: str, granted: bool, refusal: int) -> None:
+    def _granted(self, path: str, granted: bool, refusal: int, user: str | None = None) -> None:
         if not granted:
             self._reply(refusal, {"error": "invalid_grant"})
             return
@@ -146,6 +149,8 @@ class _Handler(BaseHTTPRequestHandler):
         }
         if path in TOKEN_LIFETIMES:
             reply["expires_in"] = TOKEN_LIFETIMES[path]
+        if path == SCOPED_PATH:
+            reply["scope"] = "read write" if user == ADMIN_USER else "read"
         self._reply(200, reply)
 
     def do_POST(self) -> None:
