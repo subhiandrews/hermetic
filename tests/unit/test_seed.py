@@ -14,6 +14,7 @@ from hermetic.cli import app
 from hermetic.execute.auth import Auth, Login, _granted_from, resolve_auth
 from hermetic.generate.access import (
     ACCESS_NAME,
+    MAX_ALLOWED,
     AccessError,
     AccessFile,
     load_access,
@@ -191,6 +192,18 @@ def test_a_scheme_the_identities_did_not_log_in_with_is_left_undecided(tmp_path:
     model = ingest(spec_file(tmp_path, {"op": [{"other": ["x"]}]}))
     auth = run_of(logged_in(scopes("read")), admin=logged_in(scopes("write")))
     assert seed_access(model, auth, AccessFile()).undecided == 1
+
+
+def test_an_operation_more_identities_may_call_than_an_entry_can_list_is_left_undecided(
+    tmp_path: Path,
+) -> None:
+    model = ingest(spec_file(tmp_path, {"op": [{"oauth": ["write"]}]}))
+    holders = {f"user{i}": logged_in(scopes("write")) for i in range(MAX_ALLOWED)}
+    auth = run_of(logged_in(scopes("read")), **holders)  # 64 may call it, the default may not
+    assert seed_access(model, auth, AccessFile()).access.operations["op"].allow == list(holders)
+    holders["one-more"] = logged_in(scopes("write"))
+    seeded = seed_access(model, run_of(logged_in(scopes("read")), **holders), AccessFile())
+    assert seeded.access.operations == {} and seeded.undecided == 1
 
 
 def test_an_operation_nobody_in_the_run_may_call_is_left_undecided(tmp_path: Path) -> None:

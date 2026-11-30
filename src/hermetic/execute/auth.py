@@ -502,8 +502,9 @@ def _granted_from(body: bytes, requested: str | None) -> frozenset[str] | None:
 
     A reply may leave `scope` out when it is what the login asked for (RFC 6749 section 5.1).
     A `scope` that is not a list of scope names is not trusted: it is treated as unknown. So is
-    one that holds more than the login asked for: the server may be over-granting, and an
-    entry built on that would hide the escalation a refusal test exists to find.
+    one that holds more than the login asked for, which a server that ignores the request may
+    do. That is the only check there is: without `--scope` nothing was asked, and the server's
+    own account of what it granted is taken as it stands.
     """
     data = json.loads(body)
     scope = data.get("scope", requested)

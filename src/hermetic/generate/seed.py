@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from hermetic.execute.auth import Auth
-from hermetic.generate.access import ACCESS_VERSION, AccessEntry, AccessFile
+from hermetic.generate.access import ACCESS_VERSION, MAX_ALLOWED, AccessEntry, AccessFile
 from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
@@ -91,7 +91,9 @@ def _decide(
             allowed.append(name)
     if len(allowed) == len(logins):
         return AccessEntry(allow=[], origin="found")
-    if not allowed:  # nobody holds the scopes: more likely a run that asked for too little
+    if not allowed or len(allowed) > MAX_ALLOWED:
+        # Nobody holds the scopes (more likely a run that asked for too little), or too many
+        # identities for an entry to list: leave it to the file's author.
         return None
     return AccessEntry(allow=allowed, origin="found")
 
