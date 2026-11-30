@@ -218,6 +218,39 @@ def validate_source(source: str, operation_id: str, identities: Collection[str] 
             and not any(_marks_operation(d, operation_id) for d in function.decorator_list)
         ):
             raise SourceRejected(f"{function.name} lacks @pytest.mark.operation({operation_id!r})")
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef) and _only_skips(function):
+            raise SourceRejected(
+                f"{function.name} only calls pytest.skip, so it tests nothing: write the test"
+            )
+
+
+def _only_skips(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True for a test that does nothing but skip: `pytest.skip(...)` (or an imported `skip`),
+    with at most a docstring, `pass` or a bare `return` beside it.
+
+    A run counts that as skipped while its operation looks covered. A skip inside a condition,
+    or beside any other statement, is real work and is left alone; so is a `@pytest.mark.skip`
+    decorator, which is a visible, deliberate skip.
+    """
+    if not function.name.startswith("test_"):
+        return False
+    skips = 0
+    for statement in function.body:
+        if isinstance(statement, ast.Pass) or (
+            isinstance(statement, ast.Return) and statement.value is None
+        ):
+            continue
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+            continue  # a docstring
+        if (
+            isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Call)
+            and ast.unparse(statement.value.func) in {"pytest.skip", "skip"}
+        ):
+            skips += 1
+            continue
+        return False
+    return skips > 0
 
 
 def _reserved_name(name: str) -> bool:
