@@ -17,6 +17,19 @@ class MockSurface:
 
 
 @dataclass(frozen=True)
+class IdentityAccess:
+    """The other identities a test may act as, and who may call one operation (see the access file).
+
+    The default identity, which `hermetic_client` sends, is not in `names`.
+    """
+
+    names: tuple[str, ...]  # the NAMEs of `hermetic run --identity NAME=...`
+    # Who may call this operation, "default" included, or None when the access file says nothing
+    # about it. Then no test asserts a refusal for it.
+    allowed: tuple[str, ...] | None
+
+
+@dataclass(frozen=True)
 class AuthorRequest:
     operation: Operation
     service_title: str
@@ -28,6 +41,8 @@ class AuthorRequest:
     # What the operation requires (see Operation.required_security): empty when it needs no
     # credential, and then the test gets no `hermetic_anonymous` fixture.
     security: tuple[tuple[str, ...], ...] = ()
+    # None: the run has no other identity, and the test gets no `hermetic_as` fixture.
+    identities: IdentityAccess | None = None
 
 
 @dataclass(frozen=True)

@@ -13,13 +13,13 @@ import json
 import re
 
 from hermetic.agent.prompt import data, quoted
-from hermetic.generate.author import AuthoredTest, AuthorRequest, MockSurface
+from hermetic.generate.author import AuthoredTest, AuthorRequest, IdentityAccess, MockSurface
 from hermetic.generate.validate import ALLOWED_IMPORTS, FORBIDDEN_NAMES, MARK_NAMES, PYTEST_API
 
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
 # pins its hash and fails until someone decides whether to bump this.
-PROMPT_VERSION = "4"
+PROMPT_VERSION = "5"
 
 # One rejected test aborts the whole generation, so the names validation refuses are listed.
 _BANNED_NAMES = ", ".join(sorted(FORBIDDEN_NAMES))
@@ -48,6 +48,16 @@ Rules for the module:
   for a test that a request without credentials is refused, asserting the status the spec or
   docs give for that, or else that the status is 401 or 403. Never use it to test success.
   Without an <auth> block do not use `hermetic_anonymous`.
+- Only when the request has an <identities> block, the `hermetic_as` fixture is also available:
+  hermetic_as("admin") is an httpx.Client that acts as that identity, while `hermetic_client`
+  is the default identity. Call it only in that form, with a name the block lists, written as a
+  string literal and never through a variable. The block says which identities may call this
+  operation and which are expected to be refused. For each identity it lists as refused, add
+  one test that calls the operation as that identity and asserts the status the spec or docs
+  give for a refused caller, or else 403 (404 only when they say the service answers that to
+  hide the thing). Never assert a success status for a refused identity. When the block says
+  nothing is recorded, or lists nobody as refused, write no such test and do not use
+  `hermetic_as`. Without an <identities> block do not use `hermetic_as`.
 - Only when the request has a <mocks> block, the `hermetic_mocks` fixture lets a test make a
   downstream service the API calls answer with an error its own spec declares:
   hermetic_mocks["carts"].answer("getCart", 404) (the mock name and operationId as a string,
@@ -100,6 +110,8 @@ def build_prompt(request: AuthorRequest) -> str:
     ]
     if request.security:
         parts.extend(["<auth>", data(_auth_line(request.security)), "</auth>"])
+    if request.identities is not None:
+        parts.extend(["<identities>", data(_identity_lines(request.identities)), "</identities>"])
     if request.mocks:
         parts.extend(["<mocks>", data(_mock_lines(request.mocks)), "</mocks>"])
     budget = MAX_DOC_CHARS
@@ -124,6 +136,23 @@ def _auth_line(security: tuple[tuple[str, ...], ...]) -> str:
     """The credentials an operation needs, by the spec's scheme names: `"a" or "b" and "c"`."""
     alternatives = (" and ".join(quoted(scheme) for scheme in each) for each in security)
     return f"This operation needs one of: {' or '.join(alternatives)}"
+
+
+def _identity_lines(offer: IdentityAccess) -> str:
+    """The identities a test may act as, and who may call this operation, by name only."""
+    names = ", ".join(quoted(name) for name in offer.names)
+    lines = [f"Other identities this run can act as: {names}. The default is `hermetic_client`."]
+    if offer.allowed is None:
+        lines.append("Who may call this operation is not recorded: write no refusal test.")
+        return "\n".join(lines)
+    allowed = ", ".join(quoted(name) for name in offer.allowed) or "none of them"
+    lines.append(f"May call this operation: {allowed}.")
+    refused = [name for name in offer.names if name not in offer.allowed]
+    if refused:
+        lines.append(f"Expected to be refused: {', '.join(quoted(name) for name in refused)}.")
+    else:
+        lines.append("No other identity is expected to be refused: write no refusal test.")
+    return "\n".join(lines)
 
 
 def _mock_lines(mocks: tuple[MockSurface, ...]) -> str:

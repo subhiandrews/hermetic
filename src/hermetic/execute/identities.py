@@ -5,9 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from hermetic.execute.auth import DEFAULT_IDENTITY, Auth, AuthError
-
-FIXTURE = "hermetic_as"
+from hermetic.execute.auth import Auth, AuthError
+from hermetic.identity import DEFAULT_IDENTITY, FIXTURE
 
 
 def literal_identities(suite: Path) -> set[str]:

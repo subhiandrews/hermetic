@@ -14,6 +14,8 @@ from urllib.parse import quote, quote_plus, urljoin, urlsplit
 import httpx
 
 from hermetic.history.models import AuthScheme, AuthUse
+from hermetic.identity import DEFAULT_IDENTITY
+from hermetic.identity import NAME as IDENTITY_NAME
 from hermetic.ingest import ServiceModel
 from hermetic.net import LOOPBACK_NAMES, is_header_token, origin_of
 from hermetic.redact import MIN_MASKED_LENGTH
@@ -25,8 +27,6 @@ _HEADER = re.compile(r"[A-Za-z0-9-]{1,100}\Z")
 _PARAMETER = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
 _SCHEME_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
 _SCOPE = re.compile(r"[A-Za-z0-9:._/-]{1,100}\Z")
-DEFAULT_IDENTITY = "default"  # what `--auth` gives, and what `hermetic_client` sends
-_IDENTITY_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 IDENTITY_FORM = (
     "--identity expects NAME=<an --auth value>, for example admin=bearer=ADMIN_TOKEN: a name "
     "of lower-case letters, digits, - and _ that starts with a letter, and is not "
@@ -264,12 +264,23 @@ def resolve_auth(
     return replace(default, identities=others)
 
 
+def check_identity_name(name: str) -> str:
+    """`name` itself, if `--identity` can take it. The access file takes the same names, and also
+    "default", which it may list as allowed."""
+    if not IDENTITY_NAME.match(name) or name == DEFAULT_IDENTITY:
+        raise AuthError(
+            "an identity name is lower-case letters, digits, - and _, starts with a letter, "
+            f"and is not {DEFAULT_IDENTITY!r}"
+        )
+    return name
+
+
 def parse_identities(values: Sequence[str]) -> dict[str, list[str]]:
     """`--identity NAME=<an --auth value>` as name -> the --auth values, in the order given."""
     named: dict[str, list[str]] = {}
     for value in values:
         name, separator, rest = value.partition("=")
-        if not separator or not rest or not _IDENTITY_NAME.match(name) or name == DEFAULT_IDENTITY:
+        if not separator or not rest or not IDENTITY_NAME.match(name) or name == DEFAULT_IDENTITY:
             raise AuthError(IDENTITY_FORM)
         named.setdefault(name, []).append(rest)
     return named

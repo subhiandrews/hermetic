@@ -22,7 +22,7 @@ from hermetic.discover import (
 )
 from hermetic.discover import discover as run_discovery
 from hermetic.execute import ExecuteError, check_target
-from hermetic.execute.auth import AuthError, resolve_auth
+from hermetic.execute.auth import AuthError, check_identity_name, parse_identities, resolve_auth
 from hermetic.execute.identities import check_identities
 from hermetic.execute.mocks import MockError, check_mock, check_mock_name
 from hermetic.generate import (
@@ -33,6 +33,7 @@ from hermetic.generate import (
     generate_suite,
     mock_surface,
 )
+from hermetic.generate.access import ACCESS_NAME, AccessError, load_access
 from hermetic.history import (
     API_TOKEN_ENV,
     RunRecord,
@@ -335,6 +336,15 @@ def generate(
             "declares. Changing it rewrites no test by itself; use --force."
         ),
     ] = None,
+    identity: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="The NAME of an identity the tests may act as (repeatable), the NAME of "
+            "`hermetic run --identity NAME=...`. Which of them may call each operation is read "
+            "from <suite>/.hermetic/access.json; tests then assert a refusal for the others. "
+            "Changing either rewrites no test by itself; use --force."
+        ),
+    ] = None,
 ) -> None:
     """Write or update the test suite for the spec; only changed operations are rewritten."""
     try:
@@ -342,8 +352,26 @@ def generate(
         service_id = resolve_service(model.title, service)
         suite_dir = suite or _default_suite(service_id)
         surfaces = _parse_mock_specs(mock_spec or [])
-        changes = generate_suite(model, make_author(), suite_dir, force=force, mocks=surfaces)
-    except (IngestError, InvalidServiceError, GenerateError, ManifestError, OSError) as exc:
+        names = list(dict.fromkeys(check_identity_name(name) for name in identity or []))
+        access = load_access(suite_dir / ACCESS_NAME) if names else None
+        changes = generate_suite(
+            model,
+            make_author(),
+            suite_dir,
+            force=force,
+            mocks=surfaces,
+            identities=names,
+            access=access,
+        )
+    except (
+        IngestError,
+        InvalidServiceError,
+        GenerateError,
+        ManifestError,
+        AccessError,
+        AuthError,
+        OSError,
+    ) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     _echo_changes(changes)
@@ -607,7 +635,11 @@ def run(
         sinks = load_sinks(report or ["stdout"], SinkContext(output_dir=report_dir))
         store = open_store(history_dir)
         if model is not None and author is not None:
-            changes = generate_suite(model, author, suite_dir, mocks=surfaces)
+            names = list(parse_identities(identity or []))
+            access = load_access(suite_dir / ACCESS_NAME) if names else None
+            changes = generate_suite(
+                model, author, suite_dir, mocks=surfaces, identities=names, access=access
+            )
             _echo_changes(changes)
         record = run_suite(
             suite_dir,
@@ -628,6 +660,7 @@ def run(
         InvalidServiceError,
         GenerateError,
         ManifestError,
+        AccessError,
         ExecuteError,
         AuthError,
         RunStoreError,
