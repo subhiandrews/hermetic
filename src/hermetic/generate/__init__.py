@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from hermetic.diffing.manifest import Manifest, ManifestEntry, ManifestError
-from hermetic.generate.author import AuthoredTest, AuthorRequest, MockSurface, SuiteAuthor
+from hermetic.generate.author import (
+    AuthoredTest,
+    AuthorRequest,
+    MockSurface,
+    Rejection,
+    SuiteAuthor,
+)
 from hermetic.generate.mocks import mock_surface
 from hermetic.generate.suite import GenerateError, OperationFailure, generate_suite
 
@@ -16,6 +22,7 @@ __all__ = [
     "ManifestError",
     "MockSurface",
     "OperationFailure",
+    "Rejection",
     "SuiteAuthor",
     "generate_suite",
     "mock_surface",

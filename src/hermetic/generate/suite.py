@@ -7,7 +7,7 @@ import os
 import tempfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hermetic.diffing import SuitePlan, plan_changes
@@ -26,6 +26,7 @@ from hermetic.generate.author import (
     AuthorRequest,
     IdentityAccess,
     MockSurface,
+    Rejection,
     SuiteAuthor,
 )
 from hermetic.generate.validate import MAX_SOURCE_BYTES, SourceRejected, validate_source
@@ -141,9 +142,18 @@ def generate_suite(
         )
         try:
             result = author.write_test(request)
-            validate_source(result.source, operation.operation_id, identities)
+            try:
+                validate_source(result.source, operation.operation_id, identities)
+            except SourceRejected as first:
+                # One more paid call, only after a rejection: the validator's reason is
+                # usually a small slip (a missing marker) that the author can correct.
+                retry = replace(request, rejection=Rejection(result.source, str(first)))
+                result = author.write_test(retry)
+                validate_source(result.source, operation.operation_id, identities)
         except SourceRejected as exc:
-            raise GenerateError(f"test for {operation.operation_id!r} rejected: {exc}") from exc
+            raise GenerateError(
+                f"test for {operation.operation_id!r} rejected: {exc} (the second try as well)"
+            ) from exc
         except Exception as exc:  # the author may be a remote agent and can fail any way
             raise GenerateError(
                 f"could not write a test for {operation.operation_id!r}: {exc}"
