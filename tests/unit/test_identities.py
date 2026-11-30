@@ -194,6 +194,36 @@ def test_a_refused_login_of_an_identity_stops_the_run_and_names_it(
     )
 
 
+def test_a_refused_login_of_the_default_identity_names_it_when_there_are_others(
+    server: str, tmp_path: Path
+) -> None:
+    model = ingest(write_spec(tmp_path, {"pw": password()}))
+    wrong = {**ENVX, "A_PASS": "not-the-password"}
+    with pytest.raises(AuthError) as caught:
+        resolve_auth(
+            ["oauth2-password=A_USER:A_PASS"],
+            no_auth=False,
+            model=model,
+            environ=wrong,
+            target=server,
+            timeout=5.0,
+            identities=["user=bearer=USER_TOKEN"],
+        )
+    assert str(caught.value) == (
+        "identity default: the login was refused with status 400 (invalid_grant)"
+    )
+    with pytest.raises(AuthError) as alone:  # a run with one identity needs no name
+        resolve_auth(
+            ["oauth2-password=A_USER:A_PASS"],
+            no_auth=False,
+            model=model,
+            environ=wrong,
+            target=server,
+            timeout=5.0,
+        )
+    assert str(alone.value) == "the login was refused with status 400 (invalid_grant)"
+
+
 # --- finding the names a suite uses -------------------------------------------------------------
 
 

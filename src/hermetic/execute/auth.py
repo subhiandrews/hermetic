@@ -266,7 +266,12 @@ def resolve_auth(
         if not named:
             return None
     ask = (env, model, target, timeout, scopes, token_origin)
-    default = _credentials(values, *ask) if values else Auth({}, {}, frozenset(), ())
+    try:
+        default = _credentials(values, *ask) if values else Auth({}, {}, frozenset(), ())
+    except AuthError as exc:
+        if not named:  # one identity needs no name to tell which one failed
+            raise
+        raise AuthError(f"identity {DEFAULT_IDENTITY}: {exc}") from exc
     others: dict[str, Auth] = {}
     for name, own in named.items():
         try:
