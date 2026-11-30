@@ -29,6 +29,7 @@ from hermetic.generate import (
     GenerateError,
     ManifestError,
     MockSurface,
+    OperationFailure,
     SuiteAuthor,
     generate_suite,
     mock_surface,
@@ -355,6 +356,7 @@ def generate(
         surfaces = _parse_mock_specs(mock_spec or [])
         names = list(dict.fromkeys(check_identity_name(name) for name in identity or []))
         access = load_access(suite_dir / ACCESS_NAME) if names else None
+        failures: list[OperationFailure] = []
         changes = generate_suite(
             model,
             make_author(),
@@ -363,6 +365,7 @@ def generate(
             mocks=surfaces,
             identities=names,
             access=access,
+            failures=failures,
         )
     except (
         IngestError,
@@ -375,7 +378,10 @@ def generate(
     ) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    _echo_changes(changes)
+    _echo_changes(changes, failed=bool(failures))
+    if failures:
+        _echo_failures(failures)
+        raise typer.Exit(code=2)
 
 
 def _default_suite(service: str) -> Path:
@@ -442,8 +448,18 @@ def _echo_seeded(seeded: Seeded) -> None:
     )
 
 
-def _echo_changes(changes: list[SuiteChange]) -> None:
-    if not changes:
+def _echo_failures(failures: list[OperationFailure]) -> None:
+    for failure in failures:
+        typer.echo(f"error: {failure.message}", err=True)
+    typer.echo(
+        f"error: {len(failures)} operation(s) have no test; the others were written. "
+        "Run again to try these once more.",
+        err=True,
+    )
+
+
+def _echo_changes(changes: list[SuiteChange], *, failed: bool = False) -> None:
+    if not changes and not failed:  # "up to date" would contradict the failures that follow
         typer.echo("suite is up to date")
     for change in changes:
         typer.echo(f"{change.kind}: {change.test_id} ({change.reason})")
@@ -673,10 +689,20 @@ def run(
                     save_access(suite_dir / ACCESS_NAME, seeded.access)
                 access = seeded.access
                 _echo_seeded(seeded)
+            failures: list[OperationFailure] = []
             changes = generate_suite(
-                model, author, suite_dir, mocks=surfaces, identities=names, access=access
+                model,
+                author,
+                suite_dir,
+                mocks=surfaces,
+                identities=names,
+                access=access,
+                failures=failures,
             )
-            _echo_changes(changes)
+            _echo_changes(changes, failed=bool(failures))
+            if failures:  # a run of a suite with a gap would pass and hide it
+                _echo_failures(failures)
+                raise typer.Exit(code=2)
         record = run_suite(
             suite_dir,
             target,
