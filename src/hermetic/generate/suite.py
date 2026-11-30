@@ -7,6 +7,7 @@ import os
 import tempfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 from hermetic.diffing import SuitePlan, plan_changes
@@ -40,6 +41,14 @@ class GenerateError(Exception):
     """The suite could not be generated. Nothing on disk was changed."""
 
 
+@dataclass(frozen=True)
+class OperationFailure:
+    """An operation whose test could not be authored or was rejected, and why."""
+
+    operation_id: str
+    message: str
+
+
 def fragment_text(operation: Operation) -> str:
     """The operation as indented JSON, without its hash, to show before/after in a run."""
     payload = operation.model_dump(mode="json", exclude={"fragment_hash"})
@@ -55,6 +64,7 @@ def generate_suite(
     mocks: Sequence[MockSurface] = (),
     identities: Sequence[str] = (),
     access: AccessFile | None = None,
+    failures: list[OperationFailure] | None = None,
 ) -> list[SuiteChange]:
     """Bring the suite in `suite_dir` in line with the spec and return what changed.
 
@@ -64,7 +74,11 @@ def generate_suite(
     itself: use `force`.
 
     Every new test is authored and validated before any file is written, so an authoring or
-    validation failure leaves the suite and the manifest as they were. A failure while writing
+    validation failure leaves the suite and the manifest as they were, and the first one in
+    spec order is raised. Pass a list as `failures` to keep what was finished instead: every
+    call is made, an operation whose test failed is appended to the list and left out (it has no
+    manifest entry, or keeps its old one, so the next run tries it again), and the others are
+    written. Dropped operations are removed either way. A failure while writing
     (a full disk, say) can leave some files ahead of the manifest; the next run notices and
     rewrites them. The manifest lives in `<suite_dir>/.hermetic/manifest.json`.
     """
@@ -136,20 +150,39 @@ def generate_suite(
             ) from exc
         return result, reason
 
-    # The model round trips are independent, so overlap them. Results are taken in spec order
-    # and the first failure in that order is raised, after queued calls are cancelled so no
-    # more paid requests start; nothing is written until every test is in hand. Calls already
-    # running are not interrupted: leaving the block waits for them (each is bounded by the
-    # author's timeout), so a failure is reported once they finish, not at the moment it happens.
+    # The model round trips are independent, so overlap them. Results are taken in spec order.
+    # Without `failures`, the first failure in that order is raised, after queued calls are
+    # cancelled so no more paid requests start; with it, every call is made and each failure is
+    # collected. Nothing is written until every test is in hand. Calls already running are not
+    # interrupted: leaving the block waits for them (each is bounded by the author's timeout),
+    # so a failure is reported once they finish, not at the moment it happens.
     authored: dict[str, tuple[AuthoredTest, str]] = {}
+    failed: list[OperationFailure] = []
     with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_AUTHORS) as pool:
         futures = [pool.submit(author_one, item) for item in work]
         try:
             for (operation, _, _), future in zip(work, futures, strict=True):
-                authored[operation.operation_id] = future.result()
+                try:
+                    authored[operation.operation_id] = future.result()
+                except GenerateError as exc:
+                    if failures is None:
+                        raise
+                    # The caller asked to keep what was finished: every call is already paid
+                    # for, so wait for the rest and report this one at the end.
+                    failed.append(OperationFailure(operation.operation_id, str(exc)))
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)
             raise
+
+    if failures is not None:
+        failures.extend(failed)
+    if failed:  # an operation that failed is written as nothing, so the next run retries it
+        plan = SuitePlan(
+            added=[op for op in plan.added if op.operation_id in authored],
+            modified=[m for m in plan.modified if m.operation.operation_id in authored],
+            dropped=plan.dropped,
+            unchanged=plan.unchanged,
+        )
 
     changes: list[SuiteChange] = []
     for operation in plan.added:
