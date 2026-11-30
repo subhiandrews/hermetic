@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
 import pytest
 
-from hermetic.execute.auth import NO_PROXY, Auth
+from hermetic.execute.auth import DEFAULT_IDENTITY, NO_PROXY, Auth
 from hermetic.execute.mocks import Declared, MockControl, Mocks
 from hermetic.history.models import Exchange, TestResult, TestStatus
 from hermetic.net import origin_of
@@ -35,6 +35,18 @@ ANONYMOUS_MARK = "hermetic_anonymous"
 def _mark_anonymous(request: httpx.Request) -> None:
     """Tag a request of the anonymous client, so its exchange says no credential was meant."""
     request.extensions[ANONYMOUS_MARK] = True
+
+
+IDENTITY_MARK = "hermetic_identity"
+
+
+def _mark_identity(name: str) -> Callable[[httpx.Request], None]:
+    """A hook that tags a request with the identity that sends it, for its exchange."""
+
+    def mark(request: httpx.Request) -> None:
+        request.extensions[IDENTITY_MARK] = name
+
+    return mark
 
 
 class OriginError(Exception):
@@ -76,6 +88,7 @@ class _Recording:
             request_body=captured.text,
             request_body_complete=captured.complete,
             anonymous=bool(request.extensions.get(ANONYMOUS_MARK)),
+            identity=request.extensions.get(IDENTITY_MARK),
             status_code=None,
             response_headers={},
             response_body=None,
@@ -192,18 +205,26 @@ class HermeticPlugin:
         )
 
     def _client(
-        self, request: pytest.FixtureRequest, auth: Auth, *, anonymous: bool = False
+        self,
+        request: pytest.FixtureRequest,
+        auth: Auth,
+        *,
+        anonymous: bool = False,
+        identity: str | None = None,
     ) -> httpx.Client:
         """A client for the target that sends `auth`'s credentials and records its exchanges.
 
         An `anonymous` client sends nothing at all: not even the user name and password a
-        `--target` URL may carry, which httpx would otherwise turn into a Basic header.
+        `--target` URL may carry, which httpx would otherwise turn into a Basic header. An
+        `identity` is the name of the `--identity` whose credentials `auth` holds; its
+        exchanges say so.
 
-        Both fixtures share one recording per test, so a test that uses both has its requests
-        in the order it made them, and everything is masked with the run's credentials.
+        All the fixtures share one recording per test, so a test that uses several has its
+        requests in the order it made them, and everything is masked with the run's credentials,
+        those of every identity included.
         """
         if not anonymous:  # an anonymous client sends no token, so it needs no login either
-            self._auth.ensure()  # a token about to expire is replaced before the test starts
+            auth.ensure()  # a token about to expire is replaced before the test starts
         recording = self._recordings.setdefault(
             request.node.nodeid, _Recording(self._allowed, self._auth.all_secrets())
         )
@@ -223,12 +244,14 @@ class HermeticPlugin:
             # reaching any host but the target (redirects are not followed).
             headers={"Accept-Encoding": "identity", **auth.request_headers()},
             params=auth.params,
-            auth=httpx.Auth() if anonymous else None,  # a no-op replaces the URL's user info
+            # A no-op replaces the URL's user info, which httpx would turn into a Basic header over
+            # the identity's own. Only the default client keeps it, as it always has.
+            auth=httpx.Auth() if anonymous or identity else None,
             event_hooks={
                 # The mark goes on first, so the recording sees it when it makes the exchange.
                 "request": [_mark_anonymous, recording.on_request]
                 if anonymous
-                else [recording.on_request],
+                else [*([_mark_identity(identity)] if identity else []), recording.on_request],
                 "response": [recording.on_response],
             },
         )
@@ -237,6 +260,41 @@ class HermeticPlugin:
     def hermetic_client(self, request: pytest.FixtureRequest) -> Iterator[httpx.Client]:
         with self._client(request, self._auth) as client:
             yield client
+
+    @pytest.fixture
+    def hermetic_as(
+        self, request: pytest.FixtureRequest
+    ) -> Iterator[Callable[[str], httpx.Client]]:
+        """A function that gives the client of a named identity: `hermetic_as("admin")`.
+
+        The identities are the run's `--identity` ones; "default" is what `hermetic_client`
+        sends. The same name gives the same client within a test, and every client is closed
+        when the test ends. A run with no credentials at all skips the test, saying why. One
+        that has credentials but not this identity fails it: a pipeline that lost a secret
+        must not read the result as a pass.
+        """
+        clients: dict[str, httpx.Client] = {}
+
+        def pick(name: str) -> httpx.Client:
+            if name not in clients:
+                clients[name] = self._identity_client(request, name)
+            return clients[name]
+
+        try:
+            yield pick
+        finally:
+            for client in clients.values():
+                client.close()
+
+    def _identity_client(self, request: pytest.FixtureRequest, name: str) -> httpx.Client:
+        if name == DEFAULT_IDENTITY:
+            return self._client(request, self._auth)
+        if name in self._auth.identities:
+            return self._client(request, self._auth.identities[name], identity=name)
+        message = f"this run has no identity {name!r}: pass --identity {name}=<an --auth value>"
+        if self._auth.is_empty():
+            pytest.skip(f"{message} (a run without credentials has none)")
+        pytest.fail(message, pytrace=False)
 
     @pytest.fixture
     def hermetic_anonymous(self, request: pytest.FixtureRequest) -> Iterator[httpx.Client]:

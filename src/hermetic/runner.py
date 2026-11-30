@@ -55,7 +55,7 @@ def run_suite(
         tool_version=__version__,
         results=results,
         changes=changes or [],
-        auth=list(auth.uses) if auth else [],
+        auth=auth.recorded_uses() if auth else [],
         unauthenticated=unauthenticated,
     )
     try:
