@@ -43,11 +43,12 @@ def seed_access(model: ServiceModel, auth: Auth | None, access: AccessFile) -> S
         for operation in model.operations:
             if not _scoped(operation, model):
                 continue
-            decided = _decide(operation, logins)
-            if decided is None:
+            allowed = _decide(operation, logins)
+            if allowed is None:
                 undecided += 1
-            elif decided.allow and operation.operation_id not in kept:
-                found[operation.operation_id] = decided
+            elif len(allowed) < len(logins) and operation.operation_id not in kept:
+                # Everyone may call it otherwise: nothing is refused, so there is no entry.
+                found[operation.operation_id] = AccessEntry(allow=allowed, origin="found")
     result = AccessFile(version=ACCESS_VERSION, operations={**kept, **found})
     old = {k for k, v in access.operations.items() if v.origin == "found"}
     return Seeded(result, len(found), undecided, reason, len(old - set(found)))
@@ -62,7 +63,10 @@ def _logins(auth: Auth | None) -> tuple[dict[str, tuple[str, frozenset[str]]], s
         scopes = own.known_scopes()
         scheme = next((u.name for u in own.uses if u.scheme.startswith("oauth2-")), None)
         if scopes is None or scheme is None:
-            return {}, f"the scopes of identity {name} are not known: it does not log in"
+            return {}, (
+                f"the scopes of identity {name} are not known: it does not log in, or its "
+                "token reply names no scope and none was asked for"
+            )
         logins[name] = (scheme, scopes)
     return logins, None
 
@@ -79,9 +83,9 @@ def _scoped(operation: Operation, model: ServiceModel) -> bool:
 
 def _decide(
     operation: Operation, logins: dict[str, tuple[str, frozenset[str]]]
-) -> AccessEntry | None:
-    """The entry for `operation`: `allow` empty when everyone may call it (nothing is refused),
-    None when some identity cannot be decided or nobody may call it."""
+) -> list[str] | None:
+    """The identities that may call `operation`, or None when that cannot be said, when nobody
+    may (more likely a run that asked for too little) or when more than an entry can list."""
     allowed: list[str] = []
     for name, (scheme, scopes) in logins.items():
         verdict = _may(operation.security, scheme, scopes)
@@ -89,13 +93,7 @@ def _decide(
             return None
         if verdict:
             allowed.append(name)
-    if len(allowed) == len(logins):
-        return AccessEntry(allow=[], origin="found")
-    if not allowed or len(allowed) > MAX_ALLOWED:
-        # Nobody holds the scopes (more likely a run that asked for too little), or too many
-        # identities for an entry to list: leave it to the file's author.
-        return None
-    return AccessEntry(allow=allowed, origin="found")
+    return allowed if 0 < len(allowed) <= MAX_ALLOWED else None
 
 
 def _may(
