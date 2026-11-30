@@ -249,11 +249,78 @@ def test_ordinary_strings_marks_and_header_edits_are_accepted() -> None:
             "import pytest\n@pytest.mark.parametrize('n', [1])\ndef test_a(n): ...\n",
             "lacks @pytest.mark.operation",
         ),
+        (  # a placeholder is not a test
+            'import pytest\n@pytest.mark.operation("op")\n'
+            'def test_a():\n    pytest.skip("replaced below")\n',
+            "test_a skips unconditionally",
+        ),
+        (
+            'import pytest\n@pytest.mark.operation("op")\n'
+            'async def test_a():\n    """Later."""\n    pytest.skip("a")\n    pytest.skip("b")\n',
+            "test_a skips unconditionally",
+        ),
+        (  # the same placeholder through an imported name, or with a no-op beside it
+            'from pytest import skip\nimport pytest\n@pytest.mark.operation("op")\n'
+            'def test_a():\n    skip("replaced below")\n',
+            "test_a skips unconditionally",
+        ),
+        (
+            'import pytest\n@pytest.mark.operation("op")\n'
+            'def test_a():\n    pytest.skip("later")\n    pass\n',
+            "test_a skips unconditionally",
+        ),
+        (
+            'import pytest\n@pytest.mark.operation("op")\n'
+            'def test_a():\n    pytest.skip("later")\n    return\n',
+            "test_a skips unconditionally",
+        ),
+        (  # an alias, a returned skip, and a skip with real work before or after it
+            'from pytest import skip as s\nimport pytest\n@pytest.mark.operation("op")\n'
+            'def test_a():\n    s("replaced below")\n',
+            "test_a skips unconditionally",
+        ),
+        (
+            'import pytest\n@pytest.mark.operation("op")\n'
+            'def test_a():\n    return pytest.skip("x")\n',
+            "test_a skips unconditionally",
+        ),
+        (
+            'import pytest\n@pytest.mark.operation("op")\n'
+            'def test_a(hermetic_client):\n    pytest.skip("x")\n'
+            "    assert hermetic_client.get('/a').status_code == 200\n",
+            "test_a skips unconditionally",
+        ),
+        (
+            'import pytest\n@pytest.mark.operation("op")\n'
+            "def test_a(hermetic_client):\n"
+            "    assert hermetic_client.get('/a').status_code == 200\n"
+            '    pytest.skip("the rest later")\n',
+            "test_a skips unconditionally",
+        ),
     ],
 )
 def test_bad_source_is_rejected(source: str, message: str) -> None:
     with pytest.raises(SourceRejected, match=message):
         validate_source(source, "op")
+
+
+def test_a_skip_under_a_condition_or_outside_a_test_is_fine() -> None:
+    validate_source(
+        'import pytest\n@pytest.mark.operation("op")\n'
+        "def test_a(hermetic_client):\n"
+        "    if hermetic_client.get('/x').status_code == 404:\n"
+        '        pytest.skip("no such thing")\n'
+        "    assert True\n"
+        "def helper():\n    pytest.skip('x')\n"
+        '@pytest.mark.operation("op")\n'
+        "@pytest.mark.skip(reason='a deliberate, visible skip')\n"
+        "def test_c(): ...\n"
+        '@pytest.mark.operation("op")\n'
+        "def test_d(hermetic_client):\n"
+        "    def inner():\n        pytest.skip('never called here')\n"
+        "    return hermetic_client.get('/z')\n",
+        "op",
+    )
 
 
 def test_validation_never_imports_a_module_the_test_merely_names(

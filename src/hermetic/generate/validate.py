@@ -210,6 +210,14 @@ def validate_source(source: str, operation_id: str, identities: Collection[str] 
     ]
     if not tests:
         raise SourceRejected("the module defines no top-level test_ function")
+    # The names that call `pytest.skip`, `from pytest import skip as s` included.
+    skips = {"pytest.skip"} | {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "pytest"
+        for alias in node.names
+        if alias.name == "skip"
+    }
     # Pytest also collects `test_` methods of a `Test*` class and functions nested under an `if`,
     # so every `test_` function anywhere in the module carries the mark, not just top-level ones.
     for function in ast.walk(tree):
@@ -218,6 +226,30 @@ def validate_source(source: str, operation_id: str, identities: Collection[str] 
             and not any(_marks_operation(d, operation_id) for d in function.decorator_list)
         ):
             raise SourceRejected(f"{function.name} lacks @pytest.mark.operation({operation_id!r})")
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef) and _always_skips(
+            function, skips
+        ):
+            raise SourceRejected(
+                f"{function.name} skips unconditionally, so it can never pass: write the test"
+            )
+
+
+def _always_skips(function: ast.FunctionDef | ast.AsyncFunctionDef, skips: set[str]) -> bool:
+    """True for a test that skips unconditionally: a `pytest.skip(...)` call (or `return` of one)
+    among the statements of its own body, not inside a condition, a loop or a nested function.
+
+    That test can never pass, whatever else it holds: a run counts it as skipped while its
+    operation looks covered, which is what a placeholder such as `pytest.skip("replaced below")`
+    does. A skip inside a condition is real work, and so is a `@pytest.mark.skip` decorator, a
+    visible and deliberate skip.
+    """
+    if not function.name.startswith("test_"):
+        return False
+    for statement in function.body:
+        call = statement.value if isinstance(statement, ast.Expr | ast.Return) else None
+        if isinstance(call, ast.Call) and ast.unparse(call.func) in skips:
+            return True
+    return False
 
 
 def _reserved_name(name: str) -> bool:
