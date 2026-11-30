@@ -141,7 +141,6 @@ def test_nothing_written_is_not_reported_as_up_to_date(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     author = FakeAuthor()
-    author.fail_on = None
     for operation in ingest(PETSTORE).operations:
         author.source_for[operation.operation_id] = "import os\n"
     monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
