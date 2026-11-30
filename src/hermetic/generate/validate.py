@@ -12,6 +12,9 @@ import importlib
 import importlib.util
 import string
 import types
+from collections.abc import Collection
+
+from hermetic.identity import FIXTURE
 
 ALLOWED_IMPORTS = frozenset(
     {
@@ -83,8 +86,12 @@ class SourceRejected(Exception):
     """The source is not an acceptable test module."""
 
 
-def validate_source(source: str, operation_id: str) -> None:
-    """Raise SourceRejected unless `source` is a safe module testing `operation_id`."""
+def validate_source(source: str, operation_id: str, identities: Collection[str] = ()) -> None:
+    """Raise SourceRejected unless `source` is a safe module testing `operation_id`.
+
+    `identities` are the names the test may pass to `hermetic_as`; with none, it may not use
+    that fixture at all.
+    """
     if len(source.encode("utf-8")) > MAX_SOURCE_BYTES:
         raise SourceRejected(f"the test is larger than {MAX_SOURCE_BYTES} bytes")
     try:
@@ -194,6 +201,7 @@ def validate_source(source: str, operation_id: str) -> None:
             raise SourceRejected(f"fixture `{node.arg}` is not allowed in a test")
         elif isinstance(node, ast.keyword) and (node.arg or "").startswith("_"):
             raise SourceRejected(f"keyword argument `{node.arg}` is not allowed in a test")
+    _check_identities(tree, frozenset(identities))
     tests = [
         node
         for node in tree.body
@@ -214,6 +222,41 @@ def validate_source(source: str, operation_id: str) -> None:
 
 def _reserved_name(name: str) -> bool:
     return name.startswith(("__", "pytest_")) or name == "pytestmark"
+
+
+def _check_identities(tree: ast.Module, offered: frozenset[str]) -> None:
+    """`hermetic_as` may only be called as `hermetic_as("name")` with a name that was offered.
+
+    The run checks the names a suite uses before it starts, and reads only that form, so any
+    other use (a variable, a keyword, an alias) would get past the check.
+    """
+    called = {
+        id(node.func)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.arg == FIXTURE and not offered:
+            raise SourceRejected(f"fixture `{FIXTURE}` is not offered for this test")
+        if isinstance(node, ast.Name) and node.id == FIXTURE and id(node) not in called:
+            raise SourceRejected(f'`{FIXTURE}` may only be called, as {FIXTURE}("name")')
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == FIXTURE
+        ):
+            args = node.args
+            if not (
+                len(args) == 1
+                and not node.keywords
+                and isinstance(args[0], ast.Constant)
+                and isinstance(args[0].value, str)
+                and args[0].value in offered
+            ):
+                names = ", ".join(repr(name) for name in sorted(offered)) or "none"
+                raise SourceRejected(
+                    f"`{FIXTURE}` takes one of the identities offered ({names}) as a string literal"
+                )
 
 
 def _bound_names(node: ast.AST) -> list[str]:

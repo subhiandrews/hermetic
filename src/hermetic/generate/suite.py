@@ -19,7 +19,14 @@ from hermetic.diffing.manifest import (
     manifest_text,
     save_manifest,
 )
-from hermetic.generate.author import AuthoredTest, AuthorRequest, MockSurface, SuiteAuthor
+from hermetic.generate.access import AccessFile
+from hermetic.generate.author import (
+    AuthoredTest,
+    AuthorRequest,
+    IdentityAccess,
+    MockSurface,
+    SuiteAuthor,
+)
 from hermetic.generate.validate import MAX_SOURCE_BYTES, SourceRejected, validate_source
 from hermetic.history.models import SuiteChange
 from hermetic.ingest import ServiceModel
@@ -46,17 +53,29 @@ def generate_suite(
     *,
     force: bool = False,
     mocks: Sequence[MockSurface] = (),
+    identities: Sequence[str] = (),
+    access: AccessFile | None = None,
 ) -> list[SuiteChange]:
     """Bring the suite in `suite_dir` in line with the spec and return what changed.
 
-    `mocks` is what the author may tell a test it can switch. It is not part of an operation's
-    fragment hash, so a change to it rewrites nothing by itself: use `force`.
+    `mocks` is what the author may tell a test it can switch. `identities` are the other
+    identities a test may act as, and `access` says which of them may call each operation. None
+    of these is part of an operation's fragment hash, so a change to one rewrites nothing by
+    itself: use `force`.
 
     Every new test is authored and validated before any file is written, so an authoring or
     validation failure leaves the suite and the manifest as they were. A failure while writing
     (a full disk, say) can leave some files ahead of the manifest; the next run notices and
     rewrites them. The manifest lives in `<suite_dir>/.hermetic/manifest.json`.
     """
+    unknown = (
+        sorted(set(access.operations) - {op.operation_id for op in model.operations})
+        if access
+        else []
+    )
+    if unknown:  # a typo here would silently record nothing for the operation it meant
+        names = ", ".join(ascii(name) for name in unknown[:10])
+        raise GenerateError(f"the access file names operations the spec does not have: {names}")
     manifest_path = suite_dir / MANIFEST_NAME
     manifest = load_manifest(manifest_path)
     plan = plan_changes(
@@ -87,6 +106,14 @@ def generate_suite(
 
     def author_one(item: tuple[Operation, str, str | None]) -> tuple[AuthoredTest, str]:
         operation, reason, previous = item
+        entry = access.operations.get(operation.operation_id) if access else None
+        offer = (
+            IdentityAccess(
+                names=tuple(identities), allowed=tuple(entry.allow) if entry is not None else None
+            )
+            if identities
+            else None
+        )
         request = AuthorRequest(
             operation=operation,
             service_title=model.title,
@@ -96,10 +123,11 @@ def generate_suite(
             previous_source=previous,
             mocks=tuple(mocks),
             security=operation.required_security(),
+            identities=offer,
         )
         try:
             result = author.write_test(request)
-            validate_source(result.source, operation.operation_id)
+            validate_source(result.source, operation.operation_id, identities)
         except SourceRejected as exc:
             raise GenerateError(f"test for {operation.operation_id!r} rejected: {exc}") from exc
         except Exception as exc:  # the author may be a remote agent and can fail any way

@@ -10,9 +10,10 @@ from typing import Any
 import httpx
 import pytest
 
-from hermetic.execute.auth import DEFAULT_IDENTITY, NO_PROXY, Auth
+from hermetic.execute.auth import NO_PROXY, Auth
 from hermetic.execute.mocks import Declared, MockControl, Mocks
 from hermetic.history.models import Exchange, TestResult, TestStatus
+from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (
     MAX_BODY_CHARS,
