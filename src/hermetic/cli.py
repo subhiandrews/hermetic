@@ -33,7 +33,8 @@ from hermetic.generate import (
     generate_suite,
     mock_surface,
 )
-from hermetic.generate.access import ACCESS_NAME, AccessError, load_access
+from hermetic.generate.access import ACCESS_NAME, AccessError, load_access, save_access
+from hermetic.generate.seed import Seeded, seed_access
 from hermetic.history import (
     API_TOKEN_ENV,
     RunRecord,
@@ -429,6 +430,18 @@ def _parse_mocks(values: list[str]) -> dict[str, str]:
     return mocks
 
 
+def _echo_seeded(seeded: Seeded) -> None:
+    if seeded.dropped:
+        typer.echo(f"access file: {seeded.dropped} earlier `found` entry(ies) removed")
+    if seeded.reason is not None:
+        typer.echo(f"access file: nothing seeded, {seeded.reason}")
+        return
+    typer.echo(
+        f"access file: {seeded.seeded} operation(s) seeded from scopes, "
+        f"{seeded.undecided} with scopes left for you to write"
+    )
+
+
 def _echo_changes(changes: list[SuiteChange]) -> None:
     if not changes:
         typer.echo("suite is up to date")
@@ -569,6 +582,16 @@ def run(
             '`hermetic_as("admin")`. A name given twice adds a credential to it.'
         ),
     ] = None,
+    seed_access_file: Annotated[
+        bool,
+        typer.Option(
+            "--seed-access",
+            help="With --generate: write the access file entries the spec's OAuth2 scopes and "
+            "the scopes each login was granted decide, marked `found`. It needs every identity "
+            "to log in: a fixed token says nothing of its scopes. Entries written by hand are "
+            "never changed; `found` ones from an earlier run are replaced.",
+        ),
+    ] = False,
     scope: Annotated[
         list[str] | None,
         typer.Option(
@@ -601,6 +624,13 @@ def run(
         raise typer.Exit(code=2)
     if mock_spec and not generate_first:
         typer.echo("error: --mock-spec needs --generate: it informs the tests written", err=True)
+        raise typer.Exit(code=2)
+    if seed_access_file and not (generate_first and identity):
+        typer.echo(
+            "error: --seed-access needs --generate and --identity: it writes what the tests "
+            "written next are told",
+            err=True,
+        )
         raise typer.Exit(code=2)
     record: RunRecord | None = None
     try:
@@ -637,6 +667,12 @@ def run(
         if model is not None and author is not None:
             names = list(parse_identities(identity or []))
             access = load_access(suite_dir / ACCESS_NAME) if names else None
+            if seed_access_file and access is not None:
+                seeded = seed_access(model, credentials, access)
+                if seeded.access != access:
+                    save_access(suite_dir / ACCESS_NAME, seeded.access)
+                access = seeded.access
+                _echo_seeded(seeded)
             changes = generate_suite(
                 model, author, suite_dir, mocks=surfaces, identities=names, access=access
             )

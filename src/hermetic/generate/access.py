@@ -9,6 +9,8 @@ refusal for it: Hermetic never asserts a refusal it was not told to expect.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -76,3 +78,22 @@ def load_access(path: Path) -> AccessFile:
             f"access file {path} has version {access.version}; expected {ACCESS_VERSION}"
         )
     return access
+
+
+def save_access(path: Path, access: AccessFile) -> None:
+    """Write the access file, atomically, with the keys sorted so a diff shows what changed."""
+    if path.is_symlink() or path.parent.is_symlink():
+        raise AccessError(f"access file {path} or its directory is a symlink")
+    text = json.dumps(access.model_dump(mode="json"), indent=2, sort_keys=True) + "\n"
+    if len(text.encode("utf-8")) > MAX_ACCESS_BYTES:
+        raise AccessError(f"the access file would be larger than {MAX_ACCESS_BYTES} bytes")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=".access-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.chmod(name, 0o644)  # mkstemp makes it 0600; the access file is committed and shared
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
