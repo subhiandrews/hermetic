@@ -19,7 +19,7 @@ from hermetic.generate.validate import ALLOWED_IMPORTS, FORBIDDEN_NAMES, MARK_NA
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
 # pins its hash and fails until someone decides whether to bump this.
-PROMPT_VERSION = "5"
+PROMPT_VERSION = "6"
 
 # A test the validator refuses costs a second paid call (or the operation goes without a test),
 # so the names validation refuses are listed.
@@ -73,6 +73,13 @@ Rules for the module:
   and a request that breaks a documented constraint. Assert on status code and on the
   response shape the spec describes. Do not assert on values the spec does not promise.
 - Never read files, spawn processes or use the network except through the fixtures named here.
+- The tests run against a live service, as the identities the run was given, and the run cannot
+  go on without them. Never delete, deactivate, lock out or change the password, email or role
+  of the account a request authenticates as, or of another identity of the run. For an
+  operation whose success would do that (deleting or deactivating "me", changing the caller's
+  own password), cover only its refusals and its validation errors. Delete or change only what
+  the test created itself, and prefer a request that cannot change anything for a test that
+  does not need one.
 - From pytest use only: {_PYTEST_NAMES}. Of the marks use only: {_MARK_NAMES}. Do not rename
   the pytest module or pass it around, and always write pytest.mark.<name> in full.
 - Use each imported module only as module.name, through what it defines itself (json.loads,
