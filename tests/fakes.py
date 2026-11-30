@@ -25,6 +25,9 @@ class FakeAuthor:
         self.note = note
         self.requests: list[AuthorRequest] = []
         self.source_for: dict[str, str] = {}
+        # What the second try writes, once the validator's reason is sent back; by default the
+        # same as the first.
+        self.retry_source_for: dict[str, str] = {}
         self.fail_on: str | None = None
 
     @property
@@ -37,6 +40,8 @@ class FakeAuthor:
         if operation_id == self.fail_on:
             raise RuntimeError("the agent is unavailable")
         source = self.source_for.get(operation_id, good_source(operation_id))
+        if request.rejection is not None:
+            source = self.retry_source_for.get(operation_id, source)
         return AuthoredTest(source=source, note=self.note)
 
 

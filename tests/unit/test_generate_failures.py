@@ -9,7 +9,13 @@ from typer.testing import CliRunner
 
 from hermetic.cli import app
 from hermetic.diffing.manifest import file_name_for, load_manifest
-from hermetic.generate import GenerateError, OperationFailure, generate_suite
+from hermetic.generate import (
+    AuthoredTest,
+    AuthorRequest,
+    GenerateError,
+    OperationFailure,
+    generate_suite,
+)
 from hermetic.generate.suite import MANIFEST_NAME
 from hermetic.ingest import ingest
 from tests.fakes import FakeAuthor, good_source
@@ -31,7 +37,7 @@ def test_a_rejected_test_leaves_the_others_written(tmp_path: Path) -> None:
     assert len(changes) == len(ids) - 1 and all(c.kind == "added" for c in changes)
     assert not (suite / file_name_for("addPet")).exists()
     assert set(load_manifest(suite / MANIFEST_NAME).entries) == set(ids) - {"addPet"}
-    assert len(author.requests) == len(ids)  # every call was made, and none repeated
+    assert len(author.requests) == len(ids) + 1  # every call, and addPet's second try
 
 
 def test_the_next_run_authors_only_the_operation_that_failed(tmp_path: Path) -> None:
@@ -157,3 +163,51 @@ def test_nothing_written_is_not_reported_as_up_to_date(
         ],
     )  # fmt: skip
     assert run.exit_code == 2 and "up to date" not in run.output
+
+
+def test_a_rejected_test_gets_one_more_try_with_the_reason(tmp_path: Path) -> None:
+    author = FakeAuthor()
+    author.source_for["addPet"] = "import os\n"
+    author.retry_source_for["addPet"] = good_source("addPet")
+    suite = tmp_path / "suite"
+    generate_suite(ingest(PETSTORE), author, suite)  # no failures list: it must not raise
+    assert (suite / file_name_for("addPet")).read_text() == good_source("addPet")
+    tries = [r for r in author.requests if r.operation.operation_id == "addPet"]
+    assert [r.rejection is not None for r in tries] == [False, True]
+    assert tries[1].rejection is not None
+    assert tries[1].rejection.source == "import os\n"
+    assert "importing `os`" in tries[1].rejection.reason
+    others = [r for r in author.requests if r.operation.operation_id != "addPet"]
+    assert all(r.rejection is None for r in others) and len(others) == len(author.requests) - 2
+
+
+def test_a_second_rejection_is_final_and_reports_the_second_reason(tmp_path: Path) -> None:
+    author = FakeAuthor()
+    author.source_for["addPet"] = "import os\n"
+    author.retry_source_for["addPet"] = "import sys\n"
+    with pytest.raises(GenerateError, match=r"'addPet' rejected: importing `sys`.*second try"):
+        generate_suite(ingest(PETSTORE), author, tmp_path / "suite")
+    assert len([r for r in author.requests if r.operation.operation_id == "addPet"]) == 2
+
+
+def test_an_author_failure_is_not_retried(tmp_path: Path) -> None:
+    author = FakeAuthor()
+    author.fail_on = "addPet"
+    failures: list[OperationFailure] = []
+    generate_suite(ingest(PETSTORE), author, tmp_path / "suite", failures=failures)
+    assert [r.rejection for r in author.requests if r.operation.operation_id == "addPet"] == [None]
+    assert "could not write a test for 'addPet'" in failures[0].message
+
+
+def test_a_failure_on_the_second_try_is_an_author_failure(tmp_path: Path) -> None:
+    class FailsOnRetry(FakeAuthor):
+        def write_test(self, request: AuthorRequest) -> AuthoredTest:
+            if request.rejection is not None:
+                raise RuntimeError("the agent is unavailable")
+            return super().write_test(request)
+
+    author = FailsOnRetry()
+    author.source_for["addPet"] = "import os\n"
+    failures: list[OperationFailure] = []
+    generate_suite(ingest(PETSTORE), author, tmp_path / "suite", failures=failures)
+    assert "could not write a test for 'addPet': the agent is unavailable" in failures[0].message

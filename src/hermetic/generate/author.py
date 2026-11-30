@@ -30,6 +30,14 @@ class IdentityAccess:
 
 
 @dataclass(frozen=True)
+class Rejection:
+    """A test the validator refused, and why: sent back once so the author can correct it."""
+
+    source: str  # what the author wrote
+    reason: str  # the validator's message
+
+
+@dataclass(frozen=True)
 class AuthorRequest:
     operation: Operation
     service_title: str
@@ -43,6 +51,8 @@ class AuthorRequest:
     security: tuple[tuple[str, ...], ...] = ()
     # None: the run has no other identity, and the test gets no `hermetic_as` fixture.
     identities: IdentityAccess | None = None
+    # Set only on the second try, after the validator refused the first answer.
+    rejection: Rejection | None = None
 
 
 @dataclass(frozen=True)
