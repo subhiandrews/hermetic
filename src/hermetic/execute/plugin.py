@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from hermetic.execute.auth import NO_PROXY, Auth
+from hermetic.execute.auth import NO_PROXY, Auth, AuthError
 from hermetic.execute.mocks import Declared, MockControl, Mocks
 from hermetic.history.models import Exchange, TestResult, TestStatus
 from hermetic.identity import DEFAULT_IDENTITY
@@ -229,7 +229,15 @@ class HermeticPlugin:
         those of every identity included.
         """
         if not anonymous:  # an anonymous client sends no token, so it needs no login either
-            auth.ensure()  # a token about to expire is replaced before the test starts
+            try:
+                auth.ensure()  # a token about to expire is replaced before the test starts
+            except AuthError as exc:
+                # The run's own logins were refused by name; so is a later refresh. The default
+                # one is named only when the run has others to tell it from.
+                name = identity or (DEFAULT_IDENTITY if self._auth.identities else None)
+                if name is None:
+                    raise
+                raise AuthError(f"identity {name}: {exc}") from exc
         recording = self._recordings.setdefault(
             request.node.nodeid, _Recording(self._allowed, self._auth.all_secrets())
         )

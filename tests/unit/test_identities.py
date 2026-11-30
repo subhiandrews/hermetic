@@ -9,9 +9,9 @@ from typer.testing import CliRunner
 
 from hermetic.cli import app
 from hermetic.execute import execute_suite
-from hermetic.execute.auth import Auth, AuthError, parse_identities, resolve_auth
+from hermetic.execute.auth import Auth, AuthError, Login, parse_identities, resolve_auth
 from hermetic.execute.identities import check_identities, literal_identities
-from hermetic.history import AuthUse, Exchange, FileRunStore
+from hermetic.history import AuthUse, Exchange, FileRunStore, TestResult
 from hermetic.ingest import ingest
 from hermetic.report.html_sink import render_html
 from tests.conftest import TOKEN_CALLS
@@ -467,3 +467,56 @@ def test_a_record_written_before_identities_still_loads() -> None:
     }  # fmt: skip
     assert Exchange.model_validate(old).identity is None
     assert AuthUse.model_validate({"scheme": "bearer", "variables": ["X"]}).identity is None
+
+
+# --- a token that cannot be replaced during the run ---------------------------------------------
+
+
+class _Refuses(Login):
+    """A login that is refused whenever a test starts and asks it for a token.
+
+    The run's own logins happen before any test, so building an Auth around this one skips them
+    and stands in for the server refusing a login later, as a token expires.
+    """
+
+    def ensure(self) -> None:
+        raise AuthError("the login was refused with status 401")
+
+
+def _refused() -> Login:
+    return _Refuses("http://x.invalid/t", {}, None, 1.0, frozenset())
+
+
+def _error_of(results: list[TestResult], name: str) -> str:
+    (found,) = (r for r in results if r.test_id.endswith(name))
+    assert found.status in ("error", "failed")  # a fixture error, or a call made in the body
+    return found.message or ""
+
+
+def test_a_login_refused_when_a_test_starts_names_the_identity(server: str, tmp_path: Path) -> None:
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "test_api.py").write_text(
+        "def test_default(hermetic_client):\n    hermetic_client.get('/whoami')\n\n"
+        "def test_user(hermetic_as):\n    hermetic_as('user').get('/whoami')\n"
+    )
+    user = Auth({}, {}, frozenset(), (), _refused())
+    auth = Auth({}, {}, frozenset(), (), _refused(), {"user": user})
+    results = execute_suite(suite, server, auth=auth)
+    assert "identity default: the login was refused with status 401" in _error_of(
+        results, "test_default"
+    )
+    assert "identity user: the login was refused with status 401" in _error_of(results, "test_user")
+
+
+def test_a_login_refused_when_a_test_starts_keeps_its_message_for_one_identity(
+    server: str, tmp_path: Path
+) -> None:
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "test_api.py").write_text(
+        "def test_default(hermetic_client):\n    hermetic_client.get('/whoami')\n"
+    )
+    results = execute_suite(suite, server, auth=Auth({}, {}, frozenset(), (), _refused()))
+    message = _error_of(results, "test_default")
+    assert "the login was refused with status 401" in message and "identity" not in message
