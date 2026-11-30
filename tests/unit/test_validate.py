@@ -9,7 +9,9 @@ from tests.fakes import good_source
 def test_a_marked_test_is_accepted() -> None:
     validate_source(good_source("op"), "op")
     validate_source(
-        'import json\nimport pytest\n\n@pytest.mark.operation("op")\nasync def test_a(): ...\n',
+        "import json\nimport pytest\n\n"
+        '@pytest.mark.operation("op")\n'
+        'async def test_a():\n    assert json.loads("1") == 1\n',
         "op",
     )
 
@@ -259,6 +261,33 @@ def test_ordinary_strings_marks_and_header_edits_are_accepted() -> None:
             'async def test_a():\n    """Later."""\n    pytest.skip("a")\n    pytest.skip("b")\n',
             "test_a skips unconditionally",
         ),
+        (  # a test that cannot fail: what the model wrote in place of one
+            'import pytest\n@pytest.mark.operation("op")\n'
+            "def test_a():\n"
+            "    response = hermetic_response = None\n"
+            '    pytest.skip("unused") if False else None\n',
+            "test_a uses no fixture and asserts nothing",
+        ),
+        (
+            'import pytest\n@pytest.mark.operation("op")\ndef test_a(): ...\n',
+            "test_a uses no fixture and asserts nothing",
+        ),
+        (
+            'import pytest\n@pytest.mark.operation("op")\n'
+            'def test_a(hermetic_client):\n    """Later."""\n    pass\n',
+            "test_a uses no fixture and asserts nothing",
+        ),
+        (  # the fixture is taken and never used
+            'import pytest\n@pytest.mark.operation("op")\n'
+            "def test_a(hermetic_client):\n    x = 1\n",
+            "test_a uses no fixture and asserts nothing",
+        ),
+        (  # one good test does not excuse another
+            'import pytest\n@pytest.mark.operation("op")\n'
+            "def test_a(hermetic_client):\n    assert hermetic_client.get('/a')\n"
+            '@pytest.mark.operation("op")\ndef test_b():\n    y = 2\n',
+            "test_b uses no fixture and asserts nothing",
+        ),
         (  # the same placeholder through an imported name, or with a no-op beside it
             'from pytest import skip\nimport pytest\n@pytest.mark.operation("op")\n'
             'def test_a():\n    skip("replaced below")\n',
@@ -304,6 +333,34 @@ def test_bad_source_is_rejected(source: str, message: str) -> None:
         validate_source(source, "op")
 
 
+def test_a_test_that_can_fail_is_not_vacuous() -> None:
+    validate_source(
+        "import pytest\n"
+        "from pytest import raises, fail as fail_it\n"
+        '@pytest.mark.operation("op")\n'
+        "def test_a():\n    assert 1 + 1 == 2\n"
+        '@pytest.mark.operation("op")\n'
+        "def test_b():\n    with pytest.raises(ValueError):\n        int('x')\n"
+        '@pytest.mark.operation("op")\n'
+        "def test_c():\n    pytest.fail('not yet')\n"
+        '@pytest.mark.operation("op")\n'
+        "def test_d(hermetic_client):\n    hermetic_client.get('/a')\n"
+        '@pytest.mark.operation("op")\n'
+        "def test_h():\n    with raises(ValueError):\n        int('x')\n"
+        '@pytest.mark.operation("op")\n'
+        "def test_i():\n    check_it()\n    fail_it('x')\n"
+        '@pytest.mark.operation("op")\n'
+        "def test_e(hermetic_client):\n    def get():\n        return hermetic_client.get('/b')\n"
+        "    get()\n"
+        '@pytest.mark.operation("op")\n'
+        "async def test_f(*, hermetic_client):\n    hermetic_client.get('/c')\n"
+        "class TestX:\n"
+        '    @pytest.mark.operation("op")\n'
+        "    def test_g(self, hermetic_client):\n        hermetic_client.get('/d')\n",
+        "op",
+    )
+
+
 def test_a_skip_under_a_condition_or_outside_a_test_is_fine() -> None:
     validate_source(
         'import pytest\n@pytest.mark.operation("op")\n'
@@ -314,7 +371,10 @@ def test_a_skip_under_a_condition_or_outside_a_test_is_fine() -> None:
         "def helper():\n    pytest.skip('x')\n"
         '@pytest.mark.operation("op")\n'
         "@pytest.mark.skip(reason='a deliberate, visible skip')\n"
-        "def test_c(): ...\n"
+        "def test_c():\n    pass\n"
+        '@pytest.mark.operation("op")\n'
+        "@pytest.mark.skip\n"
+        "def test_e(): ...\n"
         '@pytest.mark.operation("op")\n'
         "def test_d(hermetic_client):\n"
         "    def inner():\n        pytest.skip('never called here')\n"

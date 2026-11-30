@@ -210,14 +210,10 @@ def validate_source(source: str, operation_id: str, identities: Collection[str] 
     ]
     if not tests:
         raise SourceRejected("the module defines no top-level test_ function")
-    # The names that call `pytest.skip`, `from pytest import skip as s` included.
-    skips = {"pytest.skip"} | {
-        alias.asname or alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "pytest"
-        for alias in node.names
-        if alias.name == "skip"
-    }
+    # The names that call `pytest.skip`, `pytest.raises` or `pytest.fail`, `from pytest import
+    # skip as s` included.
+    skips = {"pytest.skip"} | _pytest_names("skip", tree)
+    checks = _CHECKING_CALLS | _pytest_names("raises", tree) | _pytest_names("fail", tree)
     # Pytest also collects `test_` methods of a `Test*` class and functions nested under an `if`,
     # so every `test_` function anywhere in the module carries the mark, not just top-level ones.
     for function in ast.walk(tree):
@@ -232,6 +228,60 @@ def validate_source(source: str, operation_id: str, identities: Collection[str] 
             raise SourceRejected(
                 f"{function.name} skips unconditionally, so it can never pass: write the test"
             )
+    # Last, so a test that is also unmarked or skips is told that first.
+    for function in ast.walk(tree):
+        if (
+            isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+            and function.name.startswith("test_")
+            and _does_nothing(function, checks)
+        ):
+            raise SourceRejected(
+                f"{function.name} uses no fixture and asserts nothing, so it tests nothing: "
+                "write the test"
+            )
+
+
+def _pytest_names(name: str, tree: ast.Module) -> set[str]:
+    """The local names `from pytest import <name> [as alias]` binds in `tree`."""
+    return {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "pytest"
+        for alias in node.names
+        if alias.name == name
+    }
+
+
+def _does_nothing(function: ast.FunctionDef | ast.AsyncFunctionDef, checks: set[str]) -> bool:
+    """True for a test that cannot fail: no `assert`, no `pytest.raises`/`fail` (`checks` holds
+    the names that call them), and no use of any fixture it takes. Only a fixture reaches the
+    service, so such a test makes no request and checks nothing, yet a run would count it as
+    passed and its operation as covered.
+
+    A `@pytest.mark.skip` test is not that: the run shows it as skipped, with its reason.
+    """
+    if any(
+        ast.unparse(d.func if isinstance(d, ast.Call) else d) == "pytest.mark.skip"
+        for d in function.decorator_list
+    ):
+        return False
+    args = function.args
+    fixtures = {
+        arg.arg
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)
+        if arg.arg not in {"self", "cls"}
+    }
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assert):
+            return False
+        if isinstance(node, ast.Name) and (node.id in fixtures or node.id in checks):
+            return False
+        if isinstance(node, ast.Attribute) and ast.unparse(node) in checks:
+            return False
+    return True
+
+
+_CHECKING_CALLS = {"pytest.raises", "pytest.fail"}
 
 
 def _always_skips(function: ast.FunctionDef | ast.AsyncFunctionDef, skips: set[str]) -> bool:
