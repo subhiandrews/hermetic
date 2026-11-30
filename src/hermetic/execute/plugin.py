@@ -103,6 +103,10 @@ class _Recording:
         with self._lock:
             self.secrets |= values
 
+    def learn(self, values: frozenset[str]) -> None:
+        """Add credentials the run has gained since this recording was made."""
+        self._learn(set(values))
+
     def known(self) -> set[str]:
         """A snapshot: another thread may add secrets while this one is masking."""
         with self._lock:
@@ -228,6 +232,9 @@ class HermeticPlugin:
         recording = self._recordings.setdefault(
             request.node.nodeid, _Recording(self._allowed, self._auth.all_secrets())
         )
+        # The recording may be older than a token this client just fetched: hide it now, not
+        # only once a request carries it, so a failure that quotes it is masked too.
+        recording.learn(self._auth.all_secrets())
         return httpx.Client(
             base_url=self._target,
             timeout=self._timeout,
@@ -275,7 +282,7 @@ class HermeticPlugin:
         """
         clients: dict[str, httpx.Client] = {}
 
-        def pick(name: str) -> httpx.Client:
+        def pick(name: str, /) -> httpx.Client:  # positional: the form the pre-run check reads
             if name not in clients:
                 clients[name] = self._identity_client(request, name)
             return clients[name]

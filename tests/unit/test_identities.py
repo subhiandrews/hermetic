@@ -288,6 +288,39 @@ def test_an_identity_never_sends_the_user_info_of_the_target_url(
     assert only.status == "passed", only.message
 
 
+def test_the_identity_is_given_by_position_so_the_check_before_the_run_reads_it(
+    server: str, tmp_path: Path
+) -> None:
+    auth = resolved(["bearer=D_TOKEN"], ["admin=bearer=ADMIN_TOKEN"])
+    suite = write_suite(tmp_path, "    hermetic_as(name='admin')")
+    assert literal_identities(suite) == set()  # a form the scan does not read...
+    (only,) = execute_suite(suite, server, auth=auth)
+    assert only.status == "failed"  # ...is not accepted by the fixture either
+    assert only.message is not None and "positional-only" in only.message
+
+
+def test_a_token_fetched_for_an_identity_is_hidden_before_any_request_carries_it(
+    server: str, tmp_path: Path
+) -> None:
+    model = ingest(write_spec(tmp_path, {"pw": password("/token-short")}))
+    auth = resolve_auth(
+        ["bearer=D_TOKEN"],
+        no_auth=False,
+        model=model,
+        environ=ENVX,
+        target=server,
+        timeout=5.0,
+        identities=["admin=oauth2-password=A_USER:A_PASS"],
+    )
+    assert auth is not None
+    # `hermetic_client` makes the recording; the token below is fetched after it, and the
+    # failing assertion quotes it before a request has been sent.
+    body = "    assert hermetic_as('admin').headers['authorization'] == 'nothing'"
+    (only,) = execute_suite(write_suite(tmp_path, body), server, auth=auth)
+    assert only.status == "failed"
+    assert only.message is not None and "tok-" not in only.message
+
+
 def test_an_identity_that_is_not_there_is_skipped_by_a_run_without_credentials(
     server: str, tmp_path: Path
 ) -> None:
