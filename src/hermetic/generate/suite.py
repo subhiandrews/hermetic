@@ -38,6 +38,7 @@ from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
 from hermetic.security import SecurityTestError
 from hermetic.security import apply as security_apply
+from hermetic.security import pending as security_pending
 from hermetic.security import plan as security_plan
 
 MANIFEST_NAME = Path(".hermetic") / "manifest.json"
@@ -60,6 +61,56 @@ def fragment_text(operation: Operation) -> str:
     """The operation as indented JSON, without its hash, to show before/after in a run."""
     payload = operation.model_dump(mode="json", exclude={"fragment_hash"})
     return json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=False)
+
+
+def pending_changes(
+    model: ServiceModel, prompt_version: str, suite_dir: Path, *, security: bool = False
+) -> list[SuiteChange]:
+    """What `generate_suite` would add, rewrite or drop now, without asking an author or writing.
+
+    The same plan, read from the same manifest, so an empty answer means the committed suite is
+    the one the spec and the documents call for. It costs no model call. A test's reason is the
+    plan's own: the note an author adds to it exists only once the test is written.
+    """
+    try:
+        probes = security_plan(model, suite_dir, enabled=security)
+    except SecurityTestError as exc:
+        raise GenerateError(str(exc)) from exc
+    plan = plan_changes(
+        model,
+        load_manifest(suite_dir / MANIFEST_NAME),
+        prompt_version,
+        existing_files=_existing_files(suite_dir),
+        docs=DocsIndex(model.operations, model.docs),
+    )
+    changes = [
+        SuiteChange(
+            kind="added",
+            test_id=file_name_for(operation.operation_id),
+            reason="a new operation in the spec",
+        )
+        for operation in plan.added
+    ]
+    changes.extend(
+        SuiteChange(
+            kind="modified",
+            test_id=modification.previous.test_file,
+            reason=modification.reason,
+            before=modification.previous.fragment,
+            after=fragment_text(modification.operation),
+        )
+        for modification in plan.modified
+    )
+    changes.extend(
+        SuiteChange(
+            kind="dropped",
+            test_id=entry.test_file,
+            reason="the operation was removed from the spec",
+            before=entry.fragment,
+        )
+        for entry in plan.dropped
+    )
+    return [*changes, *security_pending(probes)]
 
 
 def generate_suite(

@@ -35,6 +35,7 @@ from hermetic.generate import (
     SuiteAuthor,
     generate_suite,
     mock_surface,
+    pending_changes,
 )
 from hermetic.generate.access import ACCESS_NAME, AccessError, load_access, save_access
 from hermetic.generate.seed import Seeded, seed_access
@@ -474,6 +475,15 @@ def generate(
         Path | None, typer.Option(help="Directory of design/architecture documents.")
     ] = None,
     force: Annotated[bool, typer.Option(help="Rewrite every test, not only changed ones.")] = False,
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help="Write nothing and ask no model: list the tests that would be added, rewritten "
+            "or dropped, and exit 1 if there are any. For CI, to notice a spec or a document "
+            "that changed without the suite.",
+        ),
+    ] = False,
     mock_spec: Annotated[
         list[str] | None,
         typer.Option(
@@ -513,11 +523,20 @@ def generate(
     config: ConfigOption = None,
 ) -> None:
     """Write or update the test suite for the spec; only changed operations are rewritten."""
+    if check and force:
+        typer.echo("error: --check with --force would list every test: use one of them", err=True)
+        raise typer.Exit(code=2)
     try:
         given = _inputs(config, service, spec=spec, docs=docs, suite=suite)
         model = run_ingest(_spec(given), given.docs)
         service_id = resolve_service(model.title, given.service)
         suite_dir = given.suite or _default_suite(service_id)
+        if check:
+            # Building the author asks nothing of the model: only its prompt version is read.
+            version = make_author(model_id).prompt_version
+            stale = pending_changes(model, version, suite_dir, security=security)
+            _echo_changes(stale)
+            raise typer.Exit(code=1 if stale else 0)
         surfaces = _parse_mock_specs(mock_spec or [])
         names = list(dict.fromkeys(check_identity_name(name) for name in identity or []))
         access = load_access(suite_dir / ACCESS_NAME) if names else None
