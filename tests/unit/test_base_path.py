@@ -69,7 +69,27 @@ def test_only_the_path_of_a_server_counts() -> None:
 def test_servers_under_different_paths_decide_nothing_and_say_so(servers: list[str]) -> None:
     url, note = resolve_target("http://svc:8080", servers)
     assert url == "http://svc:8080"
-    assert note is not None and "under different paths" in note and "/v2" in note
+    assert note is not None and "not all under one path" in note and "/v2" in note
+
+
+@pytest.mark.parametrize("unknown", ["/{version}", "api", "http://[not-a-host/api", "/a b"])
+def test_a_server_whose_path_cannot_be_told_keeps_the_others_from_deciding(unknown: str) -> None:
+    # it may be under any path, so `/v1` is not "the path every server is under"
+    url, note = resolve_target("http://svc:8080", ["https://a.example/v1", unknown])
+    assert url == "http://svc:8080"
+    assert note is not None and "not all under one path (/v1 among them)" in note
+
+
+@pytest.mark.parametrize("server", ["http://x/../admin", "/api/./v1", "/..", "/v1/.."])
+def test_a_path_with_dot_segments_is_not_a_base_path(server: str) -> None:
+    # they would move the base somewhere the spec did not plainly name
+    assert resolve_target("http://svc:8080", [server]) == ("http://svc:8080", None)
+
+
+def test_a_segment_that_only_starts_with_a_dot_is_a_plain_one() -> None:
+    assert resolve_target("http://svc:8080", ["/.well-known/api"])[0] == (
+        "http://svc:8080/.well-known/api"
+    )
 
 
 def test_servers_that_agree_on_a_path_are_one_path() -> None:

@@ -92,8 +92,8 @@ def execute_suite(
 
 # A server path made of plain segments. The spec is untrusted and the path goes into every
 # request and onto a terminal, so anything else (a template, a query, a control character) is
-# treated as no path at all.
-_BASE_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)+")
+# treated as no path at all. `.` and `..` are not plain segments: they would move the base.
+_BASE_PATH = re.compile(r"(?:/(?!\.{1,2}(?:/|$))[A-Za-z0-9._~-]+)+")
 
 
 def _server_path(server: str) -> str | None:
@@ -112,19 +112,22 @@ def resolve_target(target: str, servers: Sequence[str]) -> tuple[str, str | None
     the target names no path of its own and every server of the spec is under one, that path is
     kept: without it every request would miss. A target with any path, a bare `/` included, is
     used as given, which is how a run says the service is somewhere else (behind a gateway that
-    strips a prefix). Servers under different paths decide nothing; the line then says so.
+    strips a prefix). Servers that are not all under one path, one whose path cannot be told
+    among them, decide nothing; the line then says so.
     """
     parts = urlsplit(target)
     if parts.path:
         return target, None
-    paths = {path for path in map(_server_path, servers) if path is not None}
+    # A server whose path cannot be told (None) is still a server: it may be under any path,
+    # so the others do not decide for it.
+    paths = set(map(_server_path, servers))
     based = sorted(path for path in paths if path)
     if not based:
         return target, None
     if len(paths) > 1:
         return target, (
-            f"the spec's servers are under different paths ({', '.join(based)}), so --target "
-            "is used as given: add the path the service is under if it has one"
+            f"the spec's servers are not all under one path ({', '.join(based)} among them), "
+            "so --target is used as given: add the path the service is under if it has one"
         )
     return parts._replace(path=based[0]).geturl(), (
         f"using the base path {based[0]} from the spec's servers; give --target a path (a bare "

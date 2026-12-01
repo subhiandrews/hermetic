@@ -22,7 +22,7 @@ MAX_LOG_CHARS = 32 * 1024
 # (each is a command, one after another); the total bounds what the record and every report
 # carry, and is what stops first when the service prints a lot.
 MAX_TESTS_WITH_LOGS = 200
-MAX_RUN_LOG_CHARS = 2 * 1024 * 1024
+MAX_RUN_LOG_BYTES = 2 * 1024 * 1024
 GRACE = timedelta(seconds=1)  # for a line printed just after the response was sent
 
 
@@ -41,7 +41,7 @@ def attach_logs(
     # A source that could not be read is not asked again: one that hangs would otherwise hold
     # the end of the run for its whole timeout once per failing test.
     unreadable: set[str] = set()
-    kept = 0  # characters of log text on the results so far
+    kept = 0  # bytes of log text on the results so far, as UTF-8
     starts = sorted(
         datetime.fromisoformat(r.started_at) for r in results if r.started_at is not None
     )
@@ -54,12 +54,12 @@ def attach_logs(
         ):
             attached.append(result)
             continue
-        if read == MAX_TESTS_WITH_LOGS or kept >= MAX_RUN_LOG_CHARS:
+        if read == MAX_TESTS_WITH_LOGS or kept >= MAX_RUN_LOG_BYTES:
             # A report puts "Not read:" before an excerpt's error, so neither reason repeats it.
             reason = (
                 f"logs are kept for the first {MAX_TESTS_WITH_LOGS} failing tests"
                 if read == MAX_TESTS_WITH_LOGS
-                else f"the {MAX_RUN_LOG_CHARS // (1024 * 1024)} MiB of logs a run keeps are used up"
+                else f"the {MAX_RUN_LOG_BYTES // (1024 * 1024)} MiB of logs a run keeps are used up"
             )
             excerpts = [LogExcerpt(source=label, text="", error=reason) for label in sources]
         else:
@@ -80,7 +80,7 @@ def attach_logs(
                 excerpt = _excerpt(label, source, since, until, secrets)
                 if excerpt.error is not None:
                     unreadable.add(label)
-                kept += len(excerpt.text)
+                kept += len(excerpt.text.encode("utf-8"))
                 excerpts.append(excerpt)
         attached.append(result.model_copy(update={"logs": excerpts}))
     return attached
@@ -89,8 +89,8 @@ def attach_logs(
 def _shown(line: str) -> str:
     """One line with its control characters escaped, except the tab.
 
-    A stack trace indents its frames with tabs, and a tab moves a cursor no further than a
-    space does, so it is kept as it is and not shown as `\\t`.
+    A stack trace indents its frames with tabs. A tab cannot start a control sequence (it only
+    advances the cursor), so it is kept as it is and not shown as `\\t`.
     """
     return "\t".join(printable(part) for part in line.split("\t"))
 

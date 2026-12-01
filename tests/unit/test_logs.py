@@ -158,7 +158,7 @@ def test_every_source_is_read_for_a_failing_test() -> None:
 def test_known_secrets_are_masked_and_control_characters_escaped() -> None:
     source = FakeSource([at(1, "token=HUNTER2SECRET"), at(1, "\x1b[31mred\x1b[0m\ttab")])
     (attached,) = attach_logs([result()], {"docker:api": source}, {"HUNTER2SECRET"})
-    # a tab is kept: a stack trace indents with it, and it drives a terminal no more than a space
+    # a tab is kept: a stack trace indents with it, and it cannot start a control sequence
     assert attached.logs[0].text == f"token={REDACTED}\n\\x1b[31mred\\x1b[0m\ttab"
 
 
@@ -177,7 +177,7 @@ def test_a_stack_trace_keeps_its_indentation() -> None:
 
 
 def test_a_run_keeps_a_bounded_amount_of_log_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("hermetic.logs.attach.MAX_RUN_LOG_CHARS", 25)
+    monkeypatch.setattr("hermetic.logs.attach.MAX_RUN_LOG_BYTES", 25)
     source = FakeSource([at(1, "0123456789")])
     results = [result(name=f"t{n}") for n in range(5)]
     attached = attach_logs(results, {"docker:api": source}, set())
@@ -185,6 +185,14 @@ def test_a_run_keeps_a_bounded_amount_of_log_text(monkeypatch: pytest.MonkeyPatc
     assert len(source.calls) == 3
     assert [r.logs[0].text for r in attached] == ["0123456789"] * 3 + ["", ""]
     assert all("of logs a run keeps are used up" in (r.logs[0].error or "") for r in attached[3:])
+
+
+def test_the_amount_a_run_keeps_is_counted_in_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ten characters, twenty bytes as UTF-8: the limit is on what the record holds
+    monkeypatch.setattr("hermetic.logs.attach.MAX_RUN_LOG_BYTES", 25)
+    source = FakeSource([at(1, "é" * 10)])
+    attach_logs([result(name=f"t{n}") for n in range(5)], {"docker:api": source}, set())
+    assert len(source.calls) == 2
 
 
 def test_only_the_last_lines_are_kept() -> None:
