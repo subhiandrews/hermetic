@@ -6,7 +6,7 @@ from html import escape
 
 from hermetic.history.models import Exchange, LogExcerpt, Outage, RunRecord, summarize
 from hermetic.report.auth_notice import auth_notice
-from hermetic.report.markdown import outage_summary
+from hermetic.report.markdown import outage_summary, outages_heading, single_request
 from hermetic.report.sinks import SinkContext
 
 _STYLE = (
@@ -33,7 +33,7 @@ def _outage(outage: Outage) -> str:
         parts.append(f"<p>Operation: {escape(outage.operation_id)}</p>")
     parts.append(f"<p>{escape(outage_summary(outage))}</p>")
     parts.append(f"<p>The request:</p><pre>{escape(outage.curl)}</pre>")
-    if outage.failed_tests:
+    if outage.failed_tests and not single_request(outage):  # one test: the one named above
         more = outage.failed - len(outage.failed_tests)
         items = [f"<li>{escape(test_id)}</li>" for test_id in outage.failed_tests]
         items += [f"<li>and {more} more</li>"] if more else []
@@ -71,7 +71,7 @@ def render_html(record: RunRecord) -> str:
     if notice:
         parts.append(f"<p><strong>Auth:</strong> {escape(notice)}</p>")
     if record.outages:
-        parts.append("<h2>The service stopped answering</h2>")
+        parts.append(f"<h2>{escape(outages_heading(record.outages))}</h2>")
         parts += [_outage(outage) for outage in record.outages]
     broken = [r for r in record.results if r.status in ("failed", "error")]
     if broken:

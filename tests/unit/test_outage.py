@@ -442,6 +442,43 @@ def test_reports_say_when_the_service_never_came_back_and_how_many_more_failed()
     assert "Tests that failed" not in render_html(record_with(alone))
 
 
+def test_one_dropped_request_answered_after_is_not_told_as_the_service_stopping() -> None:
+    blip = an_outage(unanswered=1, failed=1, failed_tests=["test_api.py::crash"], logs=[])
+    sentence = (
+        "GET http://svc/panic got no answer: the connection was dropped before an answer. "
+        f"The test failed on it. The next request was answered, at {moment(5.1)}, "
+        "so the service did not stay down."
+    )
+    text = render_markdown(record_with(blip))
+    assert "## A request got no answer" in text and "stopped answering" not in text
+    assert sentence in text.replace("\\", "")
+    assert "after it got no answer either" not in text and "Tests that failed" not in text
+    page = render_html(record_with(blip))
+    assert "<h2>A request got no answer</h2>" in page and "stopped answering" not in page
+    assert sentence in page and "Tests that failed" not in page
+    passed = render_markdown(record_with(an_outage(unanswered=1, failed=0, failed_tests=[])))
+    assert "The test failed on it." not in passed and "did not stay down" in passed
+
+
+def test_one_longer_outage_among_short_ones_keeps_the_stopped_heading() -> None:
+    blip = an_outage(unanswered=1, failed=0, failed_tests=[], logs=[])
+    record = make_record("r1", outages=[blip, an_outage()])
+    assert "## The service stopped answering" in render_markdown(record)
+    assert "<h2>The service stopped answering</h2>" in render_html(record)
+    # One request that never got an answer before the run ended is a stop, not a blip.
+    gone = make_record("r1", outages=[an_outage(unanswered=1, answered_again_at=None)])
+    assert "## The service stopped answering" in render_markdown(gone)
+
+
+def test_the_page_tells_one_dropped_request_by_the_same_rule() -> None:
+    script = (STATIC_DIR / "app.js").read_text()
+    assert "return outage.unanswered === 1 && Boolean(outage.answered_again_at);" in script
+    assert '"A request got no answer" : "The service stopped answering"' in script
+    assert "so the service did not stay down." in script
+    assert "outage.failed_tests.length > 0 && !single" in script
+    assert 'el("h2", {}, outagesHeading(outages))' in script
+
+
 def test_html_tells_an_outage_escaped() -> None:
     page = render_html(record_with(an_outage()))
     assert "<h3>During test_api.py::crash</h3><p>Operation: op_crash</p>" in page
@@ -463,3 +500,4 @@ def test_the_page_shows_outages_before_the_tabs_and_tolerates_a_record_without_t
     assert "const outages = run.outages ?? [];" in script
     assert script.index("outages.map(outageView)") < script.index("    tablist,\n    panel,")
     assert "The service stopped answering" in script
+    assert "A request got no answer" in script
