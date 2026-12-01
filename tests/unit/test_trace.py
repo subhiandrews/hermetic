@@ -87,9 +87,13 @@ def test_other(hermetic_client):
 
 def test_none():
     pass
+
+def test_own(hermetic_client):
+    hermetic_client.get("/d", headers={"traceparent": "00-" + "3" * 32 + "-" + "4" * 16 + "-01"})
 """,
     )
-    many, other, none = results
+    many, other, none, own_only = results
+    assert own_only.trace_id is None  # every request carried the test's own: none of ours
     sent = [TRACEPARENT.match(e.request_headers["traceparent"]) for e in many.exchanges]
     first, second, own = sent
     assert first is not None and second is not None

@@ -535,8 +535,15 @@ class HermeticPlugin:
             curl=_repro(status, exchanges),
             started_at=_instant(self._started[nodeid]),
             finished_at=_instant(self._finished[nodeid]),
-            # Only when a request carried it: a test that sent none has no trace to look up.
-            trace_id=recording.trace_id if exchanges else None,
+            # Only when a request carried it: a test that sent none, or set its own header on
+            # every request, has no trace of ours to look up.
+            trace_id=recording.trace_id
+            if any(
+                recording.trace_id in value
+                for e in exchanges
+                for value in e.request_headers.values()
+            )
+            else None,
         )
 
     def _extend(self, nodeid: str, *, finished: float) -> None:
