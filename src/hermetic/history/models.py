@@ -12,6 +12,8 @@ from hermetic.usage import GenerationUsage
 TestStatus = Literal["passed", "failed", "error", "skipped"]
 ChangeKind = Literal["added", "modified", "dropped"]
 RECENT_RUNS = 20  # how many of a service's newest runs its summary carries
+# How the id of a response field check's result starts; it is not a test, and sends nothing.
+RESPONSE_CHECK_PREFIX = "security_response_fields::"
 
 
 class _Frozen(BaseModel):
@@ -48,6 +50,8 @@ class TestResult(_Frozen):
     message: str | None  # failure or error text, as pytest reports it
     exchanges: list[Exchange]
     curl: str | None  # repro for the failing request; only set for failed and error tests
+    # What is worth a look but did not fail it. Older records read as none.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class SuiteChange(_Frozen):

@@ -52,6 +52,12 @@ def render_html(record: RunRecord) -> str:
         if result.curl:
             parts.append(f"<p>Repro:</p><pre>{escape(result.curl)}</pre>")
         parts += [_exchange(e) for e in result.exchanges[-1:]]
+    warned = [r for r in record.results if r.warnings]
+    if warned:
+        parts.append("<h2>Warnings</h2>")
+    for result in warned:
+        items = "".join(f"<li>{escape(warning)}</li>" for warning in result.warnings)
+        parts.append(f"<h3>{escape(result.test_id)}</h3><ul>{items}</ul>")
     if record.changes:
         parts.append("<h2>Suite changes</h2><ul>")
         parts += [

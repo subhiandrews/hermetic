@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from hermetic.history.models import AuthUse, Exchange, RunRecord
+from hermetic.history.models import RESPONSE_CHECK_PREFIX, AuthUse, Exchange, RunRecord
 
 REFUSED = (401, 403)
 MIN_REFUSED = 2  # one refused test is a finding about that test, not about the run
@@ -14,7 +14,11 @@ def auth_notice(record: RunRecord) -> str | None:
     Tests that expect a refusal and pass are not counted: only failures are. The text is plain,
     and the caller escapes it for its own format; the names it holds come from the record.
     """
-    broken = [r for r in record.results if r.status in ("failed", "error")]
+    broken = [
+        r
+        for r in record.results
+        if r.status in ("failed", "error") and not r.test_id.startswith(RESPONSE_CHECK_PREFIX)
+    ]
     refused = [r for r in broken if r.exchanges and _refused_with_credential(r.exchanges[-1])]
     if len(refused) < MIN_REFUSED or len(refused) * 2 <= len(broken):
         return None

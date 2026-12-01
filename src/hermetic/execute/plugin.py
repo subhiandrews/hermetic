@@ -6,6 +6,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -26,6 +27,7 @@ from hermetic.redact import (
     url_secrets,
 )
 from hermetic.report.curl import build_curl
+from hermetic.security.response import ResponseCheck
 
 MAX_MESSAGE_CHARS = 4000
 
@@ -58,9 +60,13 @@ class _Recording:
     """Collects exchanges for the test that is running and enforces the origin allowlist."""
 
     def __init__(
-        self, allowed: set[tuple[str, str, int]], secrets: frozenset[str] = frozenset()
+        self,
+        allowed: set[tuple[str, str, int]],
+        secrets: frozenset[str] = frozenset(),
+        responses: ResponseCheck | None = None,
     ) -> None:
         self.allowed = allowed
+        self._responses = responses
         self.exchanges: list[Exchange] = []
         self._lock = threading.Lock()  # a test may share the client across threads
         # Raw credential values seen, to mask failure text. The run's own credentials are known
@@ -154,16 +160,18 @@ class _Recording:
         length = response.headers.get("content-length", "")
         encoding = response.headers.get("content-encoding", "identity").lower()
         body = None
+        content: bytes | None = None
         if (
             length.isascii()
             and length.isdigit()
             and int(length) <= MAX_BODY_CHARS
             and encoding == "identity"
         ):
-            response.read()
+            content = response.read()
             known = self.known()
-            body = redact_body(response.content, known)
+            body = redact_body(content, known)
             self._learn(known)
+        self._check(response, content)
         started = response.request.extensions["hermetic_started"]
         index = response.request.extensions["hermetic_index"]
         pending = self.exchanges[index]
@@ -176,6 +184,18 @@ class _Recording:
             }
         )
 
+    def _check(self, response: httpx.Response, content: bytes | None) -> None:
+        """Hand a response to the field check, which reads the body before it is redacted."""
+        if self._responses is None:
+            return
+        request = response.request
+        operation = self._responses.wants(
+            request.method, urlsplit(str(request.url)).path, response.status_code
+        )
+        if operation is not None:
+            content_type = response.headers.get("content-type", "")
+            self._responses.observe(operation, response.status_code, content_type, content)
+
 
 class HermeticPlugin:
     """Gives tests an `hermetic_client` fixture and turns pytest reports into TestResults."""
@@ -187,7 +207,9 @@ class HermeticPlugin:
         timeout: float,
         mocks: dict[str, str] | None = None,
         auth: Auth | None = None,
+        responses: ResponseCheck | None = None,
     ) -> None:
+        self._responses = responses
         self._target = target
         self._timeout = timeout
         self._mocks = mocks or {}
@@ -239,7 +261,8 @@ class HermeticPlugin:
                     raise
                 raise AuthError(f"identity {name}: {exc}") from exc
         recording = self._recordings.setdefault(
-            request.node.nodeid, _Recording(self._allowed, self._auth.all_secrets())
+            request.node.nodeid,
+            _Recording(self._allowed, self._auth.all_secrets(), self._responses),
         )
         # The recording may be older than a token this client just fetched: hide it now, not
         # only once a request carries it, so a failure that quotes it is masked too.
@@ -357,6 +380,29 @@ class HermeticPlugin:
             marker = item.get_closest_marker("operation")
             if marker is not None and marker.args:
                 self._operations[item.nodeid] = str(marker.args[0])
+
+    def check_results(self) -> list[TestResult]:
+        """The response check's results, with every credential the run has seen masked.
+
+        A field name comes from the service, which can send back a credential as a key. This is
+        done once the tests are over, so a token one of them learned late is masked too.
+        """
+        if self._responses is None:
+            return []
+        known = url_secrets(self._target) | self._auth.all_secrets()
+        for recording in self._recordings.values():
+            known |= recording.known()
+        return [
+            result.model_copy(
+                update={
+                    "message": None
+                    if result.message is None
+                    else mask_secrets(result.message, known),
+                    "warnings": [mask_secrets(warning, known) for warning in result.warnings],
+                }
+            )
+            for result in self._responses.results()
+        ]
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         nodeid = report.nodeid

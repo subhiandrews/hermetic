@@ -13,6 +13,7 @@ from hermetic.execute.mocks import MockError, check_mock, reset_all
 from hermetic.execute.plugin import HermeticPlugin, OriginError
 from hermetic.history.models import TestResult
 from hermetic.redact import redact_url
+from hermetic.security.response import ResponseCheck
 
 __all__ = ["ExecuteError", "OriginError", "check_target", "execute_suite"]
 
@@ -28,6 +29,7 @@ def execute_suite(
     timeout: float = 30.0,
     mocks: dict[str, str] | None = None,
     auth: Auth | None = None,
+    responses: ResponseCheck | None = None,
 ) -> list[TestResult]:
     """Run the pytest suite at `suite` against `target` and return one result per test.
 
@@ -35,8 +37,10 @@ def execute_suite(
     request to another origin, and sends `auth`'s credentials, if any, with every request.
     `mocks` maps a mock's name to its URL; a test can then make it
     answer with a declared error through the `hermetic_mocks` fixture, which is the only way a
-    test reaches a mock. Failing tests are results, not errors; ExecuteError means the run
-    itself broke (bad path, no tests, internal pytest error, a mock name or URL that is unusable).
+    test reaches a mock. With `responses`, the responses the tests receive are checked against
+    the spec, and that check's results follow the tests'. Failing tests are results, not errors;
+    ExecuteError means the run itself broke (bad path, no tests, internal pytest error, a mock
+    name or URL that is unusable).
     """
     check_target(target)
     for name, url in (mocks or {}).items():
@@ -50,7 +54,7 @@ def execute_suite(
         reset_all(mocks or {}, timeout=timeout)
     except MockError as exc:
         raise ExecuteError(str(exc)) from exc
-    plugin = HermeticPlugin(target, timeout=timeout, mocks=mocks, auth=auth)
+    plugin = HermeticPlugin(target, timeout=timeout, mocks=mocks, auth=auth, responses=responses)
     root = suite if suite.is_dir() else suite.parent
     args = [
         str(suite),
@@ -74,7 +78,7 @@ def execute_suite(
         raise ExecuteError(f"no tests found in {suite}")
     if code in (pytest.ExitCode.INTERNAL_ERROR, pytest.ExitCode.USAGE_ERROR):
         raise ExecuteError(f"pytest could not run the suite (exit code {int(code)})")
-    return plugin.results
+    return [*plugin.results, *plugin.check_results()]
 
 
 def check_target(target: str) -> None:
