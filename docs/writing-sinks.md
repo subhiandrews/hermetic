@@ -26,7 +26,7 @@ class MySink:
 - `RunRecord` is a frozen Pydantic model: the service, run id, times, target, spec and document hashes,
   `results` (one `TestResult` per test) and `changes` (tests added, modified or dropped since the run
   before, each with a reason). A failed or errored `TestResult` carries its `message` and its `exchanges`,
-  and a `curl` that reproduces the failing request when the test made one (`curl` is `None` otherwise). See `src/hermetic/history/models.py` for every field.
+  and a `curl` that reproduces the failing request when the test made one (`curl` is `None` otherwise). See `src/hermetic/history/models.py` for every field, and `src/hermetic/usage.py` for those of `generation`.
 
 Secrets are masked before a record exists: headers, URL credentials and secret-looking body fields are
 already redacted in `exchanges` and `curl`. A sink should still send only what its destination needs, and

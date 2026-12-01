@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import threading
 from typing import Any
@@ -210,6 +211,17 @@ def parse_response(text: str) -> AuthoredTest:
     return AuthoredTest(source=blocks[0], note=note.group(1).strip() if note else "")
 
 
+def _figure(value: Any) -> float | None:
+    """A number the SDK reported, or None when it is not one a usage record can hold."""
+    if isinstance(value, int | float) and math.isfinite(value) and value >= 0:
+        return float(value)
+    return None
+
+
+def _count(value: Any) -> int:
+    return int(_figure(value) or 0)
+
+
 class _Meter:
     """What the model's replies add up to; calls come from several threads at once."""
 
@@ -228,18 +240,19 @@ class _Meter:
     def result(self, message: Any, answered: list[str]) -> None:
         """Add one finished reply (an SDK `ResultMessage`) and the models that wrote it."""
         usage = message.usage or {}
+        cost = _figure(message.total_cost_usd)
         with self._lock:
             self._counts["calls"] += 1
-            self._counts["input"] += int(usage.get("input_tokens") or 0)
-            self._counts["output"] += int(usage.get("output_tokens") or 0)
-            self._counts["cached"] += int(usage.get("cache_read_input_tokens") or 0) + int(
-                usage.get("cache_creation_input_tokens") or 0
+            self._counts["input"] += _count(usage.get("input_tokens"))
+            self._counts["output"] += _count(usage.get("output_tokens"))
+            self._counts["cached"] += _count(usage.get("cache_read_input_tokens")) + _count(
+                usage.get("cache_creation_input_tokens")
             )
-            if message.total_cost_usd is None:
+            if cost is None:
                 self._unpriced = True
             else:
-                self._cost += float(message.total_cost_usd)
-            self._seconds += (message.duration_api_ms or 0) / 1000
+                self._cost += cost
+            self._seconds += (_figure(message.duration_api_ms) or 0.0) / 1000
             for name in [*answered, *(message.model_usage or {})]:
                 self._models.setdefault(name)
 

@@ -115,8 +115,12 @@ def test_every_command_refuses_a_blank_model_before_doing_anything(
     arguments = {
         "discover": ["discover", str(PETSTORE), "--docs", "."],
         "generate": ["generate", str(PETSTORE)],
-        "run": ["run", "--target", "http://localhost:1", "--generate"],
-    }
+        # With a spec and --no-auth, nothing else stops `run` before it makes an author.
+        "run": [
+            "run", "--target", "http://localhost:1", "--generate", "--spec", str(PETSTORE),
+            "--no-auth",
+        ],
+    }  # fmt: skip
     result = runner.invoke(app, [*arguments[command], "--model", blank])
     assert result.exit_code == 2, result.output
     assert "blank" in result.output
@@ -217,6 +221,19 @@ def test_a_failed_reply_is_not_counted_and_names_no_model() -> None:
     author._take(reply(models=("claude-x",)), [], [])
     assert author.usage is not None
     assert (author.usage.calls, author.usage.models) == (1, ["claude-x"])
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), float("inf"), "7"])
+def test_a_figure_the_record_cannot_hold_does_not_break_the_report(bad: Any) -> None:
+    author = ClaudeAuthor()
+    odd = reply(usage={"input_tokens": bad, "output_tokens": 20})
+    odd.total_cost_usd = bad
+    odd.duration_api_ms = bad
+    author._take(odd, [], [])
+    usage = author.usage
+    assert usage is not None
+    assert (usage.calls, usage.input_tokens, usage.output_tokens) == (1, 0, 20)
+    assert (usage.cost_usd, usage.seconds) == (None, 0.0)
 
 
 def test_the_models_that_wrote_a_reply_count_when_the_result_names_none() -> None:
