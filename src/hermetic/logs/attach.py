@@ -11,14 +11,13 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 
 from hermetic.history.models import LogExcerpt, TestResult
-from hermetic.logs.sources import LogSource
+from hermetic.logs.sources import MAX_ERROR_CHARS, LogSource
 from hermetic.provision.validate import printable
 from hermetic.redact import mask_secrets
 
 MAX_LOG_LINES = 200
 MAX_LOG_CHARS = 32 * 1024
 MAX_TESTS_WITH_LOGS = 25  # a run where everything fails must not read, or keep, without end
-MAX_ERROR_CHARS = 300
 GRACE = timedelta(seconds=1)  # for a line printed just after the response was sent
 
 

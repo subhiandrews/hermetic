@@ -308,6 +308,21 @@ def test_a_kind_that_fails_to_import_is_an_error(monkeypatch: pytest.MonkeyPatch
         load_log_sources(["kube=x"])
 
 
+def test_what_a_plugin_says_when_it_fails_is_escaped_and_kept_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Loud:
+        name = "kube"
+
+        def load(self) -> object:
+            raise ImportError("\x1b[2J" + "x" * 400)
+
+    monkeypatch.setattr("hermetic.logs.sources.entry_points", lambda group: [Loud()])
+    with pytest.raises(LogSourceError) as raised:
+        load_log_sources(["kube=x"])
+    assert str(raised.value) == "log source 'kube' failed to load: \\x1b[2J" + "x" * 293
+
+
 def test_a_factory_that_raises_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     ep = EntryPoint("kube", f"{__name__}:broken_factory", "hermetic.logs")
     monkeypatch.setattr("hermetic.logs.sources.entry_points", _entry_points(ep))

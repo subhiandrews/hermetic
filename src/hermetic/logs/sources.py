@@ -17,6 +17,7 @@ from hermetic.provision.validate import printable
 
 ENTRY_POINT_GROUP = "hermetic.logs"
 MAX_WHERE_CHARS = 200
+MAX_ERROR_CHARS = 300  # of a source's error, wherever it is shown
 
 
 class LogSourceError(Exception):
@@ -48,6 +49,12 @@ class LogSource(Protocol):
 LogSourceFactory = Callable[[str], LogSource]
 
 
+def _said(exc: Exception) -> str:
+    """A plugin's error for the terminal: it is told to raise with what its tool said, so
+    control characters are escaped and the text is kept short."""
+    return printable(str(exc))[:MAX_ERROR_CHARS]
+
+
 def load_log_sources(values: list[str]) -> dict[str, LogSource]:
     """Build the sources `--logs KIND=WHERE` names, keyed by `KIND:WHERE`.
 
@@ -68,9 +75,7 @@ def load_log_sources(values: list[str]) -> dict[str, LogSource]:
             try:
                 factory = third_party[kind].load()
             except Exception as exc:  # a plugin can fail in any way at import time
-                raise LogSourceError(
-                    f"log source {kind!r} failed to load: {printable(str(exc))}"
-                ) from exc
+                raise LogSourceError(f"log source {kind!r} failed to load: {_said(exc)}") from exc
         else:
             known = ", ".join(sorted({*BUILTIN_LOG_SOURCES, *third_party}))
             raise LogSourceError(f"unknown log source {kind!r} (available: {known})")
@@ -86,8 +91,5 @@ def load_log_sources(values: list[str]) -> dict[str, LogSource]:
         try:
             sources[label] = factory(where)
         except Exception as exc:  # a third-party factory can fail in any way
-            # A factory is told to raise with what its tool said, and this goes to a terminal.
-            raise LogSourceError(
-                f"log source {kind!r} could not be created: {printable(str(exc))}"
-            ) from exc
+            raise LogSourceError(f"log source {kind!r} could not be created: {_said(exc)}") from exc
     return sources
