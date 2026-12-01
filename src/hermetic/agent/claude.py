@@ -225,12 +225,8 @@ class _Meter:
         with self._lock:
             self._counts["retries"] += 1
 
-    def answered(self, model: str) -> None:
-        with self._lock:
-            self._models.setdefault(model)
-
-    def result(self, message: Any) -> None:
-        """Add one finished reply (an SDK `ResultMessage`)."""
+    def result(self, message: Any, answered: list[str]) -> None:
+        """Add one finished reply (an SDK `ResultMessage`) and the models that wrote it."""
         usage = message.usage or {}
         with self._lock:
             self._counts["calls"] += 1
@@ -244,7 +240,7 @@ class _Meter:
             else:
                 self._cost += float(message.total_cost_usd)
             self._seconds += (message.duration_api_ms or 0) / 1000
-            for name in message.model_usage or {}:
+            for name in [*answered, *(message.model_usage or {})]:
                 self._models.setdefault(name)
 
     def snapshot(self) -> GenerationUsage | None:
@@ -289,15 +285,19 @@ class ClaudeAuthor:
             self._meter.retry()
         return parse_response(reply)
 
-    def _take(self, message: Any, chunks: list[str]) -> None:
-        """Keep the text of an assistant message, and count a finished reply."""
+    def _take(self, message: Any, chunks: list[str], models: list[str]) -> None:
+        """Keep the text of an assistant message, and count a reply that finished without error.
+
+        `models` collects one call's model names, which count only if its reply does.
+        """
         from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 
         if isinstance(message, AssistantMessage):
             chunks.extend(b.text for b in message.content if isinstance(b, TextBlock))
-            self._meter.answered(message.model)
-        elif isinstance(message, ResultMessage):
-            self._meter.result(message)
+            if message.error is None:
+                models.append(message.model)
+        elif isinstance(message, ResultMessage) and not message.is_error:
+            self._meter.result(message, models)
 
     async def _ask_within_deadline(self, prompt: str) -> str:
         """`_ask` with a deadline, so one stalled request cannot hang the whole run."""
@@ -319,6 +319,7 @@ class ClaudeAuthor:
             setting_sources=[],
         )
         chunks: list[str] = []
+        models: list[str] = []
         async for message in query(prompt=prompt, options=options):
-            self._take(message, chunks)
+            self._take(message, chunks, models)
         return "\n".join(chunks)

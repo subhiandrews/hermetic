@@ -19,6 +19,7 @@ from hermetic.discover.infer import InferRequest, InferResult
 from hermetic.generate import AuthorRequest, Rejection
 from hermetic.history import FileRunStore, GenerationUsage, RunRecord
 from hermetic.ingest import ingest
+from hermetic.web.app import _known
 from tests.fakes import FakeAuthor, good_source
 
 runner = CliRunner()
@@ -120,11 +121,13 @@ def test_nothing_is_reported_before_the_first_reply() -> None:
 def test_replies_add_up_and_the_models_that_answered_are_named_once() -> None:
     author = ClaudeAuthor("claude-x")
     chunks: list[str] = []
-    author._take(say("NOTE: a"), chunks)
-    author._take(reply(), chunks)
-    author._take(say("more", model="claude-y"), chunks)
-    author._take(reply(cost=0.25, seconds=1500, models=("claude-y", "claude-x")), chunks)
-    author._take(object(), chunks)  # a message of no interest is ignored
+    first: list[str] = []
+    second: list[str] = []
+    author._take(say("NOTE: a"), chunks, first)
+    author._take(reply(), chunks, first)
+    author._take(say("more", model="claude-y"), chunks, second)
+    author._take(reply(cost=0.25, seconds=1500, models=("claude-y", "claude-x")), chunks, second)
+    author._take(object(), chunks, second)  # a message of no interest is ignored
     assert chunks == ["NOTE: a", "more"]
     assert author.usage == GenerationUsage(
         models=["claude-x", "claude-y"],
@@ -142,16 +145,42 @@ def test_a_reply_with_no_cost_or_usage_is_counted_and_the_cost_stays_unknown() -
     author = ClaudeAuthor()
     odd = reply(cost=None, usage={})
     odd.model_usage = None
-    author._take(odd, [])
+    author._take(odd, [], [])
     usage = author.usage
     assert usage is not None
     assert (usage.calls, usage.cost_usd, usage.input_tokens, usage.models) == (1, None, 0, [])
-    author._take(reply(cost=0.5), [])  # a priced reply does not make a partial sum a total
+    author._take(reply(cost=0.5), [], [])  # a priced reply does not make a partial sum a total
     assert author.usage is not None and author.usage.cost_usd is None
     no_time = reply()
     no_time.duration_api_ms = None  # type: ignore[assignment]
-    author._take(no_time, [])
+    author._take(no_time, [], [])
     assert author.usage is not None and author.usage.calls == 3
+
+
+def test_a_failed_reply_is_not_counted_and_names_no_model() -> None:
+    author = ClaudeAuthor()
+    refused = say("rate limited", model="claude-x")
+    refused.error = "rate_limit"
+    failed = reply()
+    failed.is_error = True
+    models: list[str] = []
+    author._take(refused, [], models)
+    author._take(failed, [], models)
+    assert (author.usage, models) == (None, [])
+    author._take(say("cut off", model="claude-cut"), [], [])  # no result ever follows
+    author._take(reply(models=("claude-x",)), [], [])
+    assert author.usage is not None
+    assert (author.usage.calls, author.usage.models) == (1, ["claude-x"])
+
+
+def test_the_models_that_wrote_a_reply_count_when_the_result_names_none() -> None:
+    author = ClaudeAuthor()
+    bare = reply()
+    bare.model_usage = None
+    models: list[str] = []
+    author._take(say("a", model="claude-z"), [], models)
+    author._take(bare, [], models)
+    assert author.usage is not None and author.usage.models == ["claude-z"]
 
 
 def test_a_retry_is_counted_when_the_validator_refused_the_first_answer(
@@ -160,7 +189,7 @@ def test_a_retry_is_counted_when_the_validator_refused_the_first_answer(
     author = ClaudeAuthor()
 
     async def answer(prompt: str) -> str:
-        author._take(reply(), [])
+        author._take(reply(), [], [])
         return f"NOTE: ok\n```python\n{good_source('addPet')}```"
 
     monkeypatch.setattr(author, "_ask_within_deadline", answer)
@@ -177,7 +206,7 @@ def test_a_retry_is_counted_when_the_validator_refused_the_first_answer(
 
 def test_a_retry_that_gets_no_answer_is_not_counted(monkeypatch: pytest.MonkeyPatch) -> None:
     author = ClaudeAuthor()
-    author._take(reply(), [])
+    author._take(reply(), [], [])
 
     async def stalled(prompt: str) -> str:
         raise AuthorResponseError("the model did not answer")
@@ -231,7 +260,7 @@ def test_threads_do_not_lose_counts() -> None:
 
     def work() -> None:
         for _ in range(50):
-            author._take(reply(cost=0.01), [])
+            author._take(reply(cost=0.01), [], [])
 
     threads = [threading.Thread(target=work) for _ in range(8)]
     for thread in threads:
@@ -370,3 +399,7 @@ def test_a_record_written_before_the_field_still_loads() -> None:
         "results": [],
     }
     assert RunRecord.model_validate(old).generation is None
+
+
+def test_a_rejected_upload_names_the_bad_usage_field() -> None:
+    assert _known("cost_usd") == "cost_usd"

@@ -81,8 +81,8 @@ class GenerationUsage(_Frozen):
     """What authoring the tests of a run took, as the Agent SDK reported it.
 
     The cost is the SDK's own estimate, not an invoice. `models` are the models that answered,
-    which shows what an alias such as `sonnet` resolved to. A call that got no reply (one that
-    timed out, say) reports nothing, so it is in none of these figures.
+    which shows what an alias such as `sonnet` resolved to. A call that failed or got no reply
+    (one that timed out, say) is in none of these figures.
     """
 
     models: list[str] = Field(default_factory=list)
@@ -114,7 +114,7 @@ class RunRecord(_Frozen):
     # chose to go without.
     auth: list[AuthUse] = Field(default_factory=list)
     unauthenticated: bool = False  # the run was started with --no-auth
-    generation: GenerationUsage | None = None  # set when the run wrote tests (`--generate`)
+    generation: GenerationUsage | None = None  # None when no model call of the run was answered
 
 
 class RunSummary(_Frozen):
