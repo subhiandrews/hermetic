@@ -107,7 +107,8 @@ hermetic run --target https://staging.example --logs kube=shop/api-7d9f
   must be printable, at most 200 characters, and must not hold a secret: read a credential from the
   environment instead.
 - **The window.** A test's lines are those from the start of its setup to one second after the end
-  of its body; a teardown that passes is outside it, and one that fails moves the end. Lines whose `at` is outside that are dropped, so a source may return more than it was asked
+  of its body, or to the start of the next test when that comes sooner; a teardown that passes is
+  outside it, and one that fails moves the end. Lines whose `at` is outside that are dropped, so a source may return more than it was asked
   for; a line with no `at` is kept.
 - **Masking and limits.** The run's credentials, and every one a test sent or received, are masked in
   each excerpt; control characters are escaped; an excerpt keeps the last 200 lines and 32 KiB and

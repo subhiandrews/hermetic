@@ -112,6 +112,40 @@ def test_the_window_is_the_test_plus_a_moment_and_lines_outside_it_are_dropped()
     )
 
 
+def _at(result_: TestResult, start: float, end: float) -> TestResult:
+    """The same result, run from `start` to `end` seconds after START."""
+    times = {
+        "started_at": (START + timedelta(seconds=start)).isoformat(),
+        "finished_at": (START + timedelta(seconds=end)).isoformat(),
+    }
+    return result_.model_copy(update=times)
+
+
+def test_the_moment_after_a_test_ends_when_the_next_test_starts() -> None:
+    # In a suite whose tests take milliseconds, a whole second after one of them holds the
+    # lines of the tests that ran next.
+    source = FakeSource([at(0.01, "mine"), at(0.03, "traceback"), at(0.05, "the next test's")])
+    results = [
+        _at(result("passed", name="before"), -1.0, -0.5),
+        _at(result("failed", name="quick"), 0.0, 0.02),
+        _at(result("passed", name="next"), 0.04, 0.06),
+        _at(result("failed", name="last"), 5.0, 5.5),
+    ]
+    attached = attach_logs(results, {"docker:api": source}, set())
+    assert source.calls == [
+        (START, START + timedelta(seconds=0.04)),  # up to the next test, not a second on
+        (START + timedelta(seconds=5), START + timedelta(seconds=6.5)),  # nothing follows it
+    ]
+    assert attached[1].logs[0].text == "mine\ntraceback"
+
+
+def test_a_test_that_starts_later_than_the_moment_does_not_shorten_it() -> None:
+    source = FakeSource()
+    results = [_at(result(name="slow suite"), 0.0, 2.0), _at(result("passed"), 10.0, 11.0)]
+    attach_logs(results, {"docker:api": source}, set())
+    assert source.calls == [(START, START + timedelta(seconds=3))]
+
+
 def test_every_source_is_read_for_a_failing_test() -> None:
     sources = {"docker:api": FakeSource([at(1, "api")]), "docker:worker": FakeSource()}
     (attached,) = attach_logs([result()], sources, set())
