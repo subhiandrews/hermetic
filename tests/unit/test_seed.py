@@ -319,7 +319,7 @@ def run_args(server: str, tmp_path: Path, spec: Path, *extra: str) -> list[str]:
     return [
         "run", str(tmp_path / "suite"), "--target", server, "--service", "svc", "--spec", str(spec),
         "--auth", "oauth2-password=U:P", "--identity", "admin=oauth2-password=A:P",
-        "--generate", "--history-dir", str(tmp_path / "h"), *extra,
+        "--generate", "--no-security", "--history-dir", str(tmp_path / "h"), *extra,
     ]  # fmt: skip
 
 
