@@ -18,7 +18,11 @@ from hermetic.redact import mask_secrets
 
 MAX_LOG_LINES = 200
 MAX_LOG_CHARS = 32 * 1024
-MAX_TESTS_WITH_LOGS = 25  # a run where everything fails must not read, or keep, without end
+# A run where everything fails must not read, or keep, without end. The count bounds the reads
+# (each is a command, one after another); the total bounds what the record and every report
+# carry, and is what stops first when the service prints a lot.
+MAX_TESTS_WITH_LOGS = 200
+MAX_RUN_LOG_CHARS = 2 * 1024 * 1024
 GRACE = timedelta(seconds=1)  # for a line printed just after the response was sent
 
 
@@ -37,6 +41,7 @@ def attach_logs(
     # A source that could not be read is not asked again: one that hangs would otherwise hold
     # the end of the run for its whole timeout once per failing test.
     unreadable: set[str] = set()
+    kept = 0  # characters of log text on the results so far
     starts = sorted(
         datetime.fromisoformat(r.started_at) for r in results if r.started_at is not None
     )
@@ -49,9 +54,13 @@ def attach_logs(
         ):
             attached.append(result)
             continue
-        if read == MAX_TESTS_WITH_LOGS:
+        if read == MAX_TESTS_WITH_LOGS or kept >= MAX_RUN_LOG_CHARS:
             # A report puts "Not read:" before an excerpt's error, so neither reason repeats it.
-            reason = f"logs are kept for the first {MAX_TESTS_WITH_LOGS} failing tests"
+            reason = (
+                f"logs are kept for the first {MAX_TESTS_WITH_LOGS} failing tests"
+                if read == MAX_TESTS_WITH_LOGS
+                else f"the {MAX_RUN_LOG_CHARS // (1024 * 1024)} MiB of logs a run keeps are used up"
+            )
             excerpts = [LogExcerpt(source=label, text="", error=reason) for label in sources]
         else:
             read += 1
@@ -71,9 +80,19 @@ def attach_logs(
                 excerpt = _excerpt(label, source, since, until, secrets)
                 if excerpt.error is not None:
                     unreadable.add(label)
+                kept += len(excerpt.text)
                 excerpts.append(excerpt)
         attached.append(result.model_copy(update={"logs": excerpts}))
     return attached
+
+
+def _shown(line: str) -> str:
+    """One line with its control characters escaped, except the tab.
+
+    A stack trace indents its frames with tabs, and a tab moves a cursor no further than a
+    space does, so it is kept as it is and not shown as `\\t`.
+    """
+    return "\t".join(printable(part) for part in line.split("\t"))
 
 
 def _excerpt(
@@ -95,7 +114,7 @@ def _excerpt(
     # The end is kept: what went wrong is usually the last thing printed. Masked before the
     # cut by size, because a credential that straddles the cut would no longer match.
     masked = mask_secrets("\n".join(lines[-MAX_LOG_LINES:]), secrets)
-    text = "\n".join(printable(line) for line in masked.split("\n"))
+    text = "\n".join(_shown(line) for line in masked.split("\n"))
     if len(text) > MAX_LOG_CHARS:
         truncated = True
         text = text[-MAX_LOG_CHARS:]

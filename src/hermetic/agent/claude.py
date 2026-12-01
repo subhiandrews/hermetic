@@ -17,7 +17,13 @@ from typing import Any
 
 from hermetic.agent.model import choose_model
 from hermetic.agent.prompt import data, quoted
-from hermetic.generate.author import AuthoredTest, AuthorRequest, IdentityAccess, MockSurface
+from hermetic.generate.author import (
+    AuthoredTest,
+    AuthorRequest,
+    IdentityAccess,
+    MockSurface,
+    UnreadableReply,
+)
 from hermetic.generate.validate import ALLOWED_IMPORTS, FORBIDDEN_NAMES, MARK_NAMES, PYTEST_API
 from hermetic.usage import GenerationUsage
 
@@ -107,7 +113,11 @@ AUTHOR_TIMEOUT_SECONDS = 300.0
 
 
 class AuthorResponseError(Exception):
-    """The model's reply did not have the requested shape."""
+    """The model's reply did not have the requested shape, or did not come."""
+
+
+class UnreadableAuthorReply(AuthorResponseError, UnreadableReply):
+    """A reply that came but holds no single module: worth sending back once (see the base)."""
 
 
 def build_prompt(request: AuthorRequest) -> str:
@@ -206,7 +216,8 @@ def parse_response(text: str) -> AuthoredTest:
     """Pull the note and the module out of a reply."""
     blocks = _FENCE.findall(text)
     if len(blocks) != 1:
-        raise AuthorResponseError(f"expected one python block, found {len(blocks)}")
+        # Which of two blocks is the module cannot be guessed, but the author can be told.
+        raise UnreadableAuthorReply(f"expected one python block, found {len(blocks)}", text)
     note = _NOTE.search(text)
     return AuthoredTest(source=blocks[0], note=note.group(1).strip() if note else "")
 

@@ -28,7 +28,7 @@ class MySource:
 - `read` is given two timezone-aware instants and returns a `LogRead`: the `lines` printed between
   them, oldest first, and `truncated`, true when the source left out earlier lines to stay within a
   limit of its own (a source that must cut keeps the end). It is called once per failing test, after
-  the whole suite has run, for at most 25 tests of a run.
+  the whole suite has run, for at most 200 tests of a run.
 - A `LogLine` is `at` (a timezone-aware `datetime`, or `None` when the source has no time for the line,
   such as the continuation of a stack trace) and `text` (one line, without its line ending).
 
@@ -111,7 +111,7 @@ hermetic run --target https://staging.example --logs kube=shop/api-7d9f
   outside it, and one that fails moves the end. Lines whose `at` is outside that are dropped, so a source may return more than it was asked
   for; a line with no `at` is kept.
 - **Masking and limits.** The run's credentials, and every one a test sent or received, are masked in
-  each excerpt; control characters are escaped; an excerpt keeps the last 200 lines and 32 KiB and
+  each excerpt; control characters are escaped, except the tab; an excerpt keeps the last 200 lines and 32 KiB and
   says when lines were left out. Nothing else is masked: a log can hold secrets Hermetic has never seen.
 - **Failing.** If `read` raises, the run goes on: that test carries the first 300 characters of the
   error in place of the lines, the source is not asked again for the tests after it (so one that
