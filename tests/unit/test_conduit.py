@@ -36,7 +36,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copy(CONDUIT / "openapi.yml", tmp_path / "openapi.yml")
     shutil.copy(CONDUIT / "mail-openapi.yml", tmp_path / "mail-openapi.yml")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda: MailInferrer())
+    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda model=None: MailInferrer())
     return tmp_path
 
 

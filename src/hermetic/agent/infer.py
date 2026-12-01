@@ -14,6 +14,7 @@ from typing import Any, get_args
 
 from pydantic import ValidationError
 
+from hermetic.agent.model import choose_model
 from hermetic.agent.prompt import data, quoted
 from hermetic.discover.infer import InferRequest, InferResult, Proposal
 from hermetic.discover.models import MAX_DEPENDENCIES, NAME_PATTERN, DependencyKind
@@ -103,10 +104,13 @@ def parse_response(text: str) -> InferResult:
 
 
 class ClaudeInferrer:
-    """A DependencyInferrer backed by the Claude Agent SDK."""
+    """A DependencyInferrer backed by the Claude Agent SDK.
+
+    `model` is a model id or alias; with none, it is `DEFAULT_MODEL`.
+    """
 
     def __init__(self, model: str | None = None) -> None:
-        self._model = model
+        self._model = choose_model(model)
 
     @property
     def prompt_version(self) -> str:

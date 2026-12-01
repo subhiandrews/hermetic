@@ -286,7 +286,7 @@ def test_the_system_prompt_teaches_the_fixture_and_what_a_refusal_test_asserts()
 
 
 def use_fake_author(monkeypatch: pytest.MonkeyPatch, author: FakeAuthor) -> None:
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
 
 
 def test_generate_gives_the_author_the_identities_and_the_access_file(

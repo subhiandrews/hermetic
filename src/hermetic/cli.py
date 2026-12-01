@@ -12,7 +12,7 @@ from typing import Annotated
 import typer
 
 from hermetic import __version__
-from hermetic.agent import ClaudeAuthor, ClaudeInferrer
+from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer, choose_model
 from hermetic.discover import (
     DependenciesError,
     DependencyInferrer,
@@ -38,6 +38,7 @@ from hermetic.generate.access import ACCESS_NAME, AccessError, load_access, save
 from hermetic.generate.seed import Seeded, seed_access
 from hermetic.history import (
     API_TOKEN_ENV,
+    GenerationUsage,
     RunRecord,
     RunStoreError,
     SuiteChange,
@@ -111,14 +112,42 @@ def ingest(
     typer.echo(model.model_dump_json(indent=2))
 
 
-def make_author() -> SuiteAuthor:
+def _check_model(value: str | None) -> str | None:
+    """Refuse a blank `--model` before a command does anything."""
+    if value is not None:
+        try:
+            choose_model(value)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    return value
+
+
+def make_author(model: str | None = None) -> SuiteAuthor:
     """The author `generate` and `run --generate` use. Tests replace this with a fake."""
-    return ClaudeAuthor()  # pragma: no cover  (needs the real API)
+    return ClaudeAuthor(model)  # pragma: no cover  (needs the real API)
 
 
-def make_inferrer() -> DependencyInferrer:
+def _usage_of(author: SuiteAuthor | None) -> GenerationUsage | None:
+    """What an author reports it used, if it reports anything (a fake does not)."""
+    reported = getattr(author, "usage", None)
+    return reported if isinstance(reported, GenerationUsage) else None
+
+
+def _echo_usage(usage: GenerationUsage | None) -> None:
+    if usage is None:
+        return
+    cost = "cost not reported" if usage.cost_usd is None else f"about ${usage.cost_usd:.2f}"
+    typer.echo(
+        f"authored by {', '.join(usage.models) or 'an unnamed model'}: {usage.calls} calls "
+        f"({usage.retries} retries), {usage.input_tokens:,} tokens in "
+        f"(+{usage.cached_tokens:,} cached), {usage.output_tokens:,} out, {cost} (the SDK's "
+        f"estimate), {usage.seconds:.0f} s of model time"
+    )
+
+
+def make_inferrer(model: str | None = None) -> DependencyInferrer:
     """The inferrer `discover` uses. Tests replace this with a fake."""
-    return ClaudeInferrer()  # pragma: no cover  (needs the real API)
+    return ClaudeInferrer(model)  # pragma: no cover  (needs the real API)
 
 
 @app.command()
@@ -133,6 +162,15 @@ def discover(
         str | None,
         typer.Option(help="The microservice to find dependencies for; default: the spec's title."),
     ] = None,
+    model_id: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            callback=_check_model,
+            help="The model that reads the documents: a Claude model id or alias. By default "
+            f"`{DEFAULT_MODEL}`.",
+        ),
+    ] = None,
 ) -> None:
     """Find the databases, caches and HTTP services a service depends on, and save them.
 
@@ -143,7 +181,9 @@ def discover(
         model = run_ingest(spec, docs)
         service_id = resolve_service(model.title, service)
         suite_dir = suite or _default_suite(service_id)
-        found = run_discovery(model, service_id, make_inferrer(), load_dependencies(suite_dir))
+        found = run_discovery(
+            model, service_id, make_inferrer(model_id), load_dependencies(suite_dir)
+        )
         path = write_dependencies(suite_dir, found.dependencies)
     except (
         IngestError,
@@ -347,6 +387,16 @@ def generate(
             "Changing either rewrites no test by itself; use --force."
         ),
     ] = None,
+    model_id: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            callback=_check_model,
+            help="The model that writes the tests: a Claude model id or alias. By default "
+            f"`{DEFAULT_MODEL}`; what answered is printed after the tests are written. Changing it "
+            "rewrites no test by itself; use --force.",
+        ),
+    ] = None,
     security: Annotated[
         bool,
         typer.Option(
@@ -366,17 +416,21 @@ def generate(
         names = list(dict.fromkeys(check_identity_name(name) for name in identity or []))
         access = load_access(suite_dir / ACCESS_NAME) if names else None
         failures: list[OperationFailure] = []
-        changes = generate_suite(
-            model,
-            make_author(),
-            suite_dir,
-            force=force,
-            mocks=surfaces,
-            identities=names,
-            access=access,
-            failures=failures,
-            security=security,
-        )
+        author = make_author(model_id)
+        try:
+            changes = generate_suite(
+                model,
+                author,
+                suite_dir,
+                force=force,
+                mocks=surfaces,
+                identities=names,
+                access=access,
+                failures=failures,
+                security=security,
+            )
+        finally:  # the calls are paid for however authoring ends
+            _echo_usage(_usage_of(author))
     except (
         IngestError,
         InvalidServiceError,
@@ -633,6 +687,15 @@ def run(
             "recorded with the run. Plain http is allowed only on this machine."
         ),
     ] = None,
+    model_id: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            callback=_check_model,
+            help="With --generate: the model that writes the tests, a Claude model id or alias. "
+            f"By default `{DEFAULT_MODEL}`; what answered is recorded with the run.",
+        ),
+    ] = None,
     security: Annotated[
         bool,
         typer.Option(
@@ -659,6 +722,9 @@ def run(
         raise typer.Exit(code=2)
     if mock_spec and not generate_first:
         typer.echo("error: --mock-spec needs --generate: it informs the tests written", err=True)
+        raise typer.Exit(code=2)
+    if model_id is not None and not generate_first:
+        typer.echo("error: --model needs --generate: it picks what writes the tests", err=True)
         raise typer.Exit(code=2)
     if seed_access_file and not (generate_first and identity):
         typer.echo(
@@ -687,7 +753,7 @@ def run(
         )
         check_identities(suite_dir, credentials)
         changes: list[SuiteChange] = []
-        author = make_author() if generate_first else None
+        author = make_author(model_id) if generate_first else None
         # What a typo can break is checked before the step that pays for model calls and
         # rewrites the suite, so a bad `--report` does not cost a generation.
         mocks = _parse_mocks(mock or [])
@@ -709,16 +775,19 @@ def run(
                 access = seeded.access
                 _echo_seeded(seeded)
             failures: list[OperationFailure] = []
-            changes = generate_suite(
-                model,
-                author,
-                suite_dir,
-                mocks=surfaces,
-                identities=names,
-                access=access,
-                failures=failures,
-                security=security,
-            )
+            try:
+                changes = generate_suite(
+                    model,
+                    author,
+                    suite_dir,
+                    mocks=surfaces,
+                    identities=names,
+                    access=access,
+                    failures=failures,
+                    security=security,
+                )
+            finally:
+                _echo_usage(_usage_of(author))
             _echo_changes(changes, failed=bool(failures))
             if failures:  # a run of a suite with a gap would pass and hide it
                 _echo_failures(failures)
@@ -732,6 +801,7 @@ def run(
             model=model,
             changes=changes,
             prompt_version=author.prompt_version if author else None,
+            generation=_usage_of(author),
             timeout=timeout,
             mocks=mocks,
             auth=credentials,

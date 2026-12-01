@@ -600,7 +600,7 @@ def test_a_symlinked_hermetic_directory_is_neither_read_nor_written(tmp_path: Pa
 
 
 def use_inferrer(monkeypatch: pytest.MonkeyPatch, inferrer: FakeInferrer) -> None:
-    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda: inferrer)
+    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda model=None: inferrer)
 
 
 @pytest.fixture

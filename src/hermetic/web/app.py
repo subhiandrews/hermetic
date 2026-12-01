@@ -19,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from hermetic.history import (
     Exchange,
+    GenerationUsage,
     RunNotFoundError,
     RunRecord,
     RunStore,
@@ -58,7 +59,9 @@ def _harden(response: Response, path: str) -> None:
 
 
 _FIELD_NAMES = frozenset(
-    name for model in (RunRecord, TestResult, Exchange, SuiteChange) for name in model.model_fields
+    name
+    for model in (RunRecord, TestResult, Exchange, SuiteChange, GenerationUsage)
+    for name in model.model_fields
 )
 
 

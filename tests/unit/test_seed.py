@@ -312,7 +312,7 @@ def test_the_access_file_is_not_written_through_a_link_or_past_its_limit(
 
 
 def use_fake_author(monkeypatch: pytest.MonkeyPatch, author: FakeAuthor) -> None:
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
 
 
 def run_args(server: str, tmp_path: Path, spec: Path, *extra: str) -> list[str]:

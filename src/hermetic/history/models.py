@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from hermetic.service import DEFAULT_SERVICE, SERVICE_PATTERN
+from hermetic.usage import GenerationUsage
 
 TestStatus = Literal["passed", "failed", "error", "skipped"]
 ChangeKind = Literal["added", "modified", "dropped"]
@@ -96,6 +97,7 @@ class RunRecord(_Frozen):
     # chose to go without.
     auth: list[AuthUse] = Field(default_factory=list)
     unauthenticated: bool = False  # the run was started with --no-auth
+    generation: GenerationUsage | None = None  # None when no model call of the run was answered
 
 
 class RunSummary(_Frozen):

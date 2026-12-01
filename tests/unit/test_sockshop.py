@@ -57,7 +57,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copytree(SOCKSHOP / "docs", tmp_path / "docs")
     shutil.copytree(SOCKSHOP / "specs", tmp_path / "specs")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda: Downstream())
+    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda model=None: Downstream())
     return tmp_path
 
 

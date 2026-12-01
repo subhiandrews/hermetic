@@ -596,7 +596,7 @@ def test_run_with_a_refused_login_stops_before_any_test_and_before_anything_is_p
     server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     author = FakeAuthor()
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
     spec = write_spec(tmp_path, {"pw": password()})
     args = run_args(server, tmp_path, spec, "--auth", "oauth2-password=A_USER:A_PASS", "--generate")
     result = runner.invoke(app, args, env={**ENV, "A_PASS": "not-the-password"})
