@@ -326,6 +326,26 @@ def test_ordinary_strings_marks_and_header_edits_are_accepted() -> None:
             '    pytest.skip("the rest later")\n',
             "test_a skips unconditionally",
         ),
+        *(  # a failure that says nothing but that it failed
+            (
+                'import pytest\n@pytest.mark.operation("op")\n'
+                "def test_a(hermetic_client):\n"
+                "    if hermetic_client.get('/a').status_code != 200:\n"
+                f"        assert {value}\n",
+                rf"`assert {value}` fails without saying why: use pytest\.fail",
+            )
+            for value in ("False", "0", "None", "''", "0.0")
+        ),
+        *(  # an empty message says no more than none
+            (
+                'import pytest\n@pytest.mark.operation("op")\n'
+                "def test_a(hermetic_client):\n"
+                "    if hermetic_client.get('/a').status_code != 200:\n"
+                f"        assert False, {message}\n",
+                r"`assert False` fails without saying why: use pytest\.fail",
+            )
+            for message in ("''", "None", 'f""')
+        ),
     ],
 )
 def test_bad_source_is_rejected(source: str, message: str) -> None:
@@ -357,6 +377,19 @@ def test_a_test_that_can_fail_is_not_vacuous() -> None:
         "class TestX:\n"
         '    @pytest.mark.operation("op")\n'
         "    def test_g(self, hermetic_client):\n        hermetic_client.get('/d')\n",
+        "op",
+    )
+
+
+def test_a_constant_assert_with_a_message_or_that_cannot_fail_is_accepted() -> None:
+    validate_source(
+        'import pytest\n@pytest.mark.operation("op")\n'
+        "def test_a(hermetic_client):\n"
+        "    status = hermetic_client.get('/a').status_code\n"
+        "    if status != 200:\n"
+        "        assert False, f'expected 200, got {status}'\n"
+        "    assert True\n"
+        "    assert status\n",
         "op",
     )
 

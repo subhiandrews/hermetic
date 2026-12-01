@@ -30,7 +30,7 @@ from hermetic.usage import GenerationUsage
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
 # pins its hash and fails until someone decides whether to bump this.
-PROMPT_VERSION = "6"
+PROMPT_VERSION = "7"
 
 # A test the validator refuses costs a second paid call (or the operation goes without a test),
 # so the names validation refuses are listed.
@@ -91,6 +91,21 @@ Rules for the module:
   own password), cover only its refusals and its validation errors. Delete or change only what
   the test created itself, and prefer a request that cannot change anything for a test that
   does not need one.
+- The other tests of the run need the service up. When the spec or docs say an operation
+  crashes, stops, restarts, shuts down or disables the service, or makes it stop answering,
+  send no request to it at all, with any method and as any identity: a refusal test would set
+  it off too where the refusal is not enforced. Write exactly one test for it, decorated with
+  @pytest.mark.skip(reason="...") besides its operation mark, saying in a sentence why it is
+  not called, with no request in its body.
+- When an operation switches something for the whole service (makes every response an error,
+  disables a feature, marks the service not ready) and the spec or docs give the operation
+  that switches it back, a test that calls it switches it back in a `finally`, so a failure
+  cannot leave it on for the tests after it. Without a documented way back, treat it as above.
+- A failure must say what was wrong. Pytest shows the values of a comparison (`==`, `in`), but
+  not which field an `isinstance(...)`, `all(...)`, `any(...)`, `.startswith(...)` or a check
+  inside a loop was about: give such an assert a message naming the field and what the spec
+  says, for example assert isinstance(value, str), f"{{key!r}} is {{value!r}}; the spec says a
+  string". To fail on purpose, call pytest.fail("<what was wrong>"), never a bare assert False.
 - From pytest use only: {_PYTEST_NAMES}. Of the marks use only: {_MARK_NAMES}. Do not rename
   the pytest module or pass it around, and always write pytest.mark.<name> in full.
 - Use each imported module only as module.name, through what it defines itself (json.loads,
