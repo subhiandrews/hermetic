@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -12,6 +13,7 @@ from hermetic.execute.auth import Auth
 from hermetic.execute.mocks import MockError, check_mock, reset_all
 from hermetic.execute.plugin import HermeticPlugin, OriginError
 from hermetic.history.models import TestResult
+from hermetic.logs import LogSource, attach_logs
 from hermetic.redact import redact_url
 from hermetic.security.response import ResponseCheck
 
@@ -30,6 +32,7 @@ def execute_suite(
     mocks: dict[str, str] | None = None,
     auth: Auth | None = None,
     responses: ResponseCheck | None = None,
+    logs: Mapping[str, LogSource] | None = None,
 ) -> list[TestResult]:
     """Run the pytest suite at `suite` against `target` and return one result per test.
 
@@ -38,7 +41,9 @@ def execute_suite(
     `mocks` maps a mock's name to its URL; a test can then make it
     answer with a declared error through the `hermetic_mocks` fixture, which is the only way a
     test reaches a mock. With `responses`, the responses the tests receive are checked against
-    the spec, and that check's results follow the tests'. Failing tests are results, not errors;
+    the spec, and that check's results follow the tests'. With `logs` (a label for each source),
+    a failed or errored test carries what each source printed while it ran; a source that cannot
+    be read is noted on the test and never fails the run. Failing tests are results, not errors;
     ExecuteError means the run itself broke (bad path, no tests, internal pytest error, a mock
     name or URL that is unusable).
     """
@@ -78,7 +83,10 @@ def execute_suite(
         raise ExecuteError(f"no tests found in {suite}")
     if code in (pytest.ExitCode.INTERNAL_ERROR, pytest.ExitCode.USAGE_ERROR):
         raise ExecuteError(f"pytest could not run the suite (exit code {int(code)})")
-    return [*plugin.results, *plugin.check_results()]
+    results = [*plugin.results, *plugin.check_results()]
+    # After the tests: output the service flushed late has arrived, and every credential a
+    # test learned is known, so it is masked in a log line too.
+    return attach_logs(results, logs or {}, plugin.known_secrets())
 
 
 def check_target(target: str) -> None:

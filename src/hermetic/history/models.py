@@ -40,6 +40,15 @@ class Exchange(_Frozen):
     duration_ms: float
 
 
+class LogExcerpt(_Frozen):
+    """What a log source held for the time one failing test ran. Known secrets are masked."""
+
+    source: str  # as the run named it: KIND:WHERE, for example docker:api
+    text: str  # the lines, oldest first; may be empty
+    truncated: bool = False  # lines were left out to stay within the limits
+    error: str | None = None  # why nothing was read, when the source could not be read
+
+
 class TestResult(_Frozen):
     __test__ = False  # not a pytest class, despite the name
 
@@ -52,6 +61,13 @@ class TestResult(_Frozen):
     curl: str | None  # repro for the failing request; only set for failed and error tests
     # What is worth a look but did not fail it. Older records read as none.
     warnings: list[str] = Field(default_factory=list)
+    # When the test ran (ISO 8601, UTC): from the start of its setup to the end of its body, or
+    # of a teardown that failed. The window to search any log for.
+    # None for what is not a test (a collection error, a response check) and in older records.
+    started_at: str | None = None
+    finished_at: str | None = None
+    # With `--logs`, what the service printed in that window; failed and error tests only.
+    logs: list[LogExcerpt] = Field(default_factory=list)
 
 
 class SuiteChange(_Frozen):

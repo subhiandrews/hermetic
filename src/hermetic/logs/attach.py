@@ -1,0 +1,94 @@
+"""Put what the service printed while a failing test ran on that test's result.
+
+Tests run one at a time, so the lines of a test are those between its start and its end. That is
+as exact as the clocks agree and as the service flushes its output: a line the service wrote
+late, or one from a background job, can land in a neighbouring test's window.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+
+from hermetic.history.models import LogExcerpt, TestResult
+from hermetic.logs.sources import MAX_ERROR_CHARS, LogSource
+from hermetic.provision.validate import printable
+from hermetic.redact import mask_secrets
+
+MAX_LOG_LINES = 200
+MAX_LOG_CHARS = 32 * 1024
+MAX_TESTS_WITH_LOGS = 25  # a run where everything fails must not read, or keep, without end
+GRACE = timedelta(seconds=1)  # for a line printed just after the response was sent
+
+
+def attach_logs(
+    results: list[TestResult], sources: Mapping[str, LogSource], secrets: set[str]
+) -> list[TestResult]:
+    """Return `results` with each source's lines on every failed or errored test.
+
+    Meant to be called once the tests are over, so output the service flushed late has arrived
+    and `secrets` holds every credential the run saw. A source that cannot be read never fails
+    the run: the excerpt says why, and that source is left alone for the tests after it. A
+    result with no times (a collection error, a response check) is left alone.
+    """
+    attached: list[TestResult] = []
+    read = 0
+    # A source that could not be read is not asked again: one that hangs would otherwise hold
+    # the end of the run for its whole timeout once per failing test.
+    unreadable: set[str] = set()
+    for result in results:
+        if (
+            not sources
+            or result.status not in ("failed", "error")
+            or result.started_at is None
+            or result.finished_at is None
+        ):
+            attached.append(result)
+            continue
+        if read == MAX_TESTS_WITH_LOGS:
+            # A report puts "Not read:" before an excerpt's error, so neither reason repeats it.
+            reason = f"logs are kept for the first {MAX_TESTS_WITH_LOGS} failing tests"
+            excerpts = [LogExcerpt(source=label, text="", error=reason) for label in sources]
+        else:
+            read += 1
+            since = datetime.fromisoformat(result.started_at)
+            until = datetime.fromisoformat(result.finished_at) + GRACE
+            excerpts = []
+            for label, source in sources.items():
+                if label in unreadable:
+                    again = "this source failed for an earlier test and was not asked again"
+                    excerpts.append(LogExcerpt(source=label, text="", error=again))
+                    continue
+                excerpt = _excerpt(label, source, since, until, secrets)
+                if excerpt.error is not None:
+                    unreadable.add(label)
+                excerpts.append(excerpt)
+        attached.append(result.model_copy(update={"logs": excerpts}))
+    return attached
+
+
+def _excerpt(
+    label: str, source: LogSource, since: datetime, until: datetime, secrets: set[str]
+) -> LogExcerpt:
+    try:
+        window = source.read(since, until)
+        lines = [
+            line.text
+            for line in window.lines
+            # A source may hand back more than it was asked for; one with no time is kept.
+            if line.at is None or since <= line.at <= until
+        ]
+    except Exception as exc:  # a third-party source can fail in any way
+        # Masked before the cut, as below: an error can quote what the service printed.
+        said = printable(mask_secrets(str(exc), secrets))[:MAX_ERROR_CHARS]
+        return LogExcerpt(source=label, text="", error=said or type(exc).__name__)
+    truncated = window.truncated or len(lines) > MAX_LOG_LINES
+    # The end is kept: what went wrong is usually the last thing printed. Masked before the
+    # cut by size, because a credential that straddles the cut would no longer match.
+    masked = mask_secrets("\n".join(lines[-MAX_LOG_LINES:]), secrets)
+    text = "\n".join(printable(line) for line in masked.split("\n"))
+    if len(text) > MAX_LOG_CHARS:
+        truncated = True
+        text = text[-MAX_LOG_CHARS:]
+        text = text.partition("\n")[2] or text  # not from the middle of a line, unless it is one
+    return LogExcerpt(source=label, text=text, truncated=truncated)

@@ -239,6 +239,15 @@ function exchangeView(exchange) {
   return view;
 }
 
+function logsView(excerpt) {
+  const view = el("div", {}, el("h3", {}, `Service logs (${excerpt.source})`));
+  if (excerpt.error) view.append(el("p", { class: "empty" }, `Not read: ${excerpt.error}`));
+  else if (excerpt.text) view.append(pre(excerpt.text));
+  else view.append(el("p", { class: "empty" }, "Nothing was printed in that time."));
+  if (excerpt.truncated) view.append(el("p", { class: "empty" }, "Earlier lines were left out."));
+  return view;
+}
+
 function resultRow(result) {
   const warnings = result.warnings ?? []; // a server older than the page sends none
   const summary = el(
@@ -257,6 +266,14 @@ function resultRow(result) {
   if (warnings.length > 0) detail.append(el("h3", {}, "Warnings"), pre(warnings.join("\n")));
   detail.append(...result.exchanges.map(exchangeView));
   if (result.curl) detail.append(el("h3", {}, "Reproduce"), pre(result.curl), copyButton(result.curl));
+  if (result.started_at && result.finished_at) {
+    // Shown like every other time on the page; the exact UTC instants, to search a log for, are
+    // in the tooltip.
+    const exact = `${result.started_at} to ${result.finished_at}`;
+    const shown = `Ran from ${formatTime(result.started_at)} to ${formatTime(result.finished_at)}.`;
+    detail.append(el("p", { class: "empty", title: exact }, shown));
+  }
+  detail.append(...(result.logs ?? []).map(logsView)); // a server older than the page sends none
   return el("details", { class: "test" }, summary, detail);
 }
 

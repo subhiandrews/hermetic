@@ -48,6 +48,7 @@ from hermetic.history import (
 )
 from hermetic.ingest import IngestError, ServiceModel
 from hermetic.ingest import ingest as run_ingest
+from hermetic.logs import LogSourceError, load_log_sources
 from hermetic.net import LOOPBACK_NAMES, is_header_token
 from hermetic.provision import (
     COMPOSE_NAME,
@@ -745,6 +746,16 @@ def run(
             "the URL `hermetic up` printed for that dependency."
         ),
     ] = None,
+    logs: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Where the service under test prints its logs, as KIND=WHERE (repeatable): "
+            "docker=CONTAINER reads a container by name or id. A failing test then carries "
+            "what was printed while it ran, with the run's credentials masked and nothing "
+            "else: a log can hold other secrets, and it is kept with the run and shown in "
+            "every report."
+        ),
+    ] = None,
     mock_spec: Annotated[
         list[str] | None,
         typer.Option(
@@ -893,6 +904,7 @@ def run(
                     f"--mock-spec {surface.name!r} needs a matching --mock {surface.name}=URL"
                 )
         sinks = load_sinks(report or ["stdout"], SinkContext(output_dir=report_dir))
+        log_sources = load_log_sources(logs or [])
         store = open_store(history_dir)
         if model is not None and author is not None:
             names = list(parse_identities(identity or []))
@@ -936,6 +948,7 @@ def run(
             auth=credentials,
             unauthenticated=no_auth,
             check_responses=security,
+            logs=log_sources,
         )
     except (
         IngestError,
@@ -947,6 +960,7 @@ def run(
         AuthError,
         RunStoreError,
         SinkError,
+        LogSourceError,
         OSError,
     ) as exc:
         typer.echo(f"error: {exc}", err=True)

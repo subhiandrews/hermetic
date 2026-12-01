@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth
 from hermetic.history import GenerationUsage, RunRecord, RunStore, RunStoreError, SuiteChange
 from hermetic.ingest import ServiceModel
+from hermetic.logs import LogSource
 from hermetic.redact import redact_url
 from hermetic.report import ReportSink, SinkError
 from hermetic.security.response import ResponseCheck
@@ -37,8 +39,11 @@ def run_suite(
     unauthenticated: bool = False,
     generation: GenerationUsage | None = None,
     check_responses: bool = True,
+    logs: Mapping[str, LogSource] | None = None,
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
+
+    With `logs`, each failing test carries what those sources printed while it ran.
 
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
@@ -47,7 +52,7 @@ def run_suite(
     started = datetime.now(UTC)
     responses = ResponseCheck(model, target) if model and check_responses else None
     results = execute_suite(
-        suite, target, timeout=timeout, mocks=mocks, auth=auth, responses=responses
+        suite, target, timeout=timeout, mocks=mocks, auth=auth, responses=responses, logs=logs
     )
     finished = datetime.now(UTC)
     record = RunRecord(
