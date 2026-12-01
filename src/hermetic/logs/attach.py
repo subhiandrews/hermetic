@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from hermetic.history.models import LogExcerpt, TestResult
 from hermetic.logs.sources import MAX_ERROR_CHARS, LogSource
-from hermetic.provision.validate import printable
 from hermetic.redact import mask_secrets
+from hermetic.text import printable
 
 MAX_LOG_LINES = 200
 MAX_LOG_CHARS = 32 * 1024
@@ -26,10 +27,41 @@ MAX_RUN_LOG_BYTES = 2 * 1024 * 1024
 GRACE = timedelta(seconds=1)  # for a line printed just after the response was sent
 
 
+@dataclass
+class LogBudget:
+    """What one run has spent reading logs, shared by everything in the run that reads them.
+
+    A source that could not be read is not asked again: one that hangs would otherwise hold
+    the end of the run for its whole timeout at every read. What is kept is counted, so the
+    excerpts on the outages and those on the failing tests stay within one total.
+    """
+
+    unreadable: set[str] = field(default_factory=set)
+    kept: int = 0  # bytes of log text kept so far, as UTF-8
+
+    def take(
+        self, label: str, source: LogSource, since: datetime, until: datetime, secrets: set[str]
+    ) -> LogExcerpt:
+        """Read one window from one source, unless that source has already failed."""
+        if label in self.unreadable:
+            again = "this source failed earlier in the run and was not asked again"
+            return LogExcerpt(source=label, text="", error=again)
+        excerpt = read_excerpt(label, source, since, until, secrets)
+        if excerpt.error is not None:
+            self.unreadable.add(label)
+        self.kept += len(excerpt.text.encode("utf-8"))
+        return excerpt
+
+
 def attach_logs(
-    results: list[TestResult], sources: Mapping[str, LogSource], secrets: set[str]
+    results: list[TestResult],
+    sources: Mapping[str, LogSource],
+    secrets: set[str],
+    budget: LogBudget | None = None,
 ) -> list[TestResult]:
     """Return `results` with each source's lines on every failed or errored test.
+
+    `budget` is the run's, when something else read logs before this (the outages).
 
     Meant to be called once the tests are over, so output the service flushed late has arrived
     and `secrets` holds every credential the run saw. A source that cannot be read never fails
@@ -38,10 +70,7 @@ def attach_logs(
     """
     attached: list[TestResult] = []
     read = 0
-    # A source that could not be read is not asked again: one that hangs would otherwise hold
-    # the end of the run for its whole timeout once per failing test.
-    unreadable: set[str] = set()
-    kept = 0  # bytes of log text on the results so far, as UTF-8
+    budget = budget if budget is not None else LogBudget()
     starts = sorted(
         datetime.fromisoformat(r.started_at) for r in results if r.started_at is not None
     )
@@ -54,7 +83,7 @@ def attach_logs(
         ):
             attached.append(result)
             continue
-        if read == MAX_TESTS_WITH_LOGS or kept >= MAX_RUN_LOG_BYTES:
+        if read == MAX_TESTS_WITH_LOGS or budget.kept >= MAX_RUN_LOG_BYTES:
             # A report puts "Not read:" before an excerpt's error, so neither reason repeats it.
             reason = (
                 f"logs are kept for the first {MAX_TESTS_WITH_LOGS} failing tests"
@@ -71,17 +100,10 @@ def attach_logs(
             following = bisect_right(starts, since)
             if following < len(starts):
                 until = min(until, starts[following])
-            excerpts = []
-            for label, source in sources.items():
-                if label in unreadable:
-                    again = "this source failed for an earlier test and was not asked again"
-                    excerpts.append(LogExcerpt(source=label, text="", error=again))
-                    continue
-                excerpt = read_excerpt(label, source, since, until, secrets)
-                if excerpt.error is not None:
-                    unreadable.add(label)
-                kept += len(excerpt.text.encode("utf-8"))
-                excerpts.append(excerpt)
+            excerpts = [
+                budget.take(label, source, since, until, secrets)
+                for label, source in sources.items()
+            ]
         attached.append(result.model_copy(update={"logs": excerpts}))
     return attached
 

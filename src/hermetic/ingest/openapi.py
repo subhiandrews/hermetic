@@ -30,6 +30,7 @@ from hermetic.ingest.models import (
     Response,
     SecurityScheme,
 )
+from hermetic.text import printable
 
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
@@ -226,8 +227,10 @@ def _validate(spec: Json) -> None:
 
 def _problems(found: list[Any]) -> str:
     """One line for each validation error: where it is, then what the validator said."""
+    # Both parts quote the spec (a path holds its keys as typed), and this goes to a terminal.
     lines = [
-        f"{getattr(error, 'json_path', '$')}: {str(getattr(error, 'message', error))[:300]}"
+        f"{printable(str(getattr(error, 'json_path', '$')))}: "
+        f"{printable(str(getattr(error, 'message', error))[:300])}"
         for error in found[:MAX_SPEC_PROBLEMS]
     ]
     if len(lines) == 1:

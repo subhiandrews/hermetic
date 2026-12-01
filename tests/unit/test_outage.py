@@ -22,7 +22,8 @@ from hermetic.execute.outage import (
 )
 from hermetic.execute.plugin import _Recording
 from hermetic.history.models import Exchange, Outage, RunRecord, TestResult
-from hermetic.logs import BUILTIN_LOG_SOURCES, LogLine, LogRead
+from hermetic.logs import BUILTIN_LOG_SOURCES, LogLine, LogRead, LogSource, attach_logs
+from hermetic.logs.attach import LogBudget
 from hermetic.net import origin_of
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import render_markdown
@@ -202,7 +203,7 @@ def test_logs_are_read_from_the_crashing_tests_start_to_the_request_answered() -
     Printed.asked = []
     results = crash_and_recovery()
     (outage,) = attach_outage_logs(
-        find_outages(results), results, {"docker:api": Printed()}, {"HUNTER2SECRET"}
+        find_outages(results), results, {"docker:api": Printed()}, {"HUNTER2SECRET"}, LogBudget()
     )
     # from the start of the test (what led up to it) to the answer (its restart), and no
     # further: what follows belongs to the tests after it
@@ -214,7 +215,9 @@ def test_logs_are_read_from_the_crashing_tests_start_to_the_request_answered() -
 def test_with_no_answer_again_logs_are_read_to_a_moment_after_the_last_test() -> None:
     Printed.asked = []
     results = crash_and_recovery()[:4]
-    attach_outage_logs(find_outages(results), results, {"docker:api": Printed()}, set())
+    attach_outage_logs(
+        find_outages(results), results, {"docker:api": Printed()}, set(), LogBudget()
+    )
     assert Printed.asked == [(START + timedelta(seconds=1), START + timedelta(seconds=4.5))]
 
 
@@ -222,10 +225,44 @@ def test_without_sources_or_times_an_outage_has_no_logs() -> None:
     Printed.asked = []
     results = crash_and_recovery()
     found = find_outages(results)
-    assert attach_outage_logs(found, results, {}, set()) == found
+    assert attach_outage_logs(found, results, {}, set(), LogBudget()) == found
     untimed = [result("a", "failed", [exchange("/x", "unreachable")])]
-    (outage,) = attach_outage_logs(find_outages(untimed), untimed, {"docker:api": Printed()}, set())
+    (outage,) = attach_outage_logs(
+        find_outages(untimed), untimed, {"docker:api": Printed()}, set(), LogBudget()
+    )
     assert outage.logs == [] and Printed.asked == []
+
+
+class Hangs:
+    """A source that cannot be read, and counts how often it was asked."""
+
+    def __init__(self) -> None:
+        self.asked = 0
+
+    def read(self, since: datetime, until: datetime) -> LogRead:
+        self.asked += 1
+        raise RuntimeError("docker did not finish within 10 seconds")
+
+
+def test_the_outages_and_the_failing_tests_read_logs_within_one_budget() -> None:
+    # a source that fails for the outage is not asked again for the failing tests, and what
+    # the outage keeps counts towards the run's total
+    Printed.asked = []
+    results = crash_and_recovery()
+    broken = Hangs()
+    sources: dict[str, LogSource] = {"docker:api": broken, "docker:db": Printed()}
+    budget = LogBudget()
+    (outage,) = attach_outage_logs(find_outages(results), results, sources, set(), budget)
+    assert outage.logs[0].error == "docker did not finish within 10 seconds"
+    assert budget.unreadable == {"docker:api"}
+    assert budget.kept == len("panic: boom, token HUNTER2SECRET")
+    attached = attach_logs(results, sources, set(), budget)
+    assert broken.asked == 1
+    failing = [r for r in attached if r.status in ("failed", "error")]
+    assert {r.logs[0].error for r in failing} == {
+        "this source failed earlier in the run and was not asked again"
+    }
+    assert all(r.logs[1].text for r in failing)  # the other source is still read
 
 
 # --- noting why a request got no response ---
@@ -297,6 +334,18 @@ def test_another_transport_error_is_other_and_one_never_recorded_is_ignored(serv
     recording.on_request(request)
     recording.on_no_response(request, httpx.UnsupportedProtocol("?"))
     assert recording.exchanges[0].no_response == "other"
+
+
+def test_a_connection_cut_while_the_body_was_read_is_still_an_answer(server: str) -> None:
+    # the status had arrived: the target answered, so this must not start an outage
+    recording = _Recording({origin_of(server)})
+    request = httpx.Request("GET", f"{server}/x")
+    recording.on_request(request)
+    recording.on_response(httpx.Response(200, request=request))
+    answered = recording.exchanges[0]
+    recording.on_no_response(request, httpx.RemoteProtocolError("peer closed connection"))
+    assert recording.exchanges[0] == answered
+    assert (answered.status_code, answered.no_response) == (200, None)
 
 
 # --- in a run, its record and its reports ---

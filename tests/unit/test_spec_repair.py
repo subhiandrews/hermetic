@@ -150,6 +150,15 @@ def test_every_problem_of_a_spec_is_listed_with_where_it_is(tmp_path: Path) -> N
     assert any(line.startswith("- $.paths['/version'].get.responses['200']: ") for line in lines)
 
 
+def test_what_a_problem_quotes_from_the_spec_is_made_safe_for_a_terminal(tmp_path: Path) -> None:
+    # the place of a problem is built from the spec's own keys
+    spec = swagger()
+    spec["paths"]["/a\x1b[2Jb"] = {"get": {"responses": {"200": {"description": 5}}}}
+    with pytest.raises(IngestError) as raised:
+        ingest(write(tmp_path, spec))
+    assert "/a\\x1b[2Jb" in str(raised.value) and "\x1b" not in str(raised.value)
+
+
 def test_one_problem_is_one_line(tmp_path: Path) -> None:
     spec = swagger()
     del spec["info"]["title"]

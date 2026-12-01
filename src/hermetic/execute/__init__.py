@@ -16,6 +16,7 @@ from hermetic.execute.outage import attach_outage_logs, find_outages
 from hermetic.execute.plugin import HermeticPlugin, OriginError
 from hermetic.history.models import Outage, TestResult
 from hermetic.logs import LogSource, attach_logs
+from hermetic.logs.attach import LogBudget
 from hermetic.redact import redact_url
 from hermetic.security.response import ResponseCheck
 
@@ -92,9 +93,11 @@ def execute_suite(
     # After the tests: output the service flushed late has arrived, and every credential a
     # test learned is known, so it is masked in a log line too.
     secrets = plugin.known_secrets()
+    budget = LogBudget()  # one for the run: the outages are read first, then the failing tests
     if outages is not None:
-        outages.extend(attach_outage_logs(find_outages(results), results, logs or {}, secrets))
-    return attach_logs(results, logs or {}, secrets)
+        found = find_outages(results)
+        outages.extend(attach_outage_logs(found, results, logs or {}, secrets, budget))
+    return attach_logs(results, logs or {}, secrets, budget)
 
 
 # A server path made of plain segments. The spec is untrusted and the path goes into every

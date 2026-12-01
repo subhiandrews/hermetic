@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from hermetic.history.models import Exchange, Outage, TestResult
 from hermetic.logs import LogSource
-from hermetic.logs.attach import GRACE, read_excerpt
+from hermetic.logs.attach import GRACE, LogBudget
 from hermetic.report.curl import build_curl
 
 MAX_OUTAGES = 5  # recorded for one run: a service that flaps all run long is one finding
@@ -75,10 +75,13 @@ def attach_outage_logs(
     results: list[TestResult],
     sources: Mapping[str, LogSource],
     secrets: set[str],
+    budget: LogBudget,
 ) -> list[Outage]:
     """Each outage with what the sources printed around it: from the start of the test that
-    was running when the target went quiet (what led up to it) to a moment after it answered
-    again (its restart), or after the run's last test when it never did."""
+    was running when the target went quiet (what led up to it) to the request that was next
+    answered (so its restart is there), or to a moment after the run's last test when none
+    was. `budget` is the run's: a source that fails here is not asked again, here or for the
+    failing tests, and what is kept here counts towards the run's total."""
     if not sources:
         return outages
     starts = {r.test_id: r.started_at for r in results if r.started_at is not None}
@@ -95,6 +98,6 @@ def attach_outage_logs(
         # tests after it. With no such request, a moment past the last test.
         tail = GRACE if outage.answered_again_at is None else timedelta(0)
         window = (datetime.fromisoformat(since), datetime.fromisoformat(until) + tail)
-        logs = [read_excerpt(label, source, *window, secrets) for label, source in sources.items()]
+        logs = [budget.take(label, source, *window, secrets) for label, source in sources.items()]
         with_logs.append(outage.model_copy(update={"logs": logs}))
     return with_logs

@@ -127,9 +127,12 @@ class _Recording:
             kind = "dropped"
         elapsed = (time.perf_counter() - request.extensions["hermetic_started"]) * 1000
         with self._lock:
-            self.exchanges[index] = self.exchanges[index].model_copy(
-                update={"no_response": kind, "duration_ms": elapsed}
-            )
+            # A connection cut while a body was being read fails the request too, but a
+            # status had arrived: the target answered, so that is not a missing response.
+            if self.exchanges[index].status_code is None:
+                self.exchanges[index] = self.exchanges[index].model_copy(
+                    update={"no_response": kind, "duration_ms": elapsed}
+                )
 
     def _learn(self, values: set[str]) -> None:
         with self._lock:

@@ -19,15 +19,11 @@ from hermetic.ingest.openapi import (
 )
 from hermetic.ingest.repair import repair
 from hermetic.ingest.swagger2 import upgrade
+from hermetic.text import printable
 
 __all__ = ["IngestError", "ServiceModel", "ingest"]
 
 _logger = logging.getLogger("hermetic.ingest")
-
-
-def printable(text: str) -> str:
-    """Spec text for a terminal: a path in a note is whatever the spec's author typed."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
 
 
 def ingest(spec_path: Path, docs_dir: Path | None = None) -> ServiceModel:
