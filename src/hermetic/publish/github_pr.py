@@ -35,6 +35,7 @@ _MESSAGE_CHARS = 200
 
 TokenSource = Callable[[], str]
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_SHA = re.compile(r"[0-9a-f]{40,64}")
 _BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
 # A folder inside the repository: plain names joined by `/`, none starting with a dot, so it
 # cannot leave the repository (`..`), be absolute, or name `.git` or `.github`.
@@ -168,9 +169,7 @@ class GitHubPRPublisher:
         )
         earlier = self._dropped(token, folder, base_sha, files)
         dropped = earlier or []
-        # What is removed depends on the base, so it is part of the name: a base that has moved
-        # on gets a branch of its own instead of being measured against an older one.
-        branch = f"hermetic/{service}-{_digest(files, dropped)}"
+        branch = f"hermetic/{service}-{_digest(files)}"
         head = quote(branch, safe="/")
         owner = self._repo.split("/")[0]
         open_prs = self._json(
@@ -285,13 +284,23 @@ class GitHubPRPublisher:
         A reused branch should be one Hermetic made earlier, but anyone who can push may have added
         to it, so it must be exactly one commit that adds this suite's files and removes the
         `dropped` ones, on `base_sha` unless `is_open` (a pull request already open may sit on
-        an older base, and is never "merged").
+        an older base, and is never "merged"). What such a pull request removes is what the base
+        it was built on listed, not what today's base lists, so it is read from there.
         """
         repo = f"repos/{self._repo}"
         head = quote(branch, safe="/")
         diff = self._json(token, "GET", f"{repo}/compare/{base_sha}...{head}")
         if not is_open and (diff.get("ahead_by") == 0 if isinstance(diff, dict) else False):
             return True  # the branch is part of the base's history: it was merged
+        built_on = diff.get("merge_base_commit") if isinstance(diff, dict) else None
+        built_on = built_on.get("sha") if isinstance(built_on, dict) else None
+        if (
+            is_open
+            and isinstance(built_on, str)
+            and _SHA.fullmatch(built_on)
+            and built_on != base_sha
+        ):
+            dropped = self._dropped(token, folder, built_on, files) or []
         found = {}
         gone: set[object] = set()
         listed = diff.get("files") if isinstance(diff, dict) else None
@@ -361,6 +370,8 @@ class GitHubPRPublisher:
         tree = self._json(
             token, "POST", f"{repo}/git/trees", body={"base_tree": base_tree, "tree": entries}
         )
+        if _text(tree, "sha") == base_tree:  # before a branch that would hold an empty commit
+            raise PublisherError(f"{self._repo} already has this suite in {folder}")
         commit = self._json(
             token,
             "POST",
@@ -456,14 +467,10 @@ def _blob_sha(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
-def _digest(files: list[tuple[str, bytes]], dropped: list[str]) -> str:
-    """A short fingerprint of the suite's names and bytes and of the tests it removes, so equal
-    changes share a branch. A suite that removes nothing keeps the name it had before removals
-    existed."""
+def _digest(files: list[tuple[str, bytes]]) -> str:
+    """A short fingerprint of the suite's names and bytes, so equal suites share a branch."""
     hasher = hashlib.sha256()
     for name, data in files:
         hasher.update(f"{name}\0{len(data)}\0".encode())
         hasher.update(data)
-    for name in dropped:
-        hasher.update(f"\0removed\0{name}\0".encode())
     return hasher.hexdigest()[:12]

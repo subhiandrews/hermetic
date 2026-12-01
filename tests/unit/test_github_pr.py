@@ -53,6 +53,7 @@ class FakeGitHub:
         self.created: dict[str, list[dict[str, object]]] = {}
         self.base_folder: Any = None  # what the base lists in the suite's folder; None: no folder
         self.base_manifest: bytes | None = None  # the manifest the base keeps there
+        self.at_ref: dict[str, tuple[Any, bytes | None]] = {}  # the same two at another commit
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -64,14 +65,17 @@ class FakeGitHub:
             self.created.setdefault(path, []).append(json.loads(request.content))
         if path.startswith(f"repos/{REPO}/git/ref/heads/hermetic/"):
             return httpx.Response(200 if self.branch_exists else 404, json={})
-        if path.endswith("/.hermetic/manifest.json"):
-            if self.base_manifest is None:
-                return httpx.Response(404, json={})
-            return httpx.Response(200, content=self.base_manifest)
         if path.startswith(f"repos/{REPO}/contents/"):
-            if self.base_folder is None:
+            folder, manifest = self.at_ref.get(
+                request.url.params["ref"], (self.base_folder, self.base_manifest)
+            )
+            if path.endswith("/.hermetic/manifest.json"):
+                if manifest is None:
+                    return httpx.Response(404, json={})
+                return httpx.Response(200, content=manifest)
+            if folder is None:
                 return httpx.Response(404, json={})
-            return httpx.Response(200, json=self.base_folder)
+            return httpx.Response(200, json=folder)
         if "/compare/" in path:
             return httpx.Response(200, json=self.compare or self.clean_compare())
         routes = {
@@ -768,17 +772,49 @@ def test_several_dropped_tests_are_counted_in_the_plural(tmp_path: Path) -> None
     assert "and 2 tests removed." in str(pull["body"])
 
 
-def test_the_same_suite_gets_another_branch_when_what_it_removes_changes(tmp_path: Path) -> None:
+def test_the_branch_is_named_for_the_suite_whatever_the_base_lists(tmp_path: Path) -> None:
     suite = make_suite(tmp_path / "s")
     branches = []
-    for operations in ([], ["deletePet"], ["deletePet", "addPet"]):
+    for operations in ([], ["deletePet"]):
         github = FakeGitHub()
         if operations:
             github.keep_in_base(*operations)
         github.publisher().publish("petstore", suite)
         (ref,) = github.created[f"repos/{REPO}/git/refs"]
         branches.append(ref["ref"])
-    assert len(set(branches)) == 3
+    assert len(set(branches)) == 1  # so a merged or open pull request for it is found again
+
+
+OLDER = "a" * 40
+
+
+def test_an_open_pull_request_removes_what_the_base_it_was_built_on_listed(
+    tmp_path: Path,
+) -> None:
+    github = FakeGitHub()
+    (stale,) = github.keep_in_base("deletePet")
+    github.at_ref[OLDER] = (github.base_folder, github.base_manifest)
+    github.base_folder, github.base_manifest = [], None  # since then the test was deleted by hand
+    github.open_prs = [{"html_url": PR_URL, "base": {"ref": "main"}}]
+    github.compare = {
+        **_with_removal(stale),
+        "behind_by": 2,
+        "merge_base_commit": {"sha": OLDER},
+    }
+    assert github.publisher().publish("petstore", make_suite(tmp_path / "s")) == PR_URL
+
+    github.compare = {**github.compare, "merge_base_commit": {"sha": "not a commit id"}}
+    with pytest.raises(PublisherError, match="holds more or other than this suite"):
+        github.publisher().publish("petstore", make_suite(tmp_path / "again"))
+
+
+def test_a_suite_the_base_already_holds_is_not_given_an_empty_branch(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.replies[f"POST repos/{REPO}/git/trees"] = httpx.Response(201, json={"sha": "base-tree"})
+    with pytest.raises(PublisherError, match="already has this suite in tests/petstore"):
+        github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+    assert f"POST repos/{REPO}/git/refs" not in github.paths()
+    assert f"POST repos/{REPO}/pulls" not in github.paths()
 
 
 def test_a_base_manifest_key_that_cannot_be_encoded_stops_the_publish(tmp_path: Path) -> None:
