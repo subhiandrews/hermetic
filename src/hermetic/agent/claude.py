@@ -11,10 +11,14 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
+from typing import Any
 
+from hermetic.agent.model import DEFAULT_MODEL
 from hermetic.agent.prompt import data, quoted
 from hermetic.generate.author import AuthoredTest, AuthorRequest, IdentityAccess, MockSurface
 from hermetic.generate.validate import ALLOWED_IMPORTS, FORBIDDEN_NAMES, MARK_NAMES, PYTEST_API
+from hermetic.history.models import GenerationUsage
 
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
@@ -206,18 +210,94 @@ def parse_response(text: str) -> AuthoredTest:
     return AuthoredTest(source=blocks[0], note=note.group(1).strip() if note else "")
 
 
+class _Meter:
+    """What the model's replies add up to; calls come from several threads at once."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._models: dict[str, None] = {}  # in the order they first answered
+        self._counts = {"calls": 0, "retries": 0, "input": 0, "output": 0, "cached": 0}
+        self._cost = 0.0
+        self._unpriced = False  # some reply gave no cost, so a sum would read low
+        self._seconds = 0.0
+
+    def retry(self) -> None:
+        with self._lock:
+            self._counts["retries"] += 1
+
+    def answered(self, model: str) -> None:
+        with self._lock:
+            self._models.setdefault(model)
+
+    def result(self, message: Any) -> None:
+        """Add one finished reply (an SDK `ResultMessage`)."""
+        usage = message.usage or {}
+        with self._lock:
+            self._counts["calls"] += 1
+            self._counts["input"] += int(usage.get("input_tokens") or 0)
+            self._counts["output"] += int(usage.get("output_tokens") or 0)
+            self._counts["cached"] += int(usage.get("cache_read_input_tokens") or 0) + int(
+                usage.get("cache_creation_input_tokens") or 0
+            )
+            if message.total_cost_usd is None:
+                self._unpriced = True
+            else:
+                self._cost += float(message.total_cost_usd)
+            self._seconds += (message.duration_api_ms or 0) / 1000
+            for name in message.model_usage or {}:
+                self._models.setdefault(name)
+
+    def snapshot(self) -> GenerationUsage | None:
+        with self._lock:
+            if not self._counts["calls"]:
+                return None
+            return GenerationUsage(
+                models=list(self._models),
+                calls=self._counts["calls"],
+                retries=self._counts["retries"],
+                input_tokens=self._counts["input"],
+                output_tokens=self._counts["output"],
+                cached_tokens=self._counts["cached"],
+                cost_usd=None if self._unpriced else self._cost,
+                seconds=round(self._seconds, 1),
+            )
+
+
 class ClaudeAuthor:
-    """A SuiteAuthor backed by the Claude Agent SDK."""
+    """A SuiteAuthor backed by the Claude Agent SDK.
+
+    `model` is a model id or alias; with none, it is `DEFAULT_MODEL`. What answered, and
+    what it cost, is kept in `usage`.
+    """
 
     def __init__(self, model: str | None = None) -> None:
-        self._model = model
+        self._model = model or DEFAULT_MODEL
+        self._meter = _Meter()
+
+    @property
+    def usage(self) -> GenerationUsage | None:
+        """What the replies so far add up to, or None before the first one."""
+        return self._meter.snapshot()
 
     @property
     def prompt_version(self) -> str:
         return PROMPT_VERSION
 
     def write_test(self, request: AuthorRequest) -> AuthoredTest:
-        return parse_response(asyncio.run(self._ask_within_deadline(build_prompt(request))))
+        reply = asyncio.run(self._ask_within_deadline(build_prompt(request)))
+        if request.rejection is not None:  # counted once answered, as `calls` is
+            self._meter.retry()
+        return parse_response(reply)
+
+    def _take(self, message: Any, chunks: list[str]) -> None:
+        """Keep the text of an assistant message, and count a finished reply."""
+        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
+
+        if isinstance(message, AssistantMessage):
+            chunks.extend(b.text for b in message.content if isinstance(b, TextBlock))
+            self._meter.answered(message.model)
+        elif isinstance(message, ResultMessage):
+            self._meter.result(message)
 
     async def _ask_within_deadline(self, prompt: str) -> str:
         """`_ask` with a deadline, so one stalled request cannot hang the whole run."""
@@ -229,7 +309,7 @@ class ClaudeAuthor:
             ) from exc
 
     async def _ask(self, prompt: str) -> str:  # pragma: no cover  (calls the real API; -m live)
-        from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, TextBlock, query
+        from claude_agent_sdk import ClaudeAgentOptions, query
 
         options = ClaudeAgentOptions(
             system_prompt=SYSTEM_PROMPT,
@@ -240,6 +320,5 @@ class ClaudeAuthor:
         )
         chunks: list[str] = []
         async for message in query(prompt=prompt, options=options):
-            if isinstance(message, AssistantMessage):
-                chunks.extend(b.text for b in message.content if isinstance(b, TextBlock))
+            self._take(message, chunks)
         return "\n".join(chunks)

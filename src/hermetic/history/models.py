@@ -77,6 +77,23 @@ class AuthUse(_Frozen):
     identity: str | None = None
 
 
+class GenerationUsage(_Frozen):
+    """What authoring the tests of a run took, as the Agent SDK reported it.
+
+    The cost is the SDK's own estimate, not an invoice. `models` are the models that answered,
+    which is what ran when the run asked for none.
+    """
+
+    models: list[str] = Field(default_factory=list)
+    calls: int = 0  # replies from the model, retries included
+    retries: int = 0  # calls made again after the validator refused a test
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0  # read from or written to the prompt cache
+    cost_usd: float | None = None  # None unless every reply reported one
+    seconds: float = 0.0  # time the model took, summed over calls (they overlap)
+
+
 class RunRecord(_Frozen):
     # Records written before services existed have neither field; they read as version 1 of the
     # default service.
@@ -96,6 +113,7 @@ class RunRecord(_Frozen):
     # chose to go without.
     auth: list[AuthUse] = Field(default_factory=list)
     unauthenticated: bool = False  # the run was started with --no-auth
+    generation: GenerationUsage | None = None  # set when the run wrote tests (`--generate`)
 
 
 class RunSummary(_Frozen):

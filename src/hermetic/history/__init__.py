@@ -8,6 +8,7 @@ from hermetic.history.http_store import HttpRunStore
 from hermetic.history.models import (
     AuthUse,
     Exchange,
+    GenerationUsage,
     RunRecord,
     RunSummary,
     ServiceSummary,
@@ -34,6 +35,7 @@ __all__ = [
     "AuthUse",
     "Exchange",
     "FileRunStore",
+    "GenerationUsage",
     "HttpRunStore",
     "RunNotFoundError",
     "RunRecord",

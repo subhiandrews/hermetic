@@ -9,7 +9,7 @@ from pathlib import Path
 from hermetic import __version__
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth
-from hermetic.history import RunRecord, RunStore, RunStoreError, SuiteChange
+from hermetic.history import GenerationUsage, RunRecord, RunStore, RunStoreError, SuiteChange
 from hermetic.ingest import ServiceModel
 from hermetic.redact import redact_url
 from hermetic.report import ReportSink, SinkError
@@ -34,6 +34,7 @@ def run_suite(
     mocks: dict[str, str] | None = None,
     auth: Auth | None = None,
     unauthenticated: bool = False,
+    generation: GenerationUsage | None = None,
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
 
@@ -57,6 +58,7 @@ def run_suite(
         changes=changes or [],
         auth=auth.recorded_uses() if auth else [],
         unauthenticated=unauthenticated,
+        generation=generation,
     )
     try:
         store.save(record)
