@@ -41,6 +41,10 @@ class ManifestEntry(_Frozen):
     fragment: str  # the operation as it was when the test was written, for before/after
     prompt_version: str
     reason: str  # why the test was last (re)written
+    # A hash of the design documents that bore on the operation when the test was written (see
+    # diffing/docs.py; the hash of no documents when none were given). None only for an entry
+    # written before this field existed: the documents are not compared until it is set.
+    docs_hash: str | None = None
 
 
 class Manifest(_Frozen):

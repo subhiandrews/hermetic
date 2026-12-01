@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from hermetic.diffing.docs import DocsIndex
 from hermetic.diffing.manifest import Manifest, ManifestEntry
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
@@ -31,14 +32,17 @@ def plan_changes(
     *,
     force: bool = False,
     existing_files: frozenset[str] | None = None,
+    docs: DocsIndex | None = None,
 ) -> SuitePlan:
     """Classify every operation against the manifest, in spec order.
 
     A test is rewritten when the operation's fragment hash changed (which includes any shared
     schema it uses), when the prompt version changed, when its test file is not among
-    `existing_files` (None skips that check), or when `force` is set. A change to the docs
-    alone does not rewrite tests: docs are not tied to one operation, so use `force`.
+    `existing_files` (None skips that check), when the design documents that bear on it changed
+    (see `DocsIndex`; nothing is compared when this run was given no documents, or the entry has
+    no record of them yet), or when `force` is set.
     """
+    docs = docs if docs is not None else DocsIndex(model.operations, model.docs)
     added: list[Operation] = []
     modified: list[Modification] = []
     unchanged: list[str] = []
@@ -53,6 +57,12 @@ def plan_changes(
         elif entry.prompt_version != prompt_version:
             reason = f"the generation prompt changed ({entry.prompt_version!r} -> {prompt_version})"
             modified.append(Modification(operation, entry, reason))
+        elif (
+            docs.present
+            and entry.docs_hash is not None
+            and entry.docs_hash != docs.hash_for(operation.operation_id)
+        ):
+            modified.append(Modification(operation, entry, "the design docs it relies on changed"))
         elif existing_files is not None and entry.test_file not in existing_files:
             modified.append(Modification(operation, entry, "its test file was missing"))
         elif force:
