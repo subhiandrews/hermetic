@@ -14,11 +14,11 @@ import re
 import threading
 from typing import Any
 
-from hermetic.agent.model import DEFAULT_MODEL
+from hermetic.agent.model import choose_model
 from hermetic.agent.prompt import data, quoted
 from hermetic.generate.author import AuthoredTest, AuthorRequest, IdentityAccess, MockSurface
 from hermetic.generate.validate import ALLOWED_IMPORTS, FORBIDDEN_NAMES, MARK_NAMES, PYTEST_API
-from hermetic.history.models import GenerationUsage
+from hermetic.usage import GenerationUsage
 
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
@@ -267,7 +267,7 @@ class ClaudeAuthor:
     """
 
     def __init__(self, model: str | None = None) -> None:
-        self._model = model or DEFAULT_MODEL
+        self._model = choose_model(model)
         self._meter = _Meter()
 
     @property

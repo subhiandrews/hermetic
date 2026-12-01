@@ -12,7 +12,7 @@ from typing import Annotated
 import typer
 
 from hermetic import __version__
-from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer
+from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer, choose_model
 from hermetic.discover import (
     DependenciesError,
     DependencyInferrer,
@@ -112,6 +112,16 @@ def ingest(
     typer.echo(model.model_dump_json(indent=2))
 
 
+def _check_model(value: str | None) -> str | None:
+    """Refuse a blank `--model` before a command does anything."""
+    if value is not None:
+        try:
+            choose_model(value)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    return value
+
+
 def make_author(model: str | None = None) -> SuiteAuthor:
     """The author `generate` and `run --generate` use. Tests replace this with a fake."""
     return ClaudeAuthor(model)  # pragma: no cover  (needs the real API)
@@ -156,6 +166,7 @@ def discover(
         str | None,
         typer.Option(
             "--model",
+            callback=_check_model,
             help="The model that reads the documents: a Claude model id or alias. By default "
             f"`{DEFAULT_MODEL}`.",
         ),
@@ -380,6 +391,7 @@ def generate(
         str | None,
         typer.Option(
             "--model",
+            callback=_check_model,
             help="The model that writes the tests: a Claude model id or alias. By default "
             f"`{DEFAULT_MODEL}`; what answered is printed after the tests are written. Changing it "
             "rewrites no test by itself; use --force.",
@@ -679,6 +691,7 @@ def run(
         str | None,
         typer.Option(
             "--model",
+            callback=_check_model,
             help="With --generate: the model that writes the tests, a Claude model id or alias. "
             f"By default `{DEFAULT_MODEL}`; what answered is recorded with the run.",
         ),

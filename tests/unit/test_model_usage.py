@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock
+from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer
@@ -73,7 +74,7 @@ def test_the_default_is_sonnet_with_no_version() -> None:
 @pytest.mark.parametrize("stage", [ClaudeAuthor, ClaudeInferrer])
 @pytest.mark.parametrize(
     ("chosen", "sent"),
-    [(None, "sonnet"), ("", "sonnet"), ("opus", "opus"), ("claude-x-1-2", "claude-x-1-2")],
+    [(None, "sonnet"), ("opus", "opus"), ("claude-x-1-2", "claude-x-1-2")],
 )
 def test_the_sdk_is_asked_for_the_chosen_model_or_the_default(
     monkeypatch: pytest.MonkeyPatch,
@@ -90,6 +91,51 @@ def test_the_sdk_is_asked_for_the_chosen_model_or_the_default(
     monkeypatch.setattr("claude_agent_sdk.query", query)
     assert asyncio.run(stage(chosen)._ask("prompt")) == "reply"
     assert asked == [sent]
+
+
+@pytest.mark.parametrize("stage", [ClaudeAuthor, ClaudeInferrer])
+@pytest.mark.parametrize("blank", ["", "  ", "\n"])
+def test_a_blank_model_is_refused_rather_than_replaced_by_the_default(
+    stage: type[ClaudeAuthor] | type[ClaudeInferrer], blank: str
+) -> None:
+    with pytest.raises(ValueError, match="must not be blank"):
+        stage(blank)
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+@pytest.mark.parametrize("command", ["discover", "generate", "run"])
+def test_every_command_refuses_a_blank_model_before_doing_anything(
+    monkeypatch: pytest.MonkeyPatch, command: str, blank: str
+) -> None:
+    def never(model: str | None = None) -> None:
+        raise AssertionError("no stage may be made")
+
+    monkeypatch.setattr("hermetic.cli.make_author", never)
+    monkeypatch.setattr("hermetic.cli.make_inferrer", never)
+    arguments = {
+        "discover": ["discover", str(PETSTORE), "--docs", "."],
+        "generate": ["generate", str(PETSTORE)],
+        "run": ["run", "--target", "http://localhost:1", "--generate"],
+    }
+    result = runner.invoke(app, [*arguments[command], "--model", blank])
+    assert result.exit_code == 2, result.output
+    assert "blank" in result.output
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["calls", "retries", "input_tokens", "output_tokens", "cached_tokens", "cost_usd", "seconds"],
+)
+def test_a_negative_usage_figure_is_refused(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        GenerationUsage.model_validate({field: -1})
+
+
+@pytest.mark.parametrize("field", ["cost_usd", "seconds"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+def test_a_usage_figure_that_is_not_a_finite_number_is_refused(field: str, value: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        GenerationUsage.model_validate_json(f'{{"{field}": {value}}}')
 
 
 def test_discover_passes_the_model_option_to_the_inferrer(

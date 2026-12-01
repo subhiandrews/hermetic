@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from hermetic.service import DEFAULT_SERVICE, SERVICE_PATTERN
+from hermetic.usage import GenerationUsage
 
 TestStatus = Literal["passed", "failed", "error", "skipped"]
 ChangeKind = Literal["added", "modified", "dropped"]
@@ -75,24 +76,6 @@ class AuthUse(_Frozen):
     token_origin: str | None = None
     # The `--identity` it belongs to; none for `--auth`, the default identity.
     identity: str | None = None
-
-
-class GenerationUsage(_Frozen):
-    """What authoring the tests of a run took, as the Agent SDK reported it.
-
-    The cost is the SDK's own estimate, not an invoice. `models` are the models that answered,
-    which shows what an alias such as `sonnet` resolved to. A call that failed or got no reply
-    (one that timed out, say) is in none of these figures.
-    """
-
-    models: list[str] = Field(default_factory=list)
-    calls: int = 0  # replies from the model, retries included
-    retries: int = 0  # calls made again after the validator refused a test
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cached_tokens: int = 0  # read from or written to the prompt cache
-    cost_usd: float | None = None  # None unless every reply reported one
-    seconds: float = 0.0  # time the model took, summed over calls (they overlap)
 
 
 class RunRecord(_Frozen):

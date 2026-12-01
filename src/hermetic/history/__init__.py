@@ -8,7 +8,6 @@ from hermetic.history.http_store import HttpRunStore
 from hermetic.history.models import (
     AuthUse,
     Exchange,
-    GenerationUsage,
     RunRecord,
     RunSummary,
     ServiceSummary,
@@ -17,6 +16,7 @@ from hermetic.history.models import (
     summarize,
 )
 from hermetic.history.store import RunNotFoundError, RunStore, RunStoreError, is_valid_run_id
+from hermetic.usage import GenerationUsage
 
 API_TOKEN_ENV = "HERMETIC_API_TOKEN"
 
