@@ -336,6 +336,16 @@ def test_ordinary_strings_marks_and_header_edits_are_accepted() -> None:
             )
             for value in ("False", "0", "None", "''", "0.0")
         ),
+        *(  # an empty message says no more than none
+            (
+                'import pytest\n@pytest.mark.operation("op")\n'
+                "def test_a(hermetic_client):\n"
+                "    if hermetic_client.get('/a').status_code != 200:\n"
+                f"        assert False, {message}\n",
+                r"`assert False` fails without saying why: use pytest\.fail",
+            )
+            for message in ("''", "None")
+        ),
     ],
 )
 def test_bad_source_is_rejected(source: str, message: str) -> None:
