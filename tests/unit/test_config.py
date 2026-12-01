@@ -98,6 +98,7 @@ def test_a_file_too_large_to_be_one_is_refused(tmp_path: Path) -> None:
     ("text", "message"),
     [
         ("version = ", "is not valid TOML"),
+        ("a = " + "[" * 5000, "is not valid TOML"),
         ("version = 1\nextra = 2\n", "has an unknown key: 'extra'"),
         ("version = true\n", "must say `version = 1`"),
         ("version = 1.0\n", "must say `version = 1`"),

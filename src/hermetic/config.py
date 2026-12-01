@@ -78,7 +78,7 @@ def load_config(path: Path | None = None) -> Config | None:
         raise ConfigError(f"{path} is larger than {MAX_CONFIG_BYTES} bytes")
     try:
         data = tomllib.loads(raw.decode("utf-8"))
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, RecursionError) as exc:  # deep nesting
         raise ConfigError(f"{path} is not valid TOML: {exc}") from exc
     return _config(data, path)
 

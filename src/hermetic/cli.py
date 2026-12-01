@@ -120,9 +120,9 @@ def _inputs(
 ) -> _Inputs:
     """What a command works on: what its options say, then what the configuration file says.
 
-    Without `--service`, a file that names one service means that one, unless the spec given
-    here is not the one the file names for it: that spec is another service's, and its title
-    says which. A service the file does not name gets nothing from it.
+    Without `--service`, a file that names one service means that one, unless the file names a
+    spec for it and the spec given here is a different one: that spec is another service's, and
+    its title says which. A service the file does not name gets nothing from it.
     """
     found = load_config(config)
     if found is None:
