@@ -836,9 +836,10 @@ def test_a_base_manifest_key_that_cannot_be_encoded_stops_the_publish(tmp_path: 
 def test_the_same_suite_in_another_folder_gets_a_branch_of_its_own(tmp_path: Path) -> None:
     suite = make_suite(tmp_path / "s")
     branches = []
-    for path in (None, "hermetic/orders", "hermetic/billing"):
+    for path in (None, "tests/petstore", "hermetic/orders", "hermetic/billing"):
         github = FakeGitHub()
         github.publisher(path=path).publish("petstore", suite)
         (ref,) = github.created[f"repos/{REPO}/git/refs"]
         branches.append(ref["ref"])
+    assert branches[0] == branches[1]  # the default folder, spelled out or not
     assert len(set(branches)) == 3

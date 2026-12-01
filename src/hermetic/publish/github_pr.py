@@ -169,7 +169,8 @@ class GitHubPRPublisher:
         )
         earlier = self._dropped(token, folder, base_sha, files)
         dropped = earlier or []
-        branch = f"hermetic/{service}-{_digest(files, self._path)}"
+        default = f"tests/{service}"
+        branch = f"hermetic/{service}-{_digest(files, None if folder == default else folder)}"
         head = quote(branch, safe="/")
         owner = self._repo.split("/")[0]
         open_prs = self._json(
@@ -467,16 +468,17 @@ def _blob_sha(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
-def _digest(files: list[tuple[str, bytes]], path: str | None) -> str:
+def _digest(files: list[tuple[str, bytes]], elsewhere: str | None) -> str:
     """A short fingerprint of the suite's names and bytes, so equal suites share a branch.
 
-    A folder chosen with `path` is part of it: the same suite put somewhere else is another
-    change to the repository, and must not be taken for the one already merged or open. A suite
-    in the default folder keeps the name it had before the folder could be chosen.
+    `elsewhere` is the suite's folder when that is not the default one, and is part of the
+    fingerprint: the same suite put somewhere else is another change to the repository, and
+    must not be taken for the one already merged or open. A suite in the default folder,
+    however that folder was named, keeps the name it had before the folder could be chosen.
     """
     hasher = hashlib.sha256()
-    if path is not None:
-        hasher.update(f"\0folder\0{path}\0".encode())
+    if elsewhere is not None:
+        hasher.update(f"\0folder\0{elsewhere}\0".encode())
     for name, data in files:
         hasher.update(f"{name}\0{len(data)}\0".encode())
         hasher.update(data)
