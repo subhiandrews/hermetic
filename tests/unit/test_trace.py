@@ -100,6 +100,27 @@ def test_none():
     assert none.trace_id is None  # no request, nothing to look up
 
 
+def test_a_teardown_that_fails_keeps_the_tests_trace(server: str, tmp_path: Path) -> None:
+    (broken,) = run(
+        tmp_path / "suite",
+        server,
+        """
+import pytest
+
+@pytest.fixture
+def broken_teardown():
+    yield
+    raise RuntimeError("teardown broke")
+
+def test_a(hermetic_client, broken_teardown):
+    hermetic_client.get("/a")
+""",
+    )
+    assert broken.status == "error"
+    sent = TRACEPARENT.match(broken.exchanges[0].request_headers["traceparent"])
+    assert sent is not None and broken.trace_id == sent.group(1)
+
+
 class Said:
     """A source that prints what it is given, at no time in particular."""
 

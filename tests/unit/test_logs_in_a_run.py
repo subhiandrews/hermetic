@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import app
 from hermetic.execute import execute_suite
+from hermetic.execute.plugin import HermeticPlugin
 from hermetic.history import TestResult
 from hermetic.logs import BUILTIN_LOG_SOURCES, LogLine, LogRead
 from hermetic.redact import REDACTED
@@ -93,6 +96,91 @@ def test_teardown(hermetic_client, slow_broken_teardown):
     assert late.status == "error"
     assert instant(late.finished_at) - instant(late.started_at) >= timedelta(seconds=0.05)
     assert instant(ok.finished_at) <= instant(late.started_at)
+
+
+def test_a_teardown_that_passes_is_inside_the_test(server: str, tmp_path: Path) -> None:
+    """What a fixture prints while it cleans up belongs to its test, and so does the time."""
+    suite = write_suite(
+        tmp_path,
+        """
+import time
+import pytest
+
+@pytest.fixture
+def slow_teardown():
+    yield
+    time.sleep(0.05)
+
+@pytest.fixture
+def skip_in_setup():
+    pytest.skip("not here")
+
+def test_cleans_up(hermetic_client, slow_teardown):
+    assert hermetic_client.get("/ok").status_code == 418
+
+def test_skipped(slow_teardown, skip_in_setup):
+    pass
+
+def test_next(hermetic_client):
+    assert hermetic_client.get("/ok").status_code == 200
+""",
+    )
+    results = by_name(execute_suite(suite, server))
+
+    failed = results["test_cleans_up"]
+    assert failed.status == "failed"
+    assert instant(failed.finished_at) - instant(failed.started_at) >= timedelta(seconds=0.05)
+    assert failed.duration_ms >= 50
+    assert instant(failed.finished_at) <= instant(results["test_skipped"].started_at)
+    # a test settled in its setup ends with its teardown too
+    skipped = results["test_skipped"]
+    assert skipped.status == "skipped"
+    assert instant(skipped.finished_at) - instant(skipped.started_at) >= timedelta(seconds=0.05)
+    assert instant(skipped.finished_at) <= instant(results["test_next"].started_at)
+
+
+def test_a_teardown_error_after_a_setup_error_moves_the_end(server: str, tmp_path: Path) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+import time
+import pytest
+
+@pytest.fixture
+def slow_broken_teardown():
+    yield
+    time.sleep(0.05)
+    raise RuntimeError("teardown broke")
+
+@pytest.fixture
+def broken_setup():
+    raise RuntimeError("setup broke")
+
+def test_both(slow_broken_teardown, broken_setup):
+    pass
+""",
+    )
+    (result,) = execute_suite(suite, server)
+    assert result.status == "error"
+    assert "setup broke" in (result.message or "")
+    assert instant(result.finished_at) - instant(result.started_at) >= timedelta(seconds=0.05)
+    assert result.duration_ms >= 50
+
+
+def test_a_passing_teardown_of_a_test_with_no_result_is_left_alone() -> None:
+    plugin = HermeticPlugin("http://svc", timeout=1.0)
+    # a teardown whose test never settled: nothing to extend, and nothing to fail on
+    teardown = SimpleNamespace(
+        nodeid="test_api.py::test_x",
+        when="teardown",
+        failed=False,
+        skipped=False,
+        duration=0.01,
+        start=1.0,
+        stop=1.01,
+    )
+    plugin.pytest_runtest_logreport(cast(pytest.TestReport, teardown))
+    assert plugin.results == []
 
 
 def test_what_is_not_a_test_has_no_times(server: str, tmp_path: Path) -> None:

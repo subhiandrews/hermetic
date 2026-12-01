@@ -78,8 +78,8 @@ class TestResult(_Frozen):
     curl: str | None  # repro for the failing request; only set for failed and error tests
     # What is worth a look but did not fail it. Older records read as none.
     warnings: list[str] = Field(default_factory=list)
-    # When the test ran (ISO 8601, UTC): from the start of its setup to the end of its body, or
-    # of a teardown that failed. The window to search any log for.
+    # When the test ran (ISO 8601, UTC): from the start of its setup to the end of its teardown,
+    # whether that passed or failed. The window to search any log for.
     # None for what is not a test (a collection error, a response check) and in older records.
     started_at: str | None = None
     finished_at: str | None = None
