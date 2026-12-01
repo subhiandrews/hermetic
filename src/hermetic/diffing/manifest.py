@@ -70,18 +70,29 @@ def load_manifest(path: Path) -> Manifest:
     if size > MAX_MANIFEST_BYTES:
         raise ManifestError(f"manifest {path} is larger than {MAX_MANIFEST_BYTES} bytes")
     try:
-        manifest = Manifest.model_validate(json.loads(path.read_text(encoding="utf-8")))
-    except ValidationError as exc:  # its text quotes the input, so never echo it
-        raise ManifestError(f"manifest {path} is not valid: {exc.error_count()} errors") from exc
-    except (OSError, ValueError, RecursionError) as exc:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
         raise ManifestError(f"manifest {path} is not valid: {type(exc).__name__}") from exc
+    return parse_manifest(text, f"manifest {path}")
+
+
+def parse_manifest(text: str, where: str) -> Manifest:
+    """The manifest that `text` holds; `where` names its source in an error.
+
+    The same checks whether the text came from the suite directory or from a repository: what a
+    name read from it may be is settled here, before anything is written or deleted by that name.
+    """
+    try:
+        manifest = Manifest.model_validate(json.loads(text))
+    except ValidationError as exc:  # its text quotes the input, so never echo it
+        raise ManifestError(f"{where} is not valid: {exc.error_count()} errors") from exc
+    except (ValueError, RecursionError) as exc:
+        raise ManifestError(f"{where} is not valid: {type(exc).__name__}") from exc
     if manifest.version != MANIFEST_VERSION:
-        raise ManifestError(
-            f"manifest {path} has version {manifest.version}; expected {MANIFEST_VERSION}"
-        )
+        raise ManifestError(f"{where} has version {manifest.version}; expected {MANIFEST_VERSION}")
     for key, entry in manifest.entries.items():
         if key != entry.operation_id or entry.test_file != file_name_for(key):
-            raise ManifestError(f"manifest {path} has an invalid entry for {key!r}")
+            raise ManifestError(f"{where} has an invalid entry for {key!r}")
     return manifest
 
 

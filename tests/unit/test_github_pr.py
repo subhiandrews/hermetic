@@ -11,6 +11,13 @@ import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import app
+from hermetic.diffing.manifest import (
+    MAX_MANIFEST_BYTES,
+    Manifest,
+    ManifestEntry,
+    file_name_for,
+    manifest_text,
+)
 from hermetic.publish import BUILTIN_PUBLISHERS, ExportError, PublisherError, load_publisher
 from hermetic.publish.github_pr import GitHubPRPublisher
 
@@ -44,6 +51,8 @@ class FakeGitHub:
         self.compare: Any = None  # None: what a clean earlier run left
         self.replies: dict[str, httpx.Response] = {}  # "METHOD path" -> a forced reply
         self.created: dict[str, list[dict[str, object]]] = {}
+        self.base_folder: Any = None  # what the base lists in the suite's folder; None: no folder
+        self.base_manifest: bytes | None = None  # the manifest the base keeps there
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -55,6 +64,14 @@ class FakeGitHub:
             self.created.setdefault(path, []).append(json.loads(request.content))
         if path.startswith(f"repos/{REPO}/git/ref/heads/hermetic/"):
             return httpx.Response(200 if self.branch_exists else 404, json={})
+        if path.endswith("/.hermetic/manifest.json"):
+            if self.base_manifest is None:
+                return httpx.Response(404, json={})
+            return httpx.Response(200, content=self.base_manifest)
+        if path.startswith(f"repos/{REPO}/contents/"):
+            if self.base_folder is None:
+                return httpx.Response(404, json={})
+            return httpx.Response(200, json=self.base_folder)
         if "/compare/" in path:
             return httpx.Response(200, json=self.compare or self.clean_compare())
         routes = {
@@ -93,11 +110,33 @@ class FakeGitHub:
             ],
         }
 
-    def publisher(self, base: str | None = None) -> GitHubPRPublisher:
+    def publisher(self, base: str | None = None, path: str | None = None) -> GitHubPRPublisher:
         client = httpx.Client(
             base_url="https://api.github.com", transport=httpx.MockTransport(self)
         )
-        return GitHubPRPublisher(REPO, lambda: TOKEN, base=base, client=client)
+        return GitHubPRPublisher(REPO, lambda: TOKEN, base=base, path=path, client=client)
+
+    def keep_in_base(self, *operations: str, listed: list[str] | None = None) -> list[str]:
+        """Give the base a suite with a test per operation; returns the tests' file names."""
+        names = [file_name_for(operation) for operation in operations]
+        entries = {
+            operation: ManifestEntry(
+                operation_id=operation,
+                test_file=name,
+                fragment_hash="h",
+                fragment="{}",
+                prompt_version="1",
+                reason="new",
+            )
+            for operation, name in zip(operations, names, strict=True)
+        }
+        self.base_manifest = manifest_text(Manifest(entries=entries)).encode()
+        present = names if listed is None else listed
+        self.base_folder = [
+            {"name": ".hermetic", "type": "dir"},
+            *({"name": name, "type": "file"} for name in present),
+        ]
+        return names
 
     def paths(self) -> list[str]:
         return [f"{r.method} {r.url.path.removeprefix('/')}" for r in self.requests]
@@ -547,3 +586,175 @@ def test_an_open_pull_request_on_an_older_base_is_still_returned(tmp_path: Path)
         "merge_base_commit": {"sha": "older"},
     }
     assert github.publisher().publish("petstore", make_suite(tmp_path / "s")) == PR_URL
+
+
+def test_the_suite_can_be_put_in_another_folder_of_the_repository(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.publisher(path="hermetic/orders").publish("petstore", make_suite(tmp_path / "s"))
+    (tree,) = github.created[f"repos/{REPO}/git/trees"]
+    entries = tree["tree"]
+    assert isinstance(entries, list)
+    assert sorted(entry["path"] for entry in entries) == [
+        "hermetic/orders/.hermetic/manifest.json",
+        "hermetic/orders/test_a.py",
+    ]
+    (pull,) = github.created[f"repos/{REPO}/pulls"]
+    assert "`hermetic/orders/`" in str(pull["body"])
+    assert f"GET repos/{REPO}/contents/hermetic/orders" in github.paths()
+
+
+def test_a_branch_in_another_folder_is_checked_against_that_folder(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.branch_exists = True  # its files are under tests/petstore/, not where this one goes
+    with pytest.raises(PublisherError, match="holds more or other than this suite"):
+        github.publisher(path="hermetic/orders").publish("petstore", make_suite(tmp_path / "s"))
+
+
+def test_the_folder_is_read_from_the_environment(tmp_path: Path) -> None:
+    publisher = GitHubPRPublisher.from_environment(
+        {
+            "HERMETIC_GITHUB_REPO": REPO,
+            "HERMETIC_GITHUB_TOKEN": TOKEN,
+            "HERMETIC_GITHUB_PATH": "hermetic/orders",
+        }
+    )
+    assert publisher._path == "hermetic/orders"
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/abs", "a/../b", "..", "a//b", "a/", ".github/workflows", "a/.git", "a b", "a\nb", "x" * 201],
+)
+def test_a_folder_that_could_leave_the_suite_s_place_is_refused(path: str) -> None:
+    with pytest.raises(PublisherError, match="HERMETIC_GITHUB_PATH must be a folder"):
+        GitHubPRPublisher(REPO, lambda: TOKEN, path=path)
+
+
+def test_a_first_publish_is_titled_as_an_addition_and_removes_nothing(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+    (pull,) = github.created[f"repos/{REPO}/pulls"]
+    (commit,) = github.created[f"repos/{REPO}/git/commits"]
+    assert pull["title"] == commit["message"] == "Add Hermetic tests for petstore"
+    (tree,) = github.created[f"repos/{REPO}/git/trees"]
+    assert isinstance(tree["tree"], list)
+    assert all(entry["sha"] for entry in tree["tree"])
+
+
+def test_a_test_the_base_lists_and_the_suite_dropped_is_removed(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    (stale,) = github.keep_in_base("deletePet")
+    github.base_folder.append({"name": "test_by_hand.py", "type": "file"})
+    github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+
+    (tree,) = github.created[f"repos/{REPO}/git/trees"]
+    assert isinstance(tree["tree"], list)
+    removed = [entry["path"] for entry in tree["tree"] if entry["sha"] is None]
+    assert removed == [f"tests/petstore/{stale}"]  # and not the test written by hand
+    (pull,) = github.created[f"repos/{REPO}/pulls"]
+    assert pull["title"] == "Update Hermetic tests for petstore"
+    assert "1 tests removed" in str(pull["body"])
+    manifest = next(r for r in github.requests if r.url.path.endswith("manifest.json"))
+    assert manifest.headers["Accept"] == "application/vnd.github.raw+json"
+    assert manifest.url.params["ref"] == "base-sha"
+
+
+def test_a_test_the_suite_still_has_is_not_removed(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    (name,) = github.keep_in_base("getPet")
+    suite = make_suite(tmp_path / "s")
+    (suite / name).write_text("# still here\n")
+    github.publisher().publish("petstore", suite)
+    (tree,) = github.created[f"repos/{REPO}/git/trees"]
+    assert isinstance(tree["tree"], list)
+    assert all(entry["sha"] for entry in tree["tree"])
+
+
+def test_a_listed_test_the_base_no_longer_holds_is_not_removed(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.keep_in_base("deletePet", listed=[])  # someone deleted the file by hand
+    github.base_folder += [3, {"name": "test_dir.py", "type": "dir"}]
+    github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+    (tree,) = github.created[f"repos/{REPO}/git/trees"]
+    assert isinstance(tree["tree"], list)
+    assert all(entry["sha"] for entry in tree["tree"])
+
+
+def test_a_base_folder_without_a_manifest_is_an_update_that_removes_nothing(
+    tmp_path: Path,
+) -> None:
+    github = FakeGitHub()
+    github.base_folder = [{"name": "test_by_hand.py", "type": "file"}]
+    github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+    (pull,) = github.created[f"repos/{REPO}/pulls"]
+    assert pull["title"] == "Update Hermetic tests for petstore"
+    assert str(pull["body"]).endswith("`tests/petstore/`.")
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        b"not json",
+        b"\xff\xfe",
+        b'{"version": 99}',
+        json.dumps(
+            {
+                "entries": {
+                    "x": {
+                        "operation_id": "x",
+                        "test_file": "../../.github/workflows/ci.yml",
+                        "fragment_hash": "h",
+                        "fragment": "{}",
+                        "prompt_version": "1",
+                        "reason": "new",
+                    }
+                }
+            }
+        ).encode(),
+        b" " * (MAX_MANIFEST_BYTES + 1),
+    ],
+)
+def test_a_base_manifest_hermetic_did_not_write_stops_the_publish(
+    tmp_path: Path, manifest: bytes
+) -> None:
+    github = FakeGitHub()
+    github.base_folder = [{"name": "ci.yml", "type": "file"}]
+    github.base_manifest = manifest
+    with pytest.raises(PublisherError, match=r"the manifest in tests/petstore of acme/"):
+        github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+    assert not [path for path in github.paths() if path.startswith("POST")]
+
+
+def test_a_path_that_is_a_file_in_the_base_is_refused(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.base_folder = {"name": "petstore", "type": "file"}
+    with pytest.raises(PublisherError, match="tests/petstore in acme/service-tests is not a"):
+        github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+
+
+def test_a_folder_listing_that_is_not_json_is_refused(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.replies[f"GET repos/{REPO}/contents/tests/petstore"] = httpx.Response(200, text="<p>")
+    with pytest.raises(PublisherError, match="sent a reply that is not valid"):
+        github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+
+
+def _with_removal(*removed: str) -> dict[str, Any]:
+    clean = FakeGitHub.clean_compare()
+    gone = [{"filename": f"tests/petstore/{name}", "status": "removed"} for name in removed]
+    return {**clean, "files": [*clean["files"], *gone]}
+
+
+def test_a_reused_branch_must_remove_exactly_the_dropped_tests(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    (stale,) = github.keep_in_base("deletePet")
+    github.branch_exists = True
+    github.compare = _with_removal(stale)
+    assert github.publisher().publish("petstore", make_suite(tmp_path / "s")) == PR_URL
+
+    for compare in (FakeGitHub.clean_compare(), _with_removal(stale, "test_by_hand.py")):
+        github.compare = compare  # removes nothing, or removes more
+        with pytest.raises(PublisherError, match="holds more or other than this suite"):
+            github.publisher().publish(
+                "petstore", make_suite(tmp_path / str(len(compare["files"])))
+            )

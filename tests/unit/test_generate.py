@@ -357,6 +357,13 @@ def test_save_cleans_up_when_the_write_fails(tmp_path: Path) -> None:
     assert not list(tmp_path.glob(".manifest-*"))
 
 
+def test_a_manifest_that_is_not_text_is_rejected_not_a_traceback(tmp_path: Path) -> None:
+    path = tmp_path / "manifest.json"
+    path.write_bytes(b"\xff\xfe")
+    with pytest.raises(ManifestError, match="not valid: UnicodeDecodeError"):
+        load_manifest(path)
+
+
 def test_a_deeply_nested_manifest_is_rejected_not_a_traceback(tmp_path: Path) -> None:
     path = tmp_path / "manifest.json"
     path.write_text("[" * 100_000)
