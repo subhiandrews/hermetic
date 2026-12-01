@@ -70,9 +70,9 @@ class PodLogs:
         stamp = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         lines = []
         # kubectl has no "until": lines after it are returned too, and Hermetic drops them
-        for raw in self._kubectl(
-            "logs", self._pod, "--timestamps", f"--since-time={stamp}"
-        ).splitlines():
+        printed = self._kubectl("logs", self._pod, "--timestamps", f"--since-time={stamp}")
+        # not splitlines(): a line may hold a carriage return of its own
+        for raw in printed.rstrip("\n").split("\n"):
             time, _, text = raw.partition(" ")
             try:
                 lines.append(LogLine(datetime.fromisoformat(time), text))

@@ -234,7 +234,7 @@ class Recorded:
 
 
 def broken_factory(where: str) -> Recorded:
-    raise RuntimeError(f"cannot reach {where}")
+    raise RuntimeError(f"cannot reach {where}\x1b[2J")
 
 
 def _entry_points(*eps: EntryPoint) -> object:
@@ -311,8 +311,10 @@ def test_a_kind_that_fails_to_import_is_an_error(monkeypatch: pytest.MonkeyPatch
 def test_a_factory_that_raises_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     ep = EntryPoint("kube", f"{__name__}:broken_factory", "hermetic.logs")
     monkeypatch.setattr("hermetic.logs.sources.entry_points", _entry_points(ep))
-    with pytest.raises(LogSourceError, match="'kube' could not be created: cannot reach x"):
+    # what the factory's tool said goes to a terminal: its control characters are escaped
+    with pytest.raises(LogSourceError) as raised:
         load_log_sources(["kube=x"])
+    assert str(raised.value) == ("log source 'kube' could not be created: cannot reach x\\x1b[2J")
 
 
 # --- the docker source ---
@@ -386,6 +388,20 @@ def test_logs_are_read_for_the_window_with_their_times() -> None:
         LogLine(None, "not a time, so kept whole"),
         LogLine(None, "2026-01-01 a date with no zone is not a time either"),
     ]
+
+
+def test_a_line_is_only_ended_by_a_line_feed() -> None:
+    # a progress bar's carriage return, or a form feed, is part of the line the container printed
+    reader = FakeReader(
+        Output(
+            0, "2026-01-01T12:00:00Z 10%\r50%\x0c100%\x85done\n2026-01-01T12:00:01Z next\n", False
+        )
+    )
+    assert DockerLogs("api", reader).read(START, END).lines == [
+        LogLine(START, "10%\r50%\x0c100%\x85done"),
+        LogLine(START + timedelta(seconds=1), "next"),
+    ]
+    assert DockerLogs("api", FakeReader(Output(0, "", False))).read(START, END).lines == []
 
 
 def test_the_window_is_given_to_docker_in_utc() -> None:

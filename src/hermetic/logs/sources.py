@@ -13,6 +13,8 @@ from datetime import datetime
 from importlib.metadata import entry_points
 from typing import Protocol
 
+from hermetic.provision.validate import printable
+
 ENTRY_POINT_GROUP = "hermetic.logs"
 MAX_WHERE_CHARS = 200
 
@@ -66,7 +68,9 @@ def load_log_sources(values: list[str]) -> dict[str, LogSource]:
             try:
                 factory = third_party[kind].load()
             except Exception as exc:  # a plugin can fail in any way at import time
-                raise LogSourceError(f"log source {kind!r} failed to load: {exc}") from exc
+                raise LogSourceError(
+                    f"log source {kind!r} failed to load: {printable(str(exc))}"
+                ) from exc
         else:
             known = ", ".join(sorted({*BUILTIN_LOG_SOURCES, *third_party}))
             raise LogSourceError(f"unknown log source {kind!r} (available: {known})")
@@ -82,5 +86,8 @@ def load_log_sources(values: list[str]) -> dict[str, LogSource]:
         try:
             sources[label] = factory(where)
         except Exception as exc:  # a third-party factory can fail in any way
-            raise LogSourceError(f"log source {kind!r} could not be created: {exc}") from exc
+            # A factory is told to raise with what its tool said, and this goes to a terminal.
+            raise LogSourceError(
+                f"log source {kind!r} could not be created: {printable(str(exc))}"
+            ) from exc
     return sources

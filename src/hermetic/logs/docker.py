@@ -65,13 +65,15 @@ def read_output(argv: Sequence[str], *, limit: int, timeout: float) -> Output:
     try:
         with process:
             stream = cast(IO[bytes], process.stdout)  # a pipe was asked for
-            tail = b""
+            tail = bytearray()
             truncated = False
             while chunk := stream.read(_CHUNK_BYTES):
                 tail += chunk
                 if len(tail) > limit:
                     truncated = True
-                    tail = tail[-limit:]
+                    del tail[
+                        :-limit
+                    ]  # in place: a copy per chunk would cost far more than the read
     finally:
         timer.cancel()
     if expired.is_set():
@@ -128,8 +130,10 @@ class DockerLogs:
             raise LogSourceError(f"docker has no container {container!r}: {said}")
 
     def read(self, since: datetime, until: datetime) -> LogRead:
-        # No `--tail`: Docker takes the last lines of the whole log before it looks at the
-        # times, so a test that failed early in a long run would get nothing.
+        # No `--tail`: the read is bounded by time and size instead. Docker 24 with the
+        # json-file driver takes the last lines of the whole log before it looks at the times
+        # (an early window read with `--tail 2` came back empty), so a test that failed early
+        # in a long run would get nothing.
         output = self._reader(
             [
                 "docker",
@@ -146,7 +150,10 @@ class DockerLogs:
         )
         if output.returncode != 0:
             raise LogSourceError(f"docker logs failed: {_said(output)}")
-        raw = output.text.splitlines()
+        # Docker ends every line with a line feed. `splitlines` would also break a line at a
+        # carriage return or a form feed the container printed (a progress bar), and the pieces
+        # would lose their time.
+        raw = output.text.removesuffix("\n").split("\n") if output.text else []
         if output.truncated:
             raw = raw[1:]  # the first line kept starts in its middle
         return LogRead([_line(line) for line in raw], truncated=output.truncated)
