@@ -24,11 +24,14 @@ from hermetic.provision.compose import ProvisionError
 from hermetic.provision.stubs import sample
 from hermetic.security import SecurityTestError, apply, sync
 from hermetic.security.auth import (
+    BIG_ID,
     JUNK,
     MARKER,
     MAX_SOURCE_CHARS,
     _for_request,
     _ours,
+    _parts,
+    _path_value,
     _without_examples,
     build_probe,
     file_name,
@@ -98,7 +101,7 @@ def test_path_query_header_and_cookie_parameters_are_filled_in_from_their_schema
     probe = build_probe(forgot)
     assert probe is not None
     assert probe.method == "POST"
-    assert probe.path == "/things/0/string/1"  # a parameter the spec forgot to declare gets 1
+    assert probe.path == "/things/2147483647/string/2147483647"  # an undeclared one too
     assert probe.params == {"limit": 0, "debug": True}  # only the required ones
     assert probe.headers == {"X-Tenant": "true", "Cookie": "sid=string; also=string"}
     assert probe.body is None
@@ -433,7 +436,7 @@ def test_the_probes_pass_a_service_that_refuses_and_fail_one_that_does_not(
     sync(model, suite)
     refused = execute_suite(suite, service)
     assert [r.status for r in refused] == ["passed", "passed"]
-    sent = [headers for path, headers in _Service.seen if path == "/things/0"]
+    sent = [headers for path, headers in _Service.seen if path == "/things/2147483647"]
     assert len(sent) == 2
     assert sum("Authorization" in h for h in sent) == 1  # only the junk one carries a credential
     assert any(h.get("Authorization") == f"Bearer {JUNK}" for h in sent)
@@ -507,7 +510,9 @@ def test_a_path_value_is_never_the_specs_example(tmp_path: Path) -> None:
     op = secured("getThing", parameters=[param("id", "path", schema)])
     model = model_of(tmp_path, {"/things/{id}": {"get": op}})
     probe = build_probe(model.operations[0])
-    assert probe is not None and probe.path == "/things/0"  # an example id may name real data
+    assert (
+        probe is not None and probe.path == f"/things/{BIG_ID}"
+    )  # an example id may name real data
     uuid_schema = {
         "type": "string",
         "format": "uuid",
@@ -602,7 +607,7 @@ def test_probes_send_no_spec_example_in_a_path_query_header_cookie_or_body(
     probe = probe_of(tmp_path, op, "/things/{id}")
     assert probe is not None
     assert (probe.path, probe.params, probe.headers) == (
-        "/things/0",
+        f"/things/{BIG_ID}",
         {"q": 0},
         {"X-Id": "0", "Cookie": "sid=0"},
     )
@@ -638,3 +643,85 @@ def test_a_file_that_vanishes_between_the_plan_and_the_write_is_not_an_error(
     assert decided.drops == [file_name(both.operations[1])]
     (suite / decided.drops[0]).unlink()  # someone else removed it first
     assert [c.kind for c in apply(decided, suite)] == ["dropped"]
+
+
+# --- the third review ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("schema", "expected"),
+    [
+        ({"type": "integer"}, BIG_ID),
+        ({"type": "integer", "minimum": 1}, BIG_ID),  # `gt=0` must not give the first record
+        ({"type": "integer", "minimum": 1, "maximum": 100}, 100),
+        ({"type": "integer", "exclusiveMaximum": 10}, 9),  # 3.1
+        ({"type": "integer", "maximum": 5, "exclusiveMaximum": True}, 4),  # 3.0
+        ({"type": "integer", "minimum": 3_000_000_000}, 3_000_000_000),  # above 32 bits: kept
+        ({"type": "integer", "enum": [7]}, 7),  # an enum is what is valid
+        ({"const": 3}, 3),
+        ({"allOf": [{"type": "integer", "enum": [7]}]}, 7),
+        ({"allOf": [{"type": "integer"}, {"maximum": 50}]}, 50),  # bounds through allOf
+        ({"allOf": [{"type": "integer", "minimum": 1}]}, BIG_ID),
+        ({"type": "boolean"}, True),
+        ({"type": "string"}, "string"),
+        ({"type": "string", "format": "uuid"}, "00000000-0000-0000-0000-000000000000"),
+        ({}, None),
+    ],
+)
+def test_a_path_id_is_one_no_real_record_has_inside_the_schemas_bounds(
+    schema: dict[str, Any], expected: Any
+) -> None:
+    assert _path_value(schema) == expected
+
+
+def test_the_parts_of_a_schema_that_is_not_one_are_none() -> None:
+    assert _parts(True) == [] and _parts({"allOf": [True, {"type": "integer"}]})[1:] == [
+        {"type": "integer"}
+    ]
+
+
+def test_a_value_with_no_type_is_sent_as_a_plain_string(tmp_path: Path) -> None:
+    op = secured(
+        "getThing",
+        parameters=[
+            param("id", "path", {}),
+            param("q", "query", {}),
+            param("X-H", "header", {}),
+            param("sid", "cookie", {}),
+        ],
+    )
+    model = model_of(tmp_path, {"/things/{id}": {"get": op}})
+    probe = build_probe(model.operations[0])
+    assert probe is not None
+    assert probe.path == "/things/string"
+    assert probe.params == {"q": "string"}
+    assert probe.headers == {"X-H": "string", "Cookie": "sid=string"}
+
+
+def test_turning_security_off_removes_the_probes_an_earlier_run_wrote(tmp_path: Path) -> None:
+    model = model_of(tmp_path, {"/a": {"get": secured("a")}, "/b": {"get": secured("b")}})
+    suite = tmp_path / "suite"
+    on = generate_suite(model, FakeAuthor(), suite, security=True)
+    assert len([c for c in on if "security" in c.test_id]) == 2
+    stranger = suite / "test_security_auth_mine_00000000.py"
+    stranger.write_text("def test_mine(): ...\n")  # not ours: no marker
+    off = generate_suite(model, FakeAuthor(), suite, security=False)
+    assert sorted(c.test_id for c in off if c.kind == "dropped") == sorted(
+        file_name(o) for o in model.operations
+    )
+    assert [p.name for p in suite.glob("test_security_auth_*.py")] == [stranger.name]
+    assert generate_suite(model, FakeAuthor(), suite, security=False) == []  # nothing left
+
+
+def test_the_command_with_no_security_drops_the_probes_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hermetic.cli.make_author", lambda: FakeAuthor())
+    model_of(tmp_path, {"/a": {"get": secured("a")}})
+    spec, suite = tmp_path / "spec.json", tmp_path / "suite"
+    assert runner.invoke(app, ["generate", str(spec), "--suite", str(suite)]).exit_code == 0
+    assert len(list(suite.glob("test_security_auth_*.py"))) == 1
+    off = runner.invoke(app, ["generate", str(spec), "--suite", str(suite), "--no-security"])
+    assert off.exit_code == 0, off.output
+    assert "dropped: test_security_auth_a_" in off.output
+    assert list(suite.glob("test_security_auth_*.py")) == []

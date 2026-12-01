@@ -98,12 +98,12 @@ def generate_suite(
     if unknown:  # a typo here would silently record nothing for the operation it meant
         names = ", ".join(ascii(name) for name in unknown[:10])
         raise GenerateError(f"the access file names operations the spec does not have: {names}")
-    probes = None
-    if security:  # decided now, so a conflict stops the run before any paid call
-        try:
-            probes = security_plan(model, suite_dir)
-        except SecurityTestError as exc:
-            raise GenerateError(str(exc)) from exc
+    # Decided now, so a conflict stops the run before any paid call. With security off this only
+    # lists the probes an earlier run wrote, to drop them: none is left to run.
+    try:
+        probes = security_plan(model, suite_dir, enabled=security)
+    except SecurityTestError as exc:
+        raise GenerateError(str(exc)) from exc
     manifest_path = suite_dir / MANIFEST_NAME
     manifest = load_manifest(manifest_path)
     plan = plan_changes(
@@ -247,8 +247,7 @@ def generate_suite(
     reasons = {key: _reason(reason, result.note) for key, (result, reason) in authored.items()}
     entries = _next_entries(manifest, plan, author.prompt_version, reasons)
     save_manifest(manifest_path, Manifest(entries=entries))
-    if probes is not None:  # written by code from the spec, so free to rewrite whenever it changes
-        changes.extend(security_apply(probes, suite_dir))
+    changes.extend(security_apply(probes, suite_dir))  # code writes them: free to redo
     return changes
 
 

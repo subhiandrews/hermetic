@@ -108,7 +108,50 @@ def _without_examples(schema: Any, depth: int = 0) -> Any:
     return view
 
 
+BIG_ID = 2**31 - 1
+
+
+def _parts(schema: Any) -> list[dict[str, Any]]:
+    """`schema` and, through `allOf`, the schemas it is made of."""
+    if not isinstance(schema, dict):
+        return []
+    found = [schema]
+    inner = schema.get("allOf")
+    for part in inner if isinstance(inner, list) else []:
+        found.extend(_parts(part))
+    return found
+
+
+def _path_value(schema: Any) -> Any:
+    """The value of a path parameter: one no real record is likely to have.
+
+    A whole number is the largest 32-bit one the schema's bounds allow (the sampler's smallest
+    one would be 0 or, under `minimum: 1`, the first real record), unless the schema names its
+    values (`enum`, `const`). Anything else is the sampler's fixed value (the all-zero UUID,
+    `string`).
+    """
+    clean = _without_examples(_for_request(schema))
+    value = sample(clean)
+    parts = _parts(clean)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return value
+    if any("enum" in part or "const" in part for part in parts):
+        return value
+    big = BIG_ID
+    for part in parts:
+        for key, step in (("maximum", 0), ("exclusiveMaximum", 1)):
+            bound = part.get(key)
+            if isinstance(bound, int | float) and not isinstance(bound, bool):
+                big = min(big, int(bound) - step)
+        flag = part.get("exclusiveMaximum")
+        if flag is True and isinstance(part.get("maximum"), int | float):
+            big = min(big, int(part["maximum"]) - 1)  # 3.0: a flag beside `maximum`
+    return big if big >= value else value
+
+
 def _text(value: Any) -> str:
+    if value is None:
+        return "string"  # a schema with no type: nothing the spec drew, so a plain string
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
@@ -142,12 +185,10 @@ def build_probe(operation: Operation, credentials: frozenset[str] = frozenset())
     if not buildable:
         return None
     values = {
-        p.name: sample(_without_examples(_for_request(p.json_schema)))
-        for p in operation.parameters
-        if p.location == "path"
+        p.name: _path_value(p.json_schema) for p in operation.parameters if p.location == "path"
     }
     path = _PATH_PARAMETER.sub(
-        lambda m: quote(_text(values.get(m.group(1), 1)), safe=""), operation.path
+        lambda m: quote(_text(values.get(m.group(1), BIG_ID)), safe=""), operation.path
     )
     params: dict[str, Any] = {}
     headers: dict[str, str] = {}
@@ -159,7 +200,7 @@ def build_probe(operation: Operation, credentials: frozenset[str] = frozenset())
             continue
         value = sample(_without_examples(_for_request(parameter.json_schema)))
         if parameter.location == "query":
-            params[parameter.name] = value
+            params[parameter.name] = "string" if value is None else value
         elif parameter.location == "header":
             headers[parameter.name] = _text(value)
         else:
@@ -272,14 +313,15 @@ class SecurityPlan:
     drops: list[str]
 
 
-def plan(model: ServiceModel, suite_dir: Path) -> SecurityPlan:
+def plan(model: ServiceModel, suite_dir: Path, *, enabled: bool = True) -> SecurityPlan:
     """Decide what the probe modules in `suite_dir` need, touching nothing.
 
     A name that holds a file which is not ours is refused here, so a run can stop before it
-    pays for anything.
+    pays for anything. With `enabled` False nothing is wanted, so only the probes an earlier run
+    wrote are dropped: turning security off leaves none of them to run.
     """
     wanted: dict[str, str] = {}
-    for operation in model.operations:
+    for operation in model.operations if enabled else []:
         source = render(operation, model)
         if source is not None:
             wanted[file_name(operation)] = source
