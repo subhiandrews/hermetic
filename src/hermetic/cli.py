@@ -23,7 +23,7 @@ from hermetic.discover import (
     write_dependencies,
 )
 from hermetic.discover import discover as run_discovery
-from hermetic.execute import ExecuteError, check_target
+from hermetic.execute import ExecuteError, check_target, resolve_target
 from hermetic.execute.auth import AuthError, check_identity_name, parse_identities, resolve_auth
 from hermetic.execute.identities import check_identities
 from hermetic.execute.mocks import MockError, check_mock, check_mock_name
@@ -706,7 +706,14 @@ def publish(
 
 @app.command()
 def run(
-    target: Annotated[str, typer.Option(help="Base URL of the service under test.")],
+    target: Annotated[
+        str,
+        typer.Option(
+            help="Base URL of the service under test. Given without a path "
+            "(http://localhost:8080), it keeps the base path the --spec's servers are under, "
+            "when they agree on one; a path of its own, a bare `/` included, is used as given."
+        ),
+    ],
     suite: Annotated[
         Path | None,
         typer.Argument(
@@ -881,6 +888,9 @@ def run(
         # Before any step that costs money: a missing secret or a refused login must stop the
         # run here. The target is checked first, because a login goes to it.
         check_target(target)
+        target, base_path_note = resolve_target(target, model.servers if model else [])
+        if base_path_note is not None:
+            typer.echo(f"target: {base_path_note}")
         credentials = resolve_auth(
             auth or [],
             no_auth=no_auth,

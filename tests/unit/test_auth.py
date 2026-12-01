@@ -409,8 +409,9 @@ def test_run_with_auth_sends_the_credential_and_records_names_not_values(
     server: str, tmp_path: Path
 ) -> None:
     suite = whoami_suite(tmp_path, f"Bearer {TOKEN}")
+    # the bare `/`: the test server is at the root, not under the spec's /api/v3
     args = run_args(
-        server, tmp_path, suite, "--spec", str(PETSTORE), "--auth", "bearer=HERMETIC_TOKEN"
+        f"{server}/", tmp_path, suite, "--spec", str(PETSTORE), "--auth", "bearer=HERMETIC_TOKEN"
     )
     result = runner.invoke(app, args, env={"HERMETIC_TOKEN": TOKEN})
     assert result.exit_code == 0, result.output
@@ -432,7 +433,7 @@ def test_whoami(hermetic_client):
     assert hermetic_client.get("/whoami").json()["authorization"] is None
 """,
     )
-    args = run_args(server, tmp_path, suite, "--spec", str(PETSTORE), "--no-auth")
+    args = run_args(f"{server}/", tmp_path, suite, "--spec", str(PETSTORE), "--no-auth")
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     (summary,) = FileRunStore(tmp_path / "h").list()

@@ -29,6 +29,7 @@ from hermetic.generate.author import (
     MockSurface,
     Rejection,
     SuiteAuthor,
+    UnreadableReply,
 )
 from hermetic.generate.validate import MAX_SOURCE_BYTES, SourceRejected, validate_source
 from hermetic.history.models import SuiteChange
@@ -157,14 +158,20 @@ def generate_suite(
             identities=offer,
         )
         try:
-            result = author.write_test(request)
+            rejection: Rejection | None = None
             try:
-                validate_source(result.source, operation.operation_id, identities)
-            except SourceRejected as first:
-                # One more paid call, only after a rejection: the validator's reason is
-                # usually a small slip (a missing marker) that the author can correct.
-                retry = replace(request, rejection=Rejection(result.source, str(first)))
-                result = author.write_test(retry)
+                result = author.write_test(request)
+                try:
+                    validate_source(result.source, operation.operation_id, identities)
+                except SourceRejected as refused:
+                    rejection = Rejection(result.source, str(refused))
+            except UnreadableReply as unreadable:
+                rejection = Rejection(unreadable.reply, str(unreadable))
+            if rejection is not None:
+                # One more paid call, and only one, after an answer that could not be used:
+                # the reason is usually a small slip (a missing marker, a second code block)
+                # that the author can correct once it is told.
+                result = author.write_test(replace(request, rejection=rejection))
                 validate_source(result.source, operation.operation_id, identities)
         except SourceRejected as exc:
             raise GenerateError(

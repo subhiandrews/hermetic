@@ -158,7 +158,41 @@ def test_every_source_is_read_for_a_failing_test() -> None:
 def test_known_secrets_are_masked_and_control_characters_escaped() -> None:
     source = FakeSource([at(1, "token=HUNTER2SECRET"), at(1, "\x1b[31mred\x1b[0m\ttab")])
     (attached,) = attach_logs([result()], {"docker:api": source}, {"HUNTER2SECRET"})
-    assert attached.logs[0].text == f"token={REDACTED}\n\\x1b[31mred\\x1b[0m\\ttab"
+    # a tab is kept: a stack trace indents with it, and it cannot start a control sequence
+    assert attached.logs[0].text == f"token={REDACTED}\n\\x1b[31mred\\x1b[0m\ttab"
+
+
+def test_a_stack_trace_keeps_its_indentation() -> None:
+    trace = [
+        at(1, "java.lang.IllegalStateException: boom"),
+        at(1, "\tat com.example.Api.get(Api.java:42)"),
+        at(1, "\t... 12 common frames omitted\x07"),
+    ]
+    (attached,) = attach_logs([result()], {"docker:api": FakeSource(trace)}, set())
+    assert attached.logs[0].text == (
+        "java.lang.IllegalStateException: boom\n"
+        "\tat com.example.Api.get(Api.java:42)\n"
+        "\t... 12 common frames omitted\\x07"
+    )
+
+
+def test_a_run_keeps_a_bounded_amount_of_log_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hermetic.logs.attach.MAX_RUN_LOG_BYTES", 25)
+    source = FakeSource([at(1, "0123456789")])
+    results = [result(name=f"t{n}") for n in range(5)]
+    attached = attach_logs(results, {"docker:api": source}, set())
+    # ten characters a test: the third takes the total past the limit, the rest are not read
+    assert len(source.calls) == 3
+    assert [r.logs[0].text for r in attached] == ["0123456789"] * 3 + ["", ""]
+    assert all("of logs a run keeps are used up" in (r.logs[0].error or "") for r in attached[3:])
+
+
+def test_the_amount_a_run_keeps_is_counted_in_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ten characters, twenty bytes as UTF-8: the limit is on what the record holds
+    monkeypatch.setattr("hermetic.logs.attach.MAX_RUN_LOG_BYTES", 25)
+    source = FakeSource([at(1, "é" * 10)])
+    attach_logs([result(name=f"t{n}") for n in range(5)], {"docker:api": source}, set())
+    assert len(source.calls) == 2
 
 
 def test_only_the_last_lines_are_kept() -> None:
@@ -202,7 +236,8 @@ def test_logs_are_read_for_a_bounded_number_of_failing_tests() -> None:
     assert attached[MAX_TESTS_WITH_LOGS - 1].logs[0].text == "x"
     for late in attached[MAX_TESTS_WITH_LOGS:]:
         (excerpt,) = late.logs
-        assert excerpt.text == "" and "first 25 failing tests" in (excerpt.error or "")
+        assert excerpt.text == ""
+        assert excerpt.error == f"logs are kept for the first {MAX_TESTS_WITH_LOGS} failing tests"
 
 
 def test_a_source_that_fails_is_noted_and_does_not_fail_the_run() -> None:

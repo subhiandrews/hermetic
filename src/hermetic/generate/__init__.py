@@ -9,6 +9,7 @@ from hermetic.generate.author import (
     MockSurface,
     Rejection,
     SuiteAuthor,
+    UnreadableReply,
 )
 from hermetic.generate.mocks import mock_surface
 from hermetic.generate.suite import GenerateError, OperationFailure, generate_suite
@@ -24,6 +25,7 @@ __all__ = [
     "OperationFailure",
     "Rejection",
     "SuiteAuthor",
+    "UnreadableReply",
     "generate_suite",
     "mock_surface",
 ]

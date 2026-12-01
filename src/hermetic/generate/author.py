@@ -31,10 +31,26 @@ class IdentityAccess:
 
 @dataclass(frozen=True)
 class Rejection:
-    """A test the validator refused, and why: sent back once so the author can correct it."""
+    """An answer that could not be used, and why: sent back once so the author can correct it.
+
+    Either a test the validator refused, or a reply no test could be read from.
+    """
 
     source: str  # what the author wrote
-    reason: str  # the validator's message
+    reason: str  # the validator's message, or what was wrong with the reply's form
+
+
+class UnreadableReply(Exception):
+    """The author answered, but not in the form a test can be read from.
+
+    A slip of form (two code blocks where one was asked for) is as easy to correct as a
+    refused test, so it is sent back once in the same way. An author raises this, and not
+    another error, only when asking again can help; `reply` is what it said.
+    """
+
+    def __init__(self, message: str, reply: str) -> None:
+        super().__init__(message)
+        self.reply = reply
 
 
 @dataclass(frozen=True)
@@ -51,7 +67,7 @@ class AuthorRequest:
     security: tuple[tuple[str, ...], ...] = ()
     # None: the run has no other identity, and the test gets no `hermetic_as` fixture.
     identities: IdentityAccess | None = None
-    # Set only on the second try, after the validator refused the first answer.
+    # Set only on the second try, after the first answer could not be used.
     rejection: Rejection | None = None
 
 
