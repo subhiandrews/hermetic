@@ -255,7 +255,9 @@ function singleRequest(outage) {
 }
 
 function outagesHeading(outages) {
-  return outages.every(singleRequest) ? "A request got no answer" : "The service stopped answering";
+  return outages.length > 0 && outages.every(singleRequest)
+    ? "A request got no answer"
+    : "The service stopped answering";
 }
 
 // A stretch of the run in which the service did not answer: what was asked when it went quiet,
