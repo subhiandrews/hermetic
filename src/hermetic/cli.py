@@ -120,16 +120,22 @@ def _inputs(
 ) -> _Inputs:
     """What a command works on: what its options say, then what the configuration file says.
 
-    Without `--service`, a file that names one service means that one. A service the file does
-    not name gets nothing from it.
+    Without `--service`, a file that names one service means that one, unless the spec given
+    here is not the one the file names for it: that spec is another service's, and its title
+    says which. A service the file does not name gets nothing from it.
     """
     found = load_config(config)
-    if found is not None:
-        service = service or found.only_service()
-        entry = found.services.get(service) if service else None
-        if entry is not None:
-            return _Inputs(service, spec or entry.spec, docs or entry.docs, suite or entry.suite)
-    return _Inputs(service, spec, docs, suite)
+    if found is None:
+        return _Inputs(service, spec, docs, suite)
+    only = found.only_service()
+    if service is None and only is not None:
+        named = found.services[only].spec
+        if spec is None or named is None or spec.resolve() == named.resolve():
+            service = only
+    entry = found.services.get(service) if service else None
+    if entry is None:
+        return _Inputs(service, spec, docs, suite)
+    return _Inputs(service, spec or entry.spec, docs or entry.docs, suite or entry.suite)
 
 
 @app.command()
@@ -351,7 +357,9 @@ def up(
     gets. The engines hold nothing between runs: `hermetic down` removes them.
     """
     try:
-        service_id = resolve_service(None, _inputs(config, service).service)
+        # The file is read only for the service's name, so a broken one cannot stop a stack
+        # that was named here from being started or stopped.
+        service_id = resolve_service(None, service or _inputs(config, None).service)
         path = file or Path(".hermetic") / "provision" / service_id / COMPOSE_NAME
         refuse_links(path)  # before reading anything through it
         endpoints = start_stack(service_id, path, read_compose_file(path))
@@ -382,7 +390,7 @@ def down(
 ) -> None:
     """Stop and remove a service's mock stack, data included."""
     try:
-        service_id = resolve_service(None, _inputs(config, service).service)
+        service_id = resolve_service(None, service or _inputs(config, None).service)
         stop_stack(service_id)
     except (ConfigError, InvalidServiceError, StackError) as exc:
         typer.echo(f"error: {printable(str(exc))}", err=True)

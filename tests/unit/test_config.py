@@ -98,7 +98,9 @@ def test_a_file_too_large_to_be_one_is_refused(tmp_path: Path) -> None:
     ("text", "message"),
     [
         ("version = ", "is not valid TOML"),
-        ("version = 1\nextra = 2\n", "has an unknown key: extra"),
+        ("version = 1\nextra = 2\n", "has an unknown key: 'extra'"),
+        ("version = true\n", "must say `version = 1`"),
+        ("version = 1.0\n", "must say `version = 1`"),
         ("", "must say `version = 1`"),
         ("version = 2\n", "must say `version = 1`"),
         ('version = 1\nservices = "orders"\n', "`services` must be a table"),
@@ -106,7 +108,7 @@ def test_a_file_too_large_to_be_one_is_refused(tmp_path: Path) -> None:
         ("version = 1\n[services]\norders = 3\n", "services.orders must be a table"),
         (
             'version = 1\n[services.orders]\nrepo = "a/b"\n',
-            "services.orders has an unknown key: repo",
+            "services.orders has an unknown key: 'repo'",
         ),
         ("version = 1\n[services.orders]\nspec = 3\n", "services.orders.spec must be a path"),
         ('version = 1\n[services.orders]\nsuite = ""\n', "services.orders.suite must be a path"),
@@ -276,3 +278,72 @@ def test_run_takes_the_spec_from_the_file(tmp_path: Path, monkeypatch: pytest.Mo
     result = runner.invoke(app, ["run", "--target", "http://127.0.0.1:1"])
     assert result.exit_code == 2
     assert "missing.json" in result.output  # the spec the file names was the one looked for
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'version = 1\n"\\u001b[31mred" = 2\n',  # an unknown key
+        'version = 1\n[services.orders]\n"\\u001b[31mred" = "x"\n',  # one inside a service
+        "version = \x1b[31m\n",  # what the parser quotes from a file that is not TOML
+    ],
+)
+def test_no_message_carries_what_a_terminal_would_act_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path, text)
+    with pytest.raises(ConfigError) as info:
+        load_config()
+    assert str(info.value).isprintable()
+    for command in (["export"], ["publish"], ["compose"], ["generate"], ["discover"], ["down"]):
+        result = runner.invoke(app, command)
+        assert result.exit_code == 2
+        assert "\x1b" not in result.output
+
+
+def test_a_spec_that_is_not_the_one_the_file_names_is_another_service_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: FakeAuthor())
+    (tmp_path / "orders.json").write_text(PETSTORE.read_text())
+    (tmp_path / "billing.json").write_text(PETSTORE.read_text())
+    write(
+        tmp_path,
+        'version = 1\n[services.orders]\nspec = "orders.json"\nsuite = "hermetic/orders"\n',
+    )
+    other = runner.invoke(app, ["generate", "billing.json", "--no-security"])
+    assert other.exit_code == 0, other.output
+    assert not (tmp_path / "hermetic").exists()  # not written into the orders suite
+    assert len(list((tmp_path / "tests").glob("*/test_*.py"))) > 0  # but under its own title
+
+    same = runner.invoke(app, ["generate", "./orders.json", "--no-security"])
+    assert same.exit_code == 0, same.output
+    assert (tmp_path / "hermetic" / "orders" / file_name_for("addPet")).exists()
+
+
+def test_a_file_that_names_no_spec_still_gives_its_one_service_to_a_spec_given_here(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: FakeAuthor())
+    write(tmp_path, 'version = 1\n[services.pets]\nsuite = "hermetic/pets"\n')
+    result = runner.invoke(app, ["generate", str(PETSTORE), "--no-security"])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "hermetic" / "pets" / file_name_for("addPet")).exists()
+
+
+def test_a_stack_named_on_the_command_line_is_stopped_whatever_the_file_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path, "version = 7\n")
+    stopped: list[str] = []
+    monkeypatch.setattr("hermetic.cli.stop_stack", stopped.append)
+    down = runner.invoke(app, ["down", "--service", "orders"])
+    assert down.exit_code == 0, down.output
+    assert stopped == ["orders"]
+    up = runner.invoke(app, ["up", "--service", "orders"])
+    assert up.exit_code == 2
+    assert "hermetic.toml" not in up.output  # the missing compose file is what stops it

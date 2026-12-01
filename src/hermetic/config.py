@@ -66,15 +66,22 @@ def load_config(path: Path | None = None) -> Config | None:
     try:
         data = tomllib.loads(raw.decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-        raise ConfigError(f"{path} is not valid TOML: {exc}") from exc
+        raise ConfigError(f"{path} is not valid TOML: {_plain(str(exc))}") from exc
     return _config(data, path)
+
+
+def _plain(text: str) -> str:
+    """`text` without what a terminal would act on: the file is committed, so what it says, or
+    what a parser quotes from it, is not to be trusted in a message."""
+    return "".join(c if c.isprintable() else "?" for c in text)
 
 
 def _config(data: dict[str, object], path: Path) -> Config:
     unknown = sorted(set(data) - {"version", "services"})
     if unknown:
-        raise ConfigError(f"{path} has an unknown key: {unknown[0]}")
-    if data.get("version") != CONFIG_VERSION:
+        raise ConfigError(f"{path} has an unknown key: {unknown[0]!r}")
+    version = data.get("version")
+    if type(version) is not int or version != CONFIG_VERSION:  # not `true`, and not `1.0`
         raise ConfigError(f"{path} must say `version = {CONFIG_VERSION}`")
     services = data.get("services", {})
     if not isinstance(services, dict):
@@ -89,7 +96,7 @@ def _config(data: dict[str, object], path: Path) -> Config:
             raise ConfigError(f"{path}: services.{name} must be a table")
         unknown = sorted(set(entry) - _SERVICE_KEYS)
         if unknown:
-            raise ConfigError(f"{path}: services.{name} has an unknown key: {unknown[0]}")
+            raise ConfigError(f"{path}: services.{name} has an unknown key: {unknown[0]!r}")
         paths: dict[str, Path] = {}
         for key, value in entry.items():
             if not isinstance(value, str) or not value or "\0" in value:
