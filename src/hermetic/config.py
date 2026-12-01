@@ -21,7 +21,20 @@ _SERVICE_KEYS = {"spec", "docs", "suite"}
 
 
 class ConfigError(Exception):
-    """The configuration file cannot be read, or says something Hermetic does not understand."""
+    """The configuration file cannot be read, or says something Hermetic does not understand.
+
+    The file is committed, so what it says, and what a parser quotes from it, is not to be
+    trusted in a message a terminal will show. Every message is made printable here, once, so no
+    place that raises one and no command that prints one has to remember to.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            "".join(
+                c if c.isprintable() else c.encode("unicode_escape").decode("ascii")
+                for c in message
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -66,14 +79,8 @@ def load_config(path: Path | None = None) -> Config | None:
     try:
         data = tomllib.loads(raw.decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-        raise ConfigError(f"{path} is not valid TOML: {_plain(str(exc))}") from exc
+        raise ConfigError(f"{path} is not valid TOML: {exc}") from exc
     return _config(data, path)
-
-
-def _plain(text: str) -> str:
-    """`text` without what a terminal would act on: the file is committed, so what it says, or
-    what a parser quotes from it, is not to be trusted in a message."""
-    return "".join(c if c.isprintable() else "?" for c in text)
 
 
 def _config(data: dict[str, object], path: Path) -> Config:

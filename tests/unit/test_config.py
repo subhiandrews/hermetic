@@ -285,7 +285,8 @@ def test_run_takes_the_spec_from_the_file(tmp_path: Path, monkeypatch: pytest.Mo
     [
         'version = 1\n"\\u001b[31mred" = 2\n',  # an unknown key
         'version = 1\n[services.orders]\n"\\u001b[31mred" = "x"\n',  # one inside a service
-        "version = \x1b[31m\n",  # what the parser quotes from a file that is not TOML
+        'version = 1\n[services."\\u001b[31mred"]\n',  # a service name
+        '["\\u001b[31mred"]\n["\\u001b[31mred"]\n',  # the parser quotes a table declared twice
     ],
 )
 def test_no_message_carries_what_a_terminal_would_act_on(
@@ -296,10 +297,24 @@ def test_no_message_carries_what_a_terminal_would_act_on(
     with pytest.raises(ConfigError) as info:
         load_config()
     assert str(info.value).isprintable()
-    for command in (["export"], ["publish"], ["compose"], ["generate"], ["discover"], ["down"]):
+    for command in (
+        ["export"],
+        ["publish"],
+        ["compose"],
+        ["up"],
+        ["down"],
+        ["stubs", "--name", "mail", "--spec", "x.json"],
+        ["generate"],
+        ["discover"],
+        ["run", "--target", "http://127.0.0.1:1"],
+    ):
         result = runner.invoke(app, command)
         assert result.exit_code == 2
         assert "\x1b" not in result.output
+
+
+def test_a_configuration_error_is_printable_whoever_raises_it() -> None:
+    assert str(ConfigError("a \x1b[31m key\r\n")) == "a \\x1b[31m key\\r\\n"
 
 
 def test_a_spec_that_is_not_the_one_the_file_names_is_another_service_s(
