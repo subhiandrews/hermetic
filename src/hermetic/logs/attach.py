@@ -7,6 +7,7 @@ late, or one from a background job, can land in a neighbouring test's window.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 
@@ -36,6 +37,9 @@ def attach_logs(
     # A source that could not be read is not asked again: one that hangs would otherwise hold
     # the end of the run for its whole timeout once per failing test.
     unreadable: set[str] = set()
+    starts = sorted(
+        datetime.fromisoformat(r.started_at) for r in results if r.started_at is not None
+    )
     for result in results:
         if (
             not sources
@@ -53,6 +57,11 @@ def attach_logs(
             read += 1
             since = datetime.fromisoformat(result.started_at)
             until = datetime.fromisoformat(result.finished_at) + GRACE
+            # The moment after the test is kept only until the next test starts: in a suite
+            # whose tests take milliseconds, a whole second holds the lines of dozens of them.
+            following = bisect_right(starts, since)
+            if following < len(starts):
+                until = min(until, starts[following])
             excerpts = []
             for label, source in sources.items():
                 if label in unreadable:
