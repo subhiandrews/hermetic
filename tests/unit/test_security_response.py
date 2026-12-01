@@ -315,6 +315,54 @@ def test_write_only_in_one_alternative_of_a_property_is_not_enough(tmp_path: Pat
     assert check(tmp_path, nullable, {"v": 3}).status == "failed"
 
 
+@pytest.mark.parametrize("key", ["oneOf", "anyOf"])
+@pytest.mark.parametrize(
+    "other",
+    [
+        obj({"name": STRING}),  # open, and silent about the field
+        {"type": "object"},
+        {"required": ["name"]},
+        obj({"name": STRING}, additionalProperties=False, patternProperties={}),
+    ],
+)
+def test_an_alternative_that_allows_a_field_without_listing_it_keeps_it_readable(
+    tmp_path: Path, key: str, other: dict[str, Any]
+) -> None:
+    secret = obj({"pw": {"type": "string", "writeOnly": True}})
+    schema = {key: [secret, other]}
+    paths = {"/a": get("a", answering(schema))}
+    _, model = spec_of(tmp_path, paths, openapi="3.1.0")
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, json.dumps({"pw": "x"}).encode())
+    (result,) = responses.results()
+    assert (result.status, result.warnings) == ("passed", [])
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        obj({"name": STRING}, additionalProperties=False),  # would refuse the field
+        {"type": "null"},
+        {"type": "string"},
+    ],
+)
+def test_an_alternative_that_would_not_take_the_field_has_no_say_in_write_only(
+    tmp_path: Path, other: dict[str, Any]
+) -> None:
+    secret = obj({"pw": {"type": "string", "writeOnly": True}})
+    paths = {"/a": get("a", answering({"anyOf": [secret, other]}))}
+    _, model = spec_of(tmp_path, paths, openapi="3.1.0")
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, json.dumps({"pw": "x"}).encode())
+    assert responses.results()[0].status == "failed"
+
+
+def test_an_array_alternative_with_no_items_keeps_the_items_unjudged(tmp_path: Path) -> None:
+    strict = {"type": "array", "items": obj({"a": STRING}, additionalProperties=False)}
+    assert check(tmp_path, {"anyOf": [strict, {"type": "array"}]}, [{"z": 1}]).status == "passed"
+    assert check(tmp_path, {"anyOf": [strict, {"type": "object"}]}, [{"z": 1}]).status == "failed"
+
+
 def test_a_closed_object_with_no_properties_allows_no_field(tmp_path: Path) -> None:
     schema = {"type": "object", "additionalProperties": False}
     assert check(tmp_path, schema, {"x": 1}).status == "failed"

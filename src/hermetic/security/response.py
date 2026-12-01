@@ -152,17 +152,27 @@ def _child(schema: Any, name: str | None, depth: int = 0) -> Any:
             found.append(inner)
     for key in _COMBINERS:
         options = []
+        silent = False  # an alternative takes the value without saying what it is
         for part in _list(schema.get(key)):
             inner = _child(part, name, depth + 1)
             if inner is not None:
                 options.append(inner)
-            elif isinstance(part, dict) and "$ref" in part:
-                options.append(part)  # it may declare the field too, in a way nobody can see
+            elif _accepts(part, name, depth + 1):
+                silent = True
         if options:
+            if silent:  # so the others' word for it is not the last: nothing follows from them
+                options.append({})
             found.append(options[0] if len(options) == 1 else {"anyOf": options})
     if not found:
         return None
     return found[0] if len(found) == 1 else {"allOf": found}
+
+
+def _accepts(schema: Any, name: str | None, depth: int) -> bool:
+    """Whether `schema`, which does not declare `name` (the items, for None), would take it."""
+    if name is None:
+        return _can_be(schema, "array")
+    return _can_be(schema, "object") and _rule(schema, depth) is not _Rule.CLOSED
 
 
 def _maps(schema: Any, depth: int = 0) -> list[Any]:
