@@ -6,6 +6,7 @@ import ipaddress
 import os
 import socket
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -13,6 +14,7 @@ import typer
 
 from hermetic import __version__
 from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer, choose_model
+from hermetic.config import CONFIG_NAME, ConfigError, load_config
 from hermetic.discover import (
     DependenciesError,
     DependencyInferrer,
@@ -90,6 +92,54 @@ def main() -> None:
     """Hermetic command group."""
 
 
+ConfigOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--config",
+        help=f"The file that says where each service's spec, documents and suite are; default "
+        f"{CONFIG_NAME} in the current directory, when there is one.",
+    ),
+]
+
+
+@dataclass(frozen=True)
+class _Inputs:
+    service: str | None
+    spec: Path | None
+    docs: Path | None
+    suite: Path | None
+
+
+def _inputs(
+    config: Path | None,
+    service: str | None,
+    *,
+    spec: Path | None = None,
+    docs: Path | None = None,
+    suite: Path | None = None,
+) -> _Inputs:
+    """What a command works on: what its options say, then what the configuration file says.
+
+    Without `--service`, a file that names one service means that one, unless the file names a
+    spec for it and the spec given here is a different one: that spec is another service's, and
+    its title says which. A service the file does not name gets nothing from it. The file's
+    documents come with a spec: without one they are left out, since they are read with it.
+    """
+    found = load_config(config)
+    if found is None:
+        return _Inputs(service, spec, docs, suite)
+    only = found.only_service()
+    if service is None and only is not None:
+        named = found.services[only].spec
+        if spec is None or named is None or spec.resolve() == named.resolve():
+            service = only
+    entry = found.services.get(service) if service else None
+    if entry is None:
+        return _Inputs(service, spec, docs, suite)
+    spec = spec or entry.spec
+    return _Inputs(service, spec, docs or (entry.docs if spec else None), suite or entry.suite)
+
+
 @app.command()
 def version() -> None:
     """Print the Hermetic version."""
@@ -152,8 +202,20 @@ def make_inferrer(model: str | None = None) -> DependencyInferrer:
 
 @app.command()
 def discover(
-    spec: Annotated[Path, typer.Argument(help="OpenAPI 3.x or Swagger 2.0 file (JSON or YAML).")],
-    docs: Annotated[Path, typer.Option(help="Directory of design/architecture documents to read.")],
+    spec: Annotated[
+        Path | None,
+        typer.Argument(
+            help="OpenAPI 3.x or Swagger 2.0 file (JSON or YAML); default: the service's `spec` "
+            f"in {CONFIG_NAME}."
+        ),
+    ] = None,
+    docs: Annotated[
+        Path | None,
+        typer.Option(
+            help="Directory of design/architecture documents to read; default: the service's "
+            f"`docs` in {CONFIG_NAME}."
+        ),
+    ] = None,
     suite: Annotated[
         Path | None,
         typer.Option(help="Where dependencies.json is kept; default tests/<service>."),
@@ -171,6 +233,7 @@ def discover(
             f"`{DEFAULT_MODEL}`.",
         ),
     ] = None,
+    config: ConfigOption = None,
 ) -> None:
     """Find the databases, caches and HTTP services a service depends on, and save them.
 
@@ -178,14 +241,19 @@ def discover(
     whose origin you change to "manual" is kept as it is whenever this runs again.
     """
     try:
-        model = run_ingest(spec, docs)
-        service_id = resolve_service(model.title, service)
-        suite_dir = suite or _default_suite(service_id)
+        given = _inputs(config, service, spec=spec, docs=docs, suite=suite)
+        spec = _spec(given)
+        if given.docs is None:
+            raise ConfigError(f"name the design documents with --docs or in {CONFIG_NAME}")
+        model = run_ingest(spec, given.docs)
+        service_id = resolve_service(model.title, given.service)
+        suite_dir = given.suite or _default_suite(service_id)
         found = run_discovery(
             model, service_id, make_inferrer(model_id), load_dependencies(suite_dir)
         )
         path = write_dependencies(suite_dir, found.dependencies)
     except (
+        ConfigError,
         IngestError,
         InvalidServiceError,
         DiscoverError,
@@ -204,7 +272,9 @@ def discover(
 
 @app.command()
 def compose(
-    service: Annotated[str, typer.Option(help="The microservice to write the mock stack for.")],
+    service: Annotated[
+        str | None, typer.Option(help="The microservice to write the mock stack for.")
+    ] = None,
     suite: Annotated[
         Path | None,
         typer.Option(help="Where dependencies.json is kept; default tests/<service>."),
@@ -215,6 +285,7 @@ def compose(
             help=f"Where to write the file; default .hermetic/provision/<service>/{COMPOSE_NAME}."
         ),
     ] = None,
+    config: ConfigOption = None,
 ) -> None:
     """Write the compose file that serves a service's dependencies, from dependencies.json.
 
@@ -222,8 +293,9 @@ def compose(
     started: this only writes the file.
     """
     try:
-        service_id = resolve_service(None, service)
-        suite_dir = suite or _default_suite(service_id)
+        given = _inputs(config, service, suite=suite)
+        service_id = resolve_service(None, given.service)
+        suite_dir = given.suite or _default_suite(service_id)
         found = load_dependencies(suite_dir)
         if found is None:
             raise ProvisionError(f"no dependencies in {suite_dir}; run `hermetic discover` first")
@@ -235,6 +307,7 @@ def compose(
         text = generate_compose(found, destination.parent)
         write_compose(destination, text)
     except (
+        ConfigError,
         InvalidServiceError,
         DependenciesError,
         ProvisionError,
@@ -270,13 +343,16 @@ def check_compose_command(
 
 @app.command()
 def up(
-    service: Annotated[str, typer.Option(help="The microservice whose stack to start.")],
+    service: Annotated[
+        str | None, typer.Option(help="The microservice whose stack to start.")
+    ] = None,
     file: Annotated[
         Path | None,
         typer.Option(
             help=f"The compose file; default .hermetic/provision/<service>/{COMPOSE_NAME}."
         ),
     ] = None,
+    config: ConfigOption = None,
 ) -> None:
     """Start a service's mock stack and print where each dependency listens, as NAME=URL lines.
 
@@ -284,11 +360,20 @@ def up(
     gets. The engines hold nothing between runs: `hermetic down` removes them.
     """
     try:
-        service_id = resolve_service(None, service)
+        # The file is read only for the service's name, so a broken one cannot stop a stack
+        # that was named here from being started or stopped.
+        service_id = resolve_service(None, service or _inputs(config, None).service)
         path = file or Path(".hermetic") / "provision" / service_id / COMPOSE_NAME
         refuse_links(path)  # before reading anything through it
         endpoints = start_stack(service_id, path, read_compose_file(path))
-    except (InvalidServiceError, StackError, ProvisionError, ComposeError, OSError) as exc:
+    except (
+        ConfigError,
+        InvalidServiceError,
+        StackError,
+        ProvisionError,
+        ComposeError,
+        OSError,
+    ) as exc:
         typer.echo(f"error: {printable(str(exc))}", err=True)
         raise typer.Exit(code=2) from exc
     except KeyboardInterrupt as interrupt:  # Typer would print only "Aborted!" and drop the notes
@@ -301,13 +386,16 @@ def up(
 
 @app.command()
 def down(
-    service: Annotated[str, typer.Option(help="The microservice whose stack to stop.")],
+    service: Annotated[
+        str | None, typer.Option(help="The microservice whose stack to stop.")
+    ] = None,
+    config: ConfigOption = None,
 ) -> None:
     """Stop and remove a service's mock stack, data included."""
     try:
-        service_id = resolve_service(None, service)
+        service_id = resolve_service(None, service or _inputs(config, None).service)
         stop_stack(service_id)
-    except (InvalidServiceError, StackError) as exc:
+    except (ConfigError, InvalidServiceError, StackError) as exc:
         typer.echo(f"error: {printable(str(exc))}", err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(f"stopped {project_name(service_id)}")
@@ -315,9 +403,9 @@ def down(
 
 @app.command()
 def stubs(
-    service: Annotated[str, typer.Option(help="The microservice the mock is for.")],
     name: Annotated[str, typer.Option(help="The HTTP dependency to write stubs for.")],
     spec: Annotated[Path, typer.Option(help="The OpenAPI file of that dependency.")],
+    service: Annotated[str | None, typer.Option(help="The microservice the mock is for.")] = None,
     suite: Annotated[
         Path | None,
         typer.Option(help="Where dependencies.json is kept; default tests/<service>."),
@@ -328,6 +416,7 @@ def stubs(
             help="Where to write the stubs; default .hermetic/provision/<service>/mocks/<name>."
         ),
     ] = None,
+    config: ConfigOption = None,
 ) -> None:
     """Write WireMock stubs for an HTTP dependency from its OpenAPI spec.
 
@@ -337,8 +426,9 @@ def stubs(
     Stubs a former run wrote are replaced; files you wrote yourself are left alone.
     """
     try:
-        service_id = resolve_service(None, service)
-        found = load_dependencies(suite or _default_suite(service_id))
+        given = _inputs(config, service, suite=suite)
+        service_id = resolve_service(None, given.service)
+        found = load_dependencies(given.suite or _default_suite(service_id))
         if found is None or found.service != service_id:
             raise ProvisionError(f"no dependencies for {service_id!r}; run `hermetic discover`")
         match = next((d for d in found.dependencies if d.name == name), None)
@@ -347,7 +437,14 @@ def stubs(
         built, skipped = build_stubs(run_ingest(spec, None))
         folder = output or Path(".hermetic") / "provision" / service_id / MOCKS_DIR / name
         write_stubs(folder, built)
-    except (InvalidServiceError, DependenciesError, ProvisionError, IngestError, OSError) as exc:
+    except (
+        ConfigError,
+        InvalidServiceError,
+        DependenciesError,
+        ProvisionError,
+        IngestError,
+        OSError,
+    ) as exc:
         typer.echo(f"error: {printable(str(exc))}", err=True)
         raise typer.Exit(code=2) from exc
     for line in skipped:
@@ -357,7 +454,13 @@ def stubs(
 
 @app.command()
 def generate(
-    spec: Annotated[Path, typer.Argument(help="OpenAPI 3.x or Swagger 2.0 file (JSON or YAML).")],
+    spec: Annotated[
+        Path | None,
+        typer.Argument(
+            help="OpenAPI 3.x or Swagger 2.0 file (JSON or YAML); default: the service's `spec` "
+            f"in {CONFIG_NAME}."
+        ),
+    ] = None,
     suite: Annotated[
         Path | None,
         typer.Option(help="Directory the test suite is written to; default tests/<service>."),
@@ -406,12 +509,14 @@ def generate(
             "They cost no model call and are rewritten when the spec changes.",
         ),
     ] = True,
+    config: ConfigOption = None,
 ) -> None:
     """Write or update the test suite for the spec; only changed operations are rewritten."""
     try:
-        model = run_ingest(spec, docs)
-        service_id = resolve_service(model.title, service)
-        suite_dir = suite or _default_suite(service_id)
+        given = _inputs(config, service, spec=spec, docs=docs, suite=suite)
+        model = run_ingest(_spec(given), given.docs)
+        service_id = resolve_service(model.title, given.service)
+        suite_dir = given.suite or _default_suite(service_id)
         surfaces = _parse_mock_specs(mock_spec or [])
         names = list(dict.fromkeys(check_identity_name(name) for name in identity or []))
         access = load_access(suite_dir / ACCESS_NAME) if names else None
@@ -432,6 +537,7 @@ def generate(
         finally:  # the calls are paid for however authoring ends
             _echo_usage(_usage_of(author))
     except (
+        ConfigError,
         IngestError,
         InvalidServiceError,
         GenerateError,
@@ -446,6 +552,12 @@ def generate(
     if failures:
         _echo_failures(failures)
         raise typer.Exit(code=2)
+
+
+def _spec(given: _Inputs) -> Path:
+    if given.spec is None:
+        raise ConfigError(f"give the spec, or name it as the service's `spec` in {CONFIG_NAME}")
+    return given.spec
 
 
 def _default_suite(service: str) -> Path:
@@ -531,7 +643,9 @@ def _echo_changes(changes: list[SuiteChange], *, failed: bool = False) -> None:
 
 @app.command()
 def export(
-    service: Annotated[str, typer.Option(help="The microservice whose tests to export.")],
+    service: Annotated[
+        str | None, typer.Option(help="The microservice whose tests to export.")
+    ] = None,
     suite: Annotated[
         Path | None, typer.Option(help="The suite directory; default tests/<service>.")
     ] = None,
@@ -539,14 +653,16 @@ def export(
         Path | None,
         typer.Option(help="Where to write the archive; default hermetic-tests-<service>.zip."),
     ] = None,
+    config: ConfigOption = None,
 ) -> None:
     """Pack a service's tests and the files committed beside them into one archive."""
     try:
-        service_id = resolve_service(None, service)
-        suite_dir = suite or _default_suite(service_id)
+        given = _inputs(config, service, suite=suite)
+        service_id = resolve_service(None, given.service)
+        suite_dir = given.suite or _default_suite(service_id)
         destination = output or Path(f"hermetic-tests-{service_id}.zip")
         packed = write_suite_zip(service_id, suite_dir, destination)
-    except (InvalidServiceError, ExportError, OSError) as exc:
+    except (ConfigError, InvalidServiceError, ExportError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(f"wrote {destination} ({len(packed)} files)")
@@ -554,7 +670,9 @@ def export(
 
 @app.command()
 def publish(
-    service: Annotated[str, typer.Option(help="The microservice whose tests to publish.")],
+    service: Annotated[
+        str | None, typer.Option(help="The microservice whose tests to publish.")
+    ] = None,
     suite: Annotated[
         Path | None, typer.Option(help="The suite directory; default tests/<service>.")
     ] = None,
@@ -566,18 +684,20 @@ def publish(
             "hermetic.publishers entry-point group."
         ),
     ] = "local",
+    config: ConfigOption = None,
 ) -> None:
     """Deliver a service's generated tests with a publisher."""
     try:
-        service_id = resolve_service(None, service)
-        suite_dir = suite or _default_suite(service_id)
+        given = _inputs(config, service, suite=suite)
+        service_id = resolve_service(None, given.service)
+        suite_dir = given.suite or _default_suite(service_id)
         require_tests(suite_dir)
         chosen = load_publisher(publisher)
         try:
             where = chosen.publish(service_id, suite_dir)
         except Exception as exc:  # a third-party publisher can fail in any way
             raise PublisherError(f"publisher {publisher!r} failed: {exc}") from exc
-    except (InvalidServiceError, ExportError, PublisherError, OSError) as exc:
+    except (ConfigError, InvalidServiceError, ExportError, PublisherError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(f"published {service_id} to {where}")
@@ -707,6 +827,7 @@ def run(
             "with no credential or a junk one). --no-security turns off both.",
         ),
     ] = True,
+    config: ConfigOption = None,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
 
@@ -716,6 +837,12 @@ def run(
     operations declare security needs --auth or --no-auth, so a missing secret cannot pass
     as a result.
     """
+    try:
+        given = _inputs(config, service, spec=spec, docs=docs, suite=suite)
+    except ConfigError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    service, spec, docs, suite = given.service, given.spec, given.docs, given.suite
     if docs is not None and spec is None:
         typer.echo("error: --docs needs --spec: the docs are read together with it", err=True)
         raise typer.Exit(code=2)
