@@ -357,6 +357,39 @@ def test_an_alternative_that_would_not_take_the_field_has_no_say_in_write_only(
     assert responses.results()[0].status == "failed"
 
 
+@pytest.mark.parametrize(
+    "silent",
+    [obj({"name": STRING}), {"$ref": "#/components/schemas/Node"}],
+    ids=["open", "recursive"],
+)
+def test_a_map_beside_an_alternative_that_takes_the_field_is_not_judged_by_it(
+    tmp_path: Path, silent: dict[str, Any]
+) -> None:
+    strict = obj({"a": STRING}, additionalProperties=False)
+    mapped = obj({"v": {"type": "object", "additionalProperties": strict}})
+    node = {"type": "object", "properties": {"next": {"$ref": "#/components/schemas/Node"}}}
+    paths = {"/a": get("a", answering(obj({"top": {"anyOf": [mapped, silent]}})))}
+    _, model = spec_of(tmp_path, paths, components={"schemas": {"Node": node}})
+    if "$ref" in silent:  # ingest inlines the first level; the reference left is the recursion
+        model = model.model_copy(deep=True)
+        top = model.operations[0].responses[0].content["application/json"]
+        assert isinstance(top, dict)
+        top["properties"]["top"]["anyOf"][1] = {"$ref": "#/components/schemas/Node"}
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, json.dumps({"top": {"v": {"k": {"other": 1}}}}).encode())
+    (result,) = responses.results()
+    assert (result.status, result.warnings) == ("passed", [])
+
+
+def test_an_alternative_nothing_matches_has_no_say_in_write_only(tmp_path: Path) -> None:
+    secret = obj({"pw": {"type": "string", "writeOnly": True}})
+    paths = {"/a": get("a", answering({"anyOf": [secret, False]}))}
+    _, model = spec_of(tmp_path, paths, openapi="3.1.0")
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, b'{"pw": "x"}')
+    assert responses.results()[0].status == "failed"
+
+
 def test_an_array_alternative_with_no_items_keeps_the_items_unjudged(tmp_path: Path) -> None:
     strict = {"type": "array", "items": obj({"a": STRING}, additionalProperties=False)}
     assert check(tmp_path, {"anyOf": [strict, {"type": "array"}]}, [{"z": 1}]).status == "passed"

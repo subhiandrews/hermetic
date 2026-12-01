@@ -74,6 +74,9 @@ class _Rule(IntEnum):
 
 
 _COMBINERS = ("oneOf", "anyOf")
+# Stands for an alternative that takes a value without saying what it is. Like any reference it
+# cannot be followed, so beside it nothing is refused, flagged or write-only.
+_UNSAID = {"$ref": "#/unsaid"}
 
 
 def _list(value: Any) -> list[Any]:
@@ -135,8 +138,7 @@ def _child(schema: Any, name: str | None, depth: int = 0) -> Any:
     """The schema `schema` gives its property `name` (its items, for None), or None.
 
     The result keeps the shape it was found in: what `allOf` parts say all applies, and what
-    alternatives say stays alternatives. Each schema in the tree is visited once, so nothing is
-    copied once per combination of alternatives.
+    alternatives say stays alternatives. Nothing is copied once per combination of alternatives.
     """
     if not isinstance(schema, dict) or "$ref" in schema or depth > MAX_SCHEMA_DEPTH:
         return None
@@ -160,8 +162,8 @@ def _child(schema: Any, name: str | None, depth: int = 0) -> Any:
             elif _accepts(part, name, depth + 1):
                 silent = True
         if options:
-            if silent:  # so the others' word for it is not the last: nothing follows from them
-                options.append({})
+            if silent:  # so what the others say of it need not hold
+                options.append(_UNSAID)
             found.append(options[0] if len(options) == 1 else {"anyOf": options})
     if not found:
         return None
@@ -170,6 +172,8 @@ def _child(schema: Any, name: str | None, depth: int = 0) -> Any:
 
 def _accepts(schema: Any, name: str | None, depth: int) -> bool:
     """Whether `schema`, which does not declare `name` (the items, for None), would take it."""
+    if schema is False:  # nothing matches it
+        return False
     if name is None:
         return _can_be(schema, "array")
     return _can_be(schema, "object") and _rule(schema, depth) is not _Rule.CLOSED
