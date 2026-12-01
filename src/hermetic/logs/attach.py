@@ -16,6 +16,7 @@ from hermetic.history.models import LogExcerpt, TestResult
 from hermetic.logs.sources import MAX_ERROR_CHARS, LogSource
 from hermetic.redact import mask_secrets
 from hermetic.text import printable
+from hermetic.trace import mark_lines
 
 MAX_LOG_LINES = 200
 MAX_LOG_CHARS = 32 * 1024
@@ -41,13 +42,19 @@ class LogBudget:
     kept: int = 0  # bytes of log text kept so far, as UTF-8
 
     def take(
-        self, label: str, source: LogSource, since: datetime, until: datetime, secrets: set[str]
+        self,
+        label: str,
+        source: LogSource,
+        since: datetime,
+        until: datetime,
+        secrets: set[str],
+        traces: Mapping[str, str] | None = None,
     ) -> LogExcerpt:
         """Read one window from one source, unless that source has already failed."""
         if label in self.unreadable:
             again = "this source failed earlier in the run and was not asked again"
             return LogExcerpt(source=label, text="", error=again)
-        excerpt = read_excerpt(label, source, since, until, secrets)
+        excerpt = read_excerpt(label, source, since, until, secrets, traces)
         if excerpt.error is not None:
             self.unreadable.add(label)
         self.kept += len(excerpt.text.encode("utf-8"))
@@ -72,6 +79,7 @@ def attach_logs(
     attached: list[TestResult] = []
     read = 0
     budget = budget if budget is not None else LogBudget()
+    traces = run_traces(results)
     starts = sorted(
         datetime.fromisoformat(r.started_at) for r in results if r.started_at is not None
     )
@@ -102,7 +110,7 @@ def attach_logs(
             if following < len(starts):
                 until = min(until, starts[following])
             excerpts = [
-                budget.take(label, source, since, until, secrets)
+                budget.take(label, source, since, until, secrets, traces)
                 for label, source in sources.items()
             ]
         attached.append(result.model_copy(update={"logs": excerpts}))
@@ -118,9 +126,21 @@ def _shown(line: str) -> str:
     return "\t".join(printable(part) for part in line.split("\t"))
 
 
+def run_traces(results: list[TestResult]) -> dict[str, str]:
+    """Each trace id the run sent, to the test that sent it."""
+    return {r.trace_id: r.test_id for r in results if r.trace_id is not None}
+
+
 def read_excerpt(
-    label: str, source: LogSource, since: datetime, until: datetime, secrets: set[str]
+    label: str,
+    source: LogSource,
+    since: datetime,
+    until: datetime,
+    secrets: set[str],
+    traces: Mapping[str, str] | None = None,
 ) -> LogExcerpt:
+    """One window of one source, made safe to show; `traces` (trace id -> test id) marks the
+    lines that carry one."""
     try:
         window = source.read(since, until)
         lines = [
@@ -142,4 +162,6 @@ def read_excerpt(
         truncated = True
         text = text[-MAX_LOG_CHARS:]
         text = text.partition("\n")[2] or text  # not from the middle of a line, unless it is one
-    return LogExcerpt(source=label, text=text, truncated=truncated)
+    # On the text as it is shown, so a mark's index is a line of it.
+    marks = mark_lines(text, traces or {})
+    return LogExcerpt(source=label, text=text, truncated=truncated, marks=marks)

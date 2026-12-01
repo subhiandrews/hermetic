@@ -240,7 +240,7 @@ def test_reports_of_a_failure_without_logs_say_nothing_of_them() -> None:
 def test_the_page_shows_logs_and_tolerates_a_record_without_them() -> None:
     script = (STATIC_DIR / "app.js").read_text()
     assert "Service logs (" in script
-    assert "(result.logs ?? []).map(logsView)" in script
+    assert "(result.logs ?? []).map((excerpt) => logsView(excerpt, result.test_id))" in script
     assert "result.started_at && result.finished_at" in script
     # shown like the page's other times, with the exact instants kept to search a log for
     assert "Ran from ${formatTime(result.started_at)}" in script

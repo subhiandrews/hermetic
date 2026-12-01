@@ -113,6 +113,11 @@ hermetic run --target https://staging.example --logs kube=shop/api-7d9f
 - **Masking and limits.** The run's credentials, and every one a test sent or received, are masked in
   each excerpt; control characters are escaped, except the tab; an excerpt keeps the last 200 lines and 32 KiB and
   says when lines were left out. Nothing else is masked: a log can hold secrets Hermetic has never seen.
+- **Trace ids.** Every request a test sends carries a W3C `traceparent` header with the test's trace
+  id. A line whose text holds the id of a test of the run (32 hex digits, in any case) is marked with
+  that test in the excerpt; the marks are made after masking and cutting, by Hermetic, so a source
+  only returns the lines as printed. Marks choose nothing: the lines are those of the window either
+  way.
 - **Failing.** If `read` raises, the run goes on: that test carries the first 300 characters of the
   error in place of the lines, the source is not asked again for the tests after it (so one that
   hangs costs its timeout once), and the exit code is what the tests decided. The error is masked
@@ -131,5 +136,7 @@ tests for the Docker source (`tests/unit/test_logs.py`) put a fake in place of t
   end of `hermetic run` or fills memory. The Docker source keeps the last 1 MiB of a window and stops after 10 seconds per read.
 - **Clocks.** The window is taken from the clock of the machine that runs Hermetic. If the lines are
   stamped by another machine, a difference between the two shifts every window.
-- **Time is the only link.** A line is given to a test because of when it was stamped. Output the
-  service wrote late, or that a background job wrote meanwhile, can land on a neighbouring test.
+- **Time decides, a trace id only marks.** A line is given to a test because of when it was stamped.
+  Output the service wrote late, or that a background job wrote meanwhile, can land on a neighbouring
+  test; where the service logs the trace id, such a line is at least marked with the test it belongs
+  to.

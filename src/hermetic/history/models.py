@@ -47,6 +47,13 @@ class Exchange(_Frozen):
     sent_at: str | None = None  # when the request was sent (ISO 8601, UTC); older records: none
 
 
+class LineMark(_Frozen):
+    """A line of an excerpt that carries the trace id of a test of the run."""
+
+    line: int  # its index in the excerpt's `text.split("\n")`
+    test_id: str  # the test whose trace id it carries: the excerpt's own, or another one
+
+
 class LogExcerpt(_Frozen):
     """What a log source held for the time one failing test ran. Known secrets are masked."""
 
@@ -54,6 +61,9 @@ class LogExcerpt(_Frozen):
     text: str  # the lines, oldest first; may be empty
     truncated: bool = False  # lines were left out to stay within the limits
     error: str | None = None  # why nothing was read, when the source could not be read
+    # The lines that carry a trace id the run sent, in order. They mark lines and choose none:
+    # the lines are those of the window either way. Older records have none.
+    marks: list[LineMark] = Field(default_factory=list)
 
 
 class TestResult(_Frozen):
@@ -75,6 +85,10 @@ class TestResult(_Frozen):
     finished_at: str | None = None
     # With `--logs`, what the service printed in that window; failed and error tests only.
     logs: list[LogExcerpt] = Field(default_factory=list)
+    # The W3C trace id its requests carried in `traceparent` (32 lowercase hex digits), to look
+    # the test up in the service's traces or logs. None for a test that made no request, for
+    # what is not a test, and in older records.
+    trace_id: str | None = None
 
 
 class Outage(_Frozen):
@@ -95,6 +109,7 @@ class Outage(_Frozen):
     # When a request was next answered; None if none was before the run ended.
     answered_again_at: str | None
     logs: list[LogExcerpt] = Field(default_factory=list)  # with `--logs`: around the outage
+    trace_id: str | None = None  # that test's trace id; older records have none
 
 
 class SuiteChange(_Frozen):

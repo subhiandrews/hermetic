@@ -29,6 +29,7 @@ from hermetic.redact import (
 )
 from hermetic.report.curl import build_curl
 from hermetic.security.response import ResponseCheck
+from hermetic.trace import new_trace_id, send_trace
 
 MAX_MESSAGE_CHARS = 4000
 
@@ -69,6 +70,8 @@ class _Recording:
         self.allowed = allowed
         self._responses = responses
         self.exchanges: list[Exchange] = []
+        # One per test, shared by all its clients: its requests are one trace (see `trace.py`).
+        self.trace_id = new_trace_id()
         self._lock = threading.Lock()  # a test may share the client across threads
         # Raw credential values seen, to mask failure text. The run's own credentials are known
         # before the first request, so a header the redactor does not recognise by name is masked.
@@ -337,10 +340,14 @@ class HermeticPlugin:
             # the identity's own. Only the default client keeps it, as it always has.
             auth=httpx.Auth() if anonymous or identity else None,
             event_hooks={
-                # The mark goes on first, so the recording sees it when it makes the exchange.
-                "request": [_mark_anonymous, recording.on_request]
-                if anonymous
-                else [*([_mark_identity(identity)] if identity else []), recording.on_request],
+                # The mark and the trace header go on first, so the recording sees them when it
+                # makes the exchange.
+                "request": [
+                    *([_mark_anonymous] if anonymous else []),
+                    *([_mark_identity(identity)] if identity else []),
+                    send_trace(recording.trace_id),
+                    recording.on_request,
+                ],
                 "response": [recording.on_response],
             },
         )
@@ -520,6 +527,8 @@ class HermeticPlugin:
             curl=_repro(status, exchanges),
             started_at=_instant(self._started[nodeid]),
             finished_at=_instant(self._finished[nodeid]),
+            # Only when a request carried it: a test that sent none has no trace to look up.
+            trace_id=recording.trace_id if exchanges else None,
         )
 
     def _replace(

@@ -6,13 +6,14 @@ from html import escape
 
 from hermetic.history.models import Exchange, LogExcerpt, Outage, RunRecord, summarize
 from hermetic.report.auth_notice import auth_notice
-from hermetic.report.markdown import outage_summary
+from hermetic.report.markdown import marked, outage_summary
 from hermetic.report.sinks import SinkContext
 
 _STYLE = (
     "body{font:14px system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}"
     "pre{background:#f4f4f4;padding:.5rem;overflow:auto;white-space:pre-wrap}"
     ".failed,.error{color:#b00020}.passed{color:#1b7f3b}"
+    "mark{background:#fff3b0}mark.other{background:#e4e4e4}"
 )
 
 
@@ -31,6 +32,8 @@ def _outage(outage: Outage) -> str:
     parts = [f"<h3>During {escape(outage.test_id)}</h3>"]
     if outage.operation_id:
         parts.append(f"<p>Operation: {escape(outage.operation_id)}</p>")
+    if outage.trace_id:
+        parts.append(f"<p>Trace id: {escape(outage.trace_id)}</p>")
     parts.append(f"<p>{escape(outage_summary(outage))}</p>")
     parts.append(f"<p>The request:</p><pre>{escape(outage.curl)}</pre>")
     if outage.failed_tests:
@@ -41,16 +44,39 @@ def _outage(outage: Outage) -> str:
             f"<p>Tests that failed on a request left unanswered:</p><ul>{''.join(items)}</ul>"
         )
     window = f"{outage.started_at} to {outage.answered_again_at or 'the end of the run'}"
-    parts += [_logs(excerpt, window) for excerpt in outage.logs]
+    parts += [_logs(excerpt, window, outage.test_id) for excerpt in outage.logs]
     return "".join(parts)
 
 
-def _logs(excerpt: LogExcerpt, window: str) -> str:
+def _marked_text(excerpt: LogExcerpt, owner: str) -> str:
+    """The excerpt's lines, escaped, each one that carries a trace id of the run highlighted."""
+    by_line = {mark.line: mark.test_id for mark in excerpt.marks}
+    shown = []
+    for index, line in enumerate(excerpt.text.split("\n")):
+        test = by_line.get(index)
+        if test is None:
+            shown.append(escape(line))
+        elif test == owner:
+            shown.append(f"<mark>{escape(line)}</mark>")
+        else:
+            shown.append(f"<mark class='other' title='{escape(test)}'>{escape(line)}</mark>")
+    return "\n".join(shown)
+
+
+def _logs(excerpt: LogExcerpt, window: str, owner: str) -> str:
     head = f"<p>Service logs ({escape(excerpt.source)}, {escape(window)}):</p>"
     if excerpt.error:
         body = f"<p>Not read: {escape(excerpt.error)}</p>"
     elif excerpt.text:
-        body = f"<pre>{escape(excerpt.text)}</pre>"
+        body = f"<pre>{_marked_text(excerpt, owner)}</pre>"
+        own, others = marked(excerpt, owner)
+        if own:
+            body += "<p>Highlighted lines carry this test's trace id.</p>"
+        if others:
+            body += (
+                "<p>Lines in grey carry the trace id of another test: "
+                f"{escape(', '.join(others))}.</p>"
+            )
     else:
         body = "<p>Nothing was printed in that time.</p>"
     cut = "<p>Earlier lines were left out.</p>" if excerpt.truncated else ""
@@ -81,13 +107,15 @@ def render_html(record: RunRecord) -> str:
             f"<h3>{escape(result.test_id)} <span class='{result.status}'>"
             f"{escape(result.status)}</span></h3>"
         )
+        if result.trace_id:
+            parts.append(f"<p>Trace id: {escape(result.trace_id)}</p>")
         if result.message:
             parts.append(f"<pre>{escape(result.message)}</pre>")
         if result.curl:
             parts.append(f"<p>Repro:</p><pre>{escape(result.curl)}</pre>")
         parts += [_exchange(e) for e in result.exchanges[-1:]]
         window = f"{result.started_at} to {result.finished_at}"
-        parts += [_logs(excerpt, window) for excerpt in result.logs]
+        parts += [_logs(excerpt, window, result.test_id) for excerpt in result.logs]
     warned = [r for r in record.results if r.warnings]
     if warned:
         parts.append("<h2>Warnings</h2>")
