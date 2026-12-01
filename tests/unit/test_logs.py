@@ -194,8 +194,8 @@ def test_a_source_that_failed_is_not_asked_again_for_later_tests() -> None:
     assert (len(broken.calls), len(fine.calls)) == (1, 3)
     assert [r.logs[0].error for r in attached] == [
         "docker did not finish within 10 seconds",
-        "not read: this source could not be read for an earlier test",
-        "not read: this source could not be read for an earlier test",
+        "this source failed for an earlier test and was not asked again",
+        "this source failed for an earlier test and was not asked again",
     ]
     assert [r.logs[1].text for r in attached] == ["fine", "fine", "fine"]
 

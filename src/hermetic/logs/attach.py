@@ -46,7 +46,8 @@ def attach_logs(
             attached.append(result)
             continue
         if read == MAX_TESTS_WITH_LOGS:
-            reason = f"not read: logs are kept for the first {MAX_TESTS_WITH_LOGS} failing tests"
+            # A report puts "Not read:" before an excerpt's error, so neither reason repeats it.
+            reason = f"logs are kept for the first {MAX_TESTS_WITH_LOGS} failing tests"
             excerpts = [LogExcerpt(source=label, text="", error=reason) for label in sources]
         else:
             read += 1
@@ -55,7 +56,7 @@ def attach_logs(
             excerpts = []
             for label, source in sources.items():
                 if label in unreadable:
-                    again = "not read: this source could not be read for an earlier test"
+                    again = "this source failed for an earlier test and was not asked again"
                     excerpts.append(LogExcerpt(source=label, text="", error=again))
                     continue
                 excerpt = _excerpt(label, source, since, until, secrets)

@@ -214,7 +214,7 @@ def test_markdown_shows_logs_under_the_failure() -> None:
     assert f"Service logs (docker:api, {window}):\n\n````\n<b>500</b>\n```\nclosing" in text
     assert (
         f"Service logs (docker:worker\\_1, {window}):\n\n"
-        "Could not be read: docker logs failed: \\<gone\\>" in text
+        "Not read: docker logs failed: \\<gone\\>" in text
     )
     assert f"Service logs (docker:db, {window}):\n\nNothing was printed in that time." in text
     assert "```\nthe end\n```\n\nEarlier lines were left out." in text
@@ -225,7 +225,7 @@ def test_html_shows_logs_escaped() -> None:
     page = render_html(make_record("r1", results=[record_with_logs()]))
     window = "2026-01-01T12:00:00+00:00 to 2026-01-01T12:00:02+00:00"
     assert f"<p>Service logs (docker:api, {window}):</p><pre>&lt;b&gt;500&lt;/b&gt;" in page
-    assert "<p>Could not be read: docker logs failed: &lt;gone&gt;</p>" in page
+    assert "<p>Not read: docker logs failed: &lt;gone&gt;</p>" in page
     assert "<p>Nothing was printed in that time.</p>" in page
     assert "<pre>the end</pre><p>Earlier lines were left out.</p>" in page
     assert "<b>" not in page

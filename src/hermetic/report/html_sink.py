@@ -30,7 +30,7 @@ def _logs(result: TestResult, excerpt: LogExcerpt) -> str:
     window = f"{result.started_at} to {result.finished_at}"
     head = f"<p>Service logs ({escape(excerpt.source)}, {escape(window)}):</p>"
     if excerpt.error:
-        body = f"<p>Could not be read: {escape(excerpt.error)}</p>"
+        body = f"<p>Not read: {escape(excerpt.error)}</p>"
     elif excerpt.text:
         body = f"<pre>{escape(excerpt.text)}</pre>"
     else:

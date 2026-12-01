@@ -67,7 +67,7 @@ def render_markdown(record: RunRecord) -> str:
             for excerpt in result.logs:
                 lines += ["", f"Service logs ({_escape(excerpt.source)}, {_window(result)}):"]
                 if excerpt.error:
-                    lines += ["", f"Could not be read: {_escape(excerpt.error)}"]
+                    lines += ["", f"Not read: {_escape(excerpt.error)}"]
                 elif excerpt.text:
                     lines += ["", _fence(excerpt.text)]
                 else:

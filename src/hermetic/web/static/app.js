@@ -241,7 +241,7 @@ function exchangeView(exchange) {
 
 function logsView(excerpt) {
   const view = el("div", {}, el("h3", {}, `Service logs (${excerpt.source})`));
-  if (excerpt.error) view.append(el("p", { class: "empty" }, `Could not be read: ${excerpt.error}`));
+  if (excerpt.error) view.append(el("p", { class: "empty" }, `Not read: ${excerpt.error}`));
   else if (excerpt.text) view.append(pre(excerpt.text));
   else view.append(el("p", { class: "empty" }, "Nothing was printed in that time."));
   if (excerpt.truncated) view.append(el("p", { class: "empty" }, "Earlier lines were left out."));
