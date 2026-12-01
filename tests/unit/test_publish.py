@@ -10,6 +10,8 @@ from typer.testing import CliRunner
 
 from hermetic.cli import app
 from hermetic.diffing.manifest import MAX_MANIFEST_BYTES
+from hermetic.discover.store import MAX_FILE_BYTES
+from hermetic.generate.access import MAX_ACCESS_BYTES
 from hermetic.generate.validate import MAX_SOURCE_BYTES
 from hermetic.publish import (
     BUILTIN_PUBLISHERS,
@@ -88,6 +90,45 @@ def test_only_generated_files_are_packed(tmp_path: Path) -> None:
         (".hermetic/manifest.json", MAX_MANIFEST_BYTES),
         ("test_a.py", MAX_SOURCE_BYTES),
     ]
+
+
+def test_the_access_file_and_the_dependencies_are_packed_when_the_suite_has_them(
+    tmp_path: Path,
+) -> None:
+    suite = make_suite(tmp_path / "suite", "test_a.py")
+    (suite / ".hermetic" / "access.json").write_text('{"version": 1, "operations": {}}')
+    (suite / ".hermetic" / "dependencies.json").write_text('{"dependencies": []}')
+    assert suite_files(suite) == [
+        (".hermetic/access.json", MAX_ACCESS_BYTES),
+        (".hermetic/dependencies.json", MAX_FILE_BYTES),
+        (".hermetic/manifest.json", MAX_MANIFEST_BYTES),
+        ("test_a.py", MAX_SOURCE_BYTES),
+    ]
+    names = write_suite_zip("svc", suite, tmp_path / "out.zip")
+    assert names == [
+        "svc/.hermetic/access.json",
+        "svc/.hermetic/dependencies.json",
+        "svc/.hermetic/manifest.json",
+        "svc/test_a.py",
+    ]
+    with zipfile.ZipFile(tmp_path / "out.zip") as archive:
+        assert archive.read("svc/.hermetic/access.json") == b'{"version": 1, "operations": {}}'
+
+
+@pytest.mark.parametrize("name", ["access.json", "dependencies.json"])
+def test_a_committed_file_that_is_a_symlink_is_not_packed(tmp_path: Path, name: str) -> None:
+    suite = make_suite(tmp_path / "suite", "test_a.py")
+    outside = tmp_path / name
+    outside.write_text("{}")
+    (suite / ".hermetic" / name).symlink_to(outside)
+    assert [found for found, _ in suite_files(suite)] == [".hermetic/manifest.json", "test_a.py"]
+
+
+def test_an_access_file_larger_than_its_reader_accepts_is_refused(tmp_path: Path) -> None:
+    suite = make_suite(tmp_path / "suite", "test_a.py")
+    (suite / ".hermetic" / "access.json").write_bytes(b" " * (MAX_ACCESS_BYTES + 1))
+    with pytest.raises(ExportError, match=r"access\.json is larger"):
+        write_suite_zip("svc", suite, tmp_path / "out.zip")
 
 
 def test_a_symlink_is_never_packed(tmp_path: Path) -> None:

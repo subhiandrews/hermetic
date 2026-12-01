@@ -540,7 +540,7 @@ def export(
         typer.Option(help="Where to write the archive; default hermetic-tests-<service>.zip."),
     ] = None,
 ) -> None:
-    """Pack a service's generated tests and manifest into one archive."""
+    """Pack a service's tests and the files committed beside them into one archive."""
     try:
         service_id = resolve_service(None, service)
         suite_dir = suite or _default_suite(service_id)

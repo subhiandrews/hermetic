@@ -1,4 +1,4 @@
-"""Pack a generated suite into a zip: its test modules and its manifest, under `<service>/`."""
+"""Pack a suite into a zip: its test modules and its committed files, under `<service>/`."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import zipfile
 from pathlib import Path
 
 from hermetic.diffing.manifest import MAX_MANIFEST_BYTES
+from hermetic.discover.store import DEPENDENCIES_NAME, MAX_FILE_BYTES
+from hermetic.generate.access import ACCESS_NAME, MAX_ACCESS_BYTES
 from hermetic.generate.suite import MANIFEST_NAME
 from hermetic.generate.validate import MAX_SOURCE_BYTES
 
@@ -18,6 +20,15 @@ ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 _FILE_MODE = 0o100644  # a regular file, rw-r--r--
 _UNIX = 3  # the "created on" system of every entry, whichever machine packs it
 
+# The files kept beside the tests that are meant to be committed, each with the most its own
+# reader accepts. The access file and the dependencies are written or corrected by people, so a
+# suite delivered without them would lose that work.
+_COMMITTED = (
+    (MANIFEST_NAME, MAX_MANIFEST_BYTES),
+    (ACCESS_NAME, MAX_ACCESS_BYTES),
+    (DEPENDENCIES_NAME, MAX_FILE_BYTES),
+)
+
 
 class ExportError(Exception):
     """The suite could not be packed."""
@@ -26,9 +37,10 @@ class ExportError(Exception):
 def suite_files(suite_dir: Path) -> list[tuple[str, int]]:
     """The files that make up the suite, as (path inside the suite, size limit), sorted.
 
-    That is every `test_*.py` module in the suite directory and its manifest. A symlink is not
-    followed, since it could name a file outside the suite, and anything else in the directory
-    (a cache, a helper, a note) is not part of what was generated.
+    That is every `test_*.py` module in the suite directory, its manifest, and the access file
+    and the dependencies when it has them. A symlink is not followed, since it could name a file
+    outside the suite, and anything else in the directory (a cache, a helper, a note) is not part
+    of the suite.
     """
     found: list[tuple[str, int]] = []
     if suite_dir.is_dir():
@@ -37,9 +49,10 @@ def suite_files(suite_dir: Path) -> list[tuple[str, int]]:
             for path in suite_dir.glob("test_*.py")
             if path.is_file() and not path.is_symlink()
         )
-        manifest = suite_dir / MANIFEST_NAME
-        if manifest.is_file() and not manifest.is_symlink() and not manifest.parent.is_symlink():
-            found.append((MANIFEST_NAME.as_posix(), MAX_MANIFEST_BYTES))
+        for name, limit in _COMMITTED:
+            kept = suite_dir / name
+            if kept.is_file() and not kept.is_symlink() and not kept.parent.is_symlink():
+                found.append((name.as_posix(), limit))
     return sorted(found)
 
 
@@ -87,7 +100,7 @@ def _read_limited(suite_dir: Path, name: str, limit: int) -> bytes:
     with os.fdopen(fd, "rb") as handle:
         data = handle.read(limit + 1)
     if len(data) > limit:
-        raise ExportError(f"{name} is larger than {limit} bytes; it was not generated")
+        raise ExportError(f"{name} is larger than {limit} bytes; it is not a suite file")
     return data
 
 
