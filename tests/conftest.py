@@ -68,7 +68,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/echo-header":
             body = b"{}"
             self.send_response(200)
-            self.send_header("X-Debug", self.headers.get("Authorization", ""))
+            auth_header = self.headers.get("Authorization", "")
+            safe_auth_header = auth_header.replace("\r", "").replace("\n", "")
+            self.send_header("X-Debug", safe_auth_header)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
