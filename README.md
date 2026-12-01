@@ -32,6 +32,8 @@ hermetic publish --service <service>             # hands the tests to a publishe
 
 `<service>` is a slug of the spec's title unless you pass `--service`. Each command has `--help`.
 
+A committed `hermetic.toml` can record a service's spec, documents and suite folder, so the commands need no options and the suite can live either in the service's repository or in one kept for tests; see [Where a suite lives](docs/architecture.md#where-a-suite-lives).
+
 With `--spec`, `hermetic run` also checks the fields in the responses your tests receive. A `writeOnly` field that comes back, or a field that `additionalProperties: false` does not allow, fails; any other field the spec does not list is a warning. Each checked operation gets its own `security_response_fields::` result, which shows field names and never values. `--no-security` turns the check off.
 
 `discover`, `generate` and `run --generate` use the `sonnet` model alias. `--model` picks another: an alias such as `opus`, or a full model id to stay on one version. Hermetic always names a model, so `ANTHROPIC_MODEL` does not choose it; where your provider needs its own model id, pass it with `--model`. Changing the model rewrites no test by itself; to rewrite them, run `hermetic generate` with `--force` and the new `--model`.
