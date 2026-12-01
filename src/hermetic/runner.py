@@ -13,6 +13,7 @@ from hermetic.history import GenerationUsage, RunRecord, RunStore, RunStoreError
 from hermetic.ingest import ServiceModel
 from hermetic.redact import redact_url
 from hermetic.report import ReportSink, SinkError
+from hermetic.security.response import ResponseCheck
 
 
 def new_run_id(now: datetime) -> str:
@@ -35,14 +36,19 @@ def run_suite(
     auth: Auth | None = None,
     unauthenticated: bool = False,
     generation: GenerationUsage | None = None,
+    check_responses: bool = True,
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
 
     The record keeps which credentials were used by variable name, never their values, and
-    whether the run chose to go without any (`unauthenticated`).
+    whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
+    the responses are checked against it unless `check_responses` is False.
     """
     started = datetime.now(UTC)
-    results = execute_suite(suite, target, timeout=timeout, mocks=mocks, auth=auth)
+    responses = ResponseCheck(model, target) if model and check_responses else None
+    results = execute_suite(
+        suite, target, timeout=timeout, mocks=mocks, auth=auth, responses=responses
+    )
     finished = datetime.now(UTC)
     record = RunRecord(
         service=service,

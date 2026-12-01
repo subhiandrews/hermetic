@@ -240,16 +240,21 @@ function exchangeView(exchange) {
 }
 
 function resultRow(result) {
+  const warnings = result.warnings ?? []; // a server older than the page sends none
   const summary = el(
     "summary",
     {},
     badge(result.status, result.status),
     el("span", { class: "test-id" }, result.test_id),
     result.operation_id ? el("span", { class: "op" }, result.operation_id) : null,
+    warnings.length > 0
+      ? badge(`${warnings.length} warning${warnings.length === 1 ? "" : "s"}`, "skipped")
+      : null,
     el("span", { class: "ms" }, ms(result.duration_ms)),
   );
   const detail = el("div", { class: "detail" });
   if (result.message) detail.append(el("h3", {}, "What happened"), pre(result.message));
+  if (warnings.length > 0) detail.append(el("h3", {}, "Warnings"), pre(warnings.join("\n")));
   detail.append(...result.exchanges.map(exchangeView));
   if (result.curl) detail.append(el("h3", {}, "Reproduce"), pre(result.curl), copyButton(result.curl));
   return el("details", { class: "test" }, summary, detail);

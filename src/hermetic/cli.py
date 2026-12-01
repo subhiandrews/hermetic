@@ -700,9 +700,11 @@ def run(
         bool,
         typer.Option(
             "--security/--no-security",
-            help="With --generate: also write the security tests that code derives from the "
-            "spec (today: that every protected operation refuses a request with no credential "
-            "or a junk one). They cost no model call and are rewritten when the spec changes.",
+            help="With --spec: check the fields of the responses the tests receive against the "
+            "spec (a writeOnly field, or one a closed schema does not allow, fails; another "
+            "unlisted field is a warning). With --generate: also write the security tests that "
+            "code derives from the spec (today: that every protected operation refuses a request "
+            "with no credential or a junk one). --no-security turns off both.",
         ),
     ] = True,
 ) -> None:
@@ -806,6 +808,7 @@ def run(
             mocks=mocks,
             auth=credentials,
             unauthenticated=no_auth,
+            check_responses=security,
         )
     except (
         IngestError,

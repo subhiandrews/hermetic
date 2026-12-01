@@ -59,6 +59,12 @@ def render_markdown(record: RunRecord) -> str:
                 lines += ["", _fence(result.message)]
             if result.curl:
                 lines += ["", "Repro:", "", _fence(result.curl)]
+    warned = [r for r in record.results if r.warnings]
+    if warned:
+        lines += ["", "## Warnings"]
+        for result in warned:
+            lines += ["", f"### {_escape(result.test_id)}", ""]
+            lines += [f"- {_escape(warning)}" for warning in result.warnings]
     if record.changes:
         lines += ["", "## Suite changes"]
         lines += [f"- {c.kind}: {_escape(c.test_id)}: {_escape(c.reason)}" for c in record.changes]
