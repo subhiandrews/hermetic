@@ -48,6 +48,22 @@ def _logs(excerpt: LogExcerpt, window: str) -> list[str]:
     return lines
 
 
+def single_request(outage: Outage) -> bool:
+    """True for an outage of one request, with the next one answered: the service did not stay
+    down. A server that drops one connection it cannot answer (an invalid header, say) and goes
+    on serving reads that way, and so does a crash that was over at once; it is not told as the
+    service having stopped. `app.js` holds the same rule."""
+    return outage.unanswered == 1 and outage.answered_again_at is not None
+
+
+def outages_heading(outages: list[Outage]) -> str:
+    """The heading over a run's outages: a dropped request only when every one of them was
+    one (see `single_request`), and a stop otherwise, an empty list included."""
+    if outages and all(single_request(outage) for outage in outages):
+        return "A request got no answer"
+    return "The service stopped answering"
+
+
 def outage_summary(outage: Outage) -> str:
     """One sentence on an outage: what was asked, how far the silence reached, how it ended."""
     how = (
@@ -55,6 +71,13 @@ def outage_summary(outage: Outage) -> str:
         if outage.request.no_response == "dropped"
         else "nothing accepted the connection"
     )
+    asked = f"{outage.request.method} {outage.request.url} got no answer: {how}."
+    if single_request(outage):
+        failed = " The test failed on it." if outage.failed else ""
+        return (
+            f"{asked}{failed} The next request was answered, at {outage.answered_again_at}, "
+            "so the service did not stay down."
+        )
     after = outage.unanswered - 1
     reach = f" The {after} request(s) after it got no answer either." if after else ""
     failed = (
@@ -65,7 +88,7 @@ def outage_summary(outage: Outage) -> str:
         if outage.answered_again_at
         else " The service did not answer again before the run ended."
     )
-    return f"{outage.request.method} {outage.request.url} got no answer: {how}.{reach}{failed}{end}"
+    return f"{asked}{reach}{failed}{end}"
 
 
 def _outage(outage: Outage) -> list[str]:
@@ -74,7 +97,7 @@ def _outage(outage: Outage) -> list[str]:
         lines.append(f"Operation: {_escape(outage.operation_id)}")
     lines += ["", _escape(outage_summary(outage))]
     lines += ["", "The request:", "", _fence(outage.curl)]
-    if outage.failed_tests:
+    if outage.failed_tests and not single_request(outage):  # one test: the one named above
         more = outage.failed - len(outage.failed_tests)
         lines += ["", "Tests that failed on a request left unanswered:", ""]
         lines += [f"- {_escape(test_id)}" for test_id in outage.failed_tests]
@@ -106,7 +129,7 @@ def render_markdown(record: RunRecord) -> str:
         lines += ["", f"**Auth:** {_escape(notice)}"]
     if record.outages:
         # Before the failures: it explains a run of them that no single one explains.
-        lines += ["", "## The service stopped answering"]
+        lines += ["", f"## {outages_heading(record.outages)}"]
         for outage in record.outages:
             lines += _outage(outage)
     broken = [r for r in record.results if r.status in ("failed", "error")]
