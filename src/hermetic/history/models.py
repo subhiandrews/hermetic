@@ -81,7 +81,8 @@ class GenerationUsage(_Frozen):
     """What authoring the tests of a run took, as the Agent SDK reported it.
 
     The cost is the SDK's own estimate, not an invoice. `models` are the models that answered,
-    which is what ran when the run asked for none.
+    which shows what an alias such as `sonnet` resolved to. A call that got no reply (one that
+    timed out, say) reports nothing, so it is in none of these figures.
     """
 
     models: list[str] = Field(default_factory=list)

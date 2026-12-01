@@ -139,7 +139,7 @@ def test_generate_gives_every_request_the_mocks(tmp_path: Path) -> None:
 
 
 def use_fake_author(monkeypatch: pytest.MonkeyPatch, author: FakeAuthor) -> None:
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
 
 
 def test_generate_command_reads_mock_specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -107,7 +107,7 @@ def test_discover_passes_the_model_option_to_the_inferrer(
     for extra in ([], ["--model", "opus"]):
         result = runner.invoke(app, [*command, "--suite", str(tmp_path / "s"), *extra])
         assert result.exit_code == 0, result.output
-    assert asked == [(), ("opus",)]
+    assert asked == [(None,), ("opus",)]
 
 
 # --- the meter ------------------------------------------------------------------------------
@@ -275,13 +275,13 @@ def test_the_model_option_reaches_the_author_and_none_means_the_default(
     assert runner.invoke(app, ["generate", spec, "--suite", str(tmp_path / "a")]).exit_code == 0
     chosen = ["generate", spec, "--suite", str(tmp_path / "b"), "--model", "claude-opus-5-5"]
     assert runner.invoke(app, chosen).exit_code == 0
-    assert asked == [(), ("claude-opus-5-5",)]
+    assert asked == [(None,), ("claude-opus-5-5",)]
 
 
 def test_generate_says_what_answered_and_what_it_cost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: _Metered())
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: _Metered())
     result = runner.invoke(app, ["generate", str(PETSTORE), "--suite", str(tmp_path / "s")])
     assert result.exit_code == 0, result.output
     assert (
@@ -290,10 +290,33 @@ def test_generate_says_what_answered_and_what_it_cost(
     ) in result.output
 
 
+@pytest.mark.parametrize("command", ["generate", "run"])
+def test_usage_is_printed_when_writing_the_suite_then_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    def full_disk(*args: Any, **kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: _Metered())
+    monkeypatch.setattr("hermetic.cli.generate_suite", full_disk)
+    arguments = {
+        "generate": ["generate", str(PETSTORE), "--suite", str(tmp_path / "s")],
+        "run": [
+            "run", str(tmp_path / "s"), "--target", "http://localhost:1", "--service", "svc",
+            "--spec", str(PETSTORE), "--no-auth", "--generate",
+            "--history-dir", str(tmp_path / "h"),
+        ],
+    }  # fmt: skip
+    result = runner.invoke(app, arguments[command])
+    assert result.exit_code == 2, result.output
+    assert result.output.count("authored by claude-x") == 1
+    assert "disk full" in result.output
+
+
 def test_a_run_records_what_wrote_its_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: str
 ) -> None:
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: _Metered())
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: _Metered())
     history = tmp_path / "h"
     result = runner.invoke(
         app,

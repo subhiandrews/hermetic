@@ -117,11 +117,6 @@ def make_author(model: str | None = None) -> SuiteAuthor:
     return ClaudeAuthor(model)  # pragma: no cover  (needs the real API)
 
 
-def _author(model: str | None) -> SuiteAuthor:
-    """The author for `--model`; with none given, `make_author()` takes no argument."""
-    return make_author(model) if model else make_author()
-
-
 def _usage_of(author: SuiteAuthor | None) -> GenerationUsage | None:
     """What an author reports it used, if it reports anything (a fake does not)."""
     reported = getattr(author, "usage", None)
@@ -143,11 +138,6 @@ def _echo_usage(usage: GenerationUsage | None) -> None:
 def make_inferrer(model: str | None = None) -> DependencyInferrer:
     """The inferrer `discover` uses. Tests replace this with a fake."""
     return ClaudeInferrer(model)  # pragma: no cover  (needs the real API)
-
-
-def _inferrer(model: str | None) -> DependencyInferrer:
-    """The inferrer for `--model`; with none given, `make_inferrer()` takes no argument."""
-    return make_inferrer(model) if model else make_inferrer()
 
 
 @app.command()
@@ -180,7 +170,9 @@ def discover(
         model = run_ingest(spec, docs)
         service_id = resolve_service(model.title, service)
         suite_dir = suite or _default_suite(service_id)
-        found = run_discovery(model, service_id, _inferrer(model_id), load_dependencies(suite_dir))
+        found = run_discovery(
+            model, service_id, make_inferrer(model_id), load_dependencies(suite_dir)
+        )
         path = write_dependencies(suite_dir, found.dependencies)
     except (
         IngestError,
@@ -412,18 +404,21 @@ def generate(
         names = list(dict.fromkeys(check_identity_name(name) for name in identity or []))
         access = load_access(suite_dir / ACCESS_NAME) if names else None
         failures: list[OperationFailure] = []
-        author = _author(model_id)
-        changes = generate_suite(
-            model,
-            author,
-            suite_dir,
-            force=force,
-            mocks=surfaces,
-            identities=names,
-            access=access,
-            failures=failures,
-            security=security,
-        )
+        author = make_author(model_id)
+        try:
+            changes = generate_suite(
+                model,
+                author,
+                suite_dir,
+                force=force,
+                mocks=surfaces,
+                identities=names,
+                access=access,
+                failures=failures,
+                security=security,
+            )
+        finally:  # the calls are paid for however authoring ends
+            _echo_usage(_usage_of(author))
     except (
         IngestError,
         InvalidServiceError,
@@ -436,7 +431,6 @@ def generate(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     _echo_changes(changes, failed=bool(failures))
-    _echo_usage(_usage_of(author))
     if failures:
         _echo_failures(failures)
         raise typer.Exit(code=2)
@@ -746,7 +740,7 @@ def run(
         )
         check_identities(suite_dir, credentials)
         changes: list[SuiteChange] = []
-        author = _author(model_id) if generate_first else None
+        author = make_author(model_id) if generate_first else None
         # What a typo can break is checked before the step that pays for model calls and
         # rewrites the suite, so a bad `--report` does not cost a generation.
         mocks = _parse_mocks(mock or [])
@@ -768,18 +762,20 @@ def run(
                 access = seeded.access
                 _echo_seeded(seeded)
             failures: list[OperationFailure] = []
-            changes = generate_suite(
-                model,
-                author,
-                suite_dir,
-                mocks=surfaces,
-                identities=names,
-                access=access,
-                failures=failures,
-                security=security,
-            )
+            try:
+                changes = generate_suite(
+                    model,
+                    author,
+                    suite_dir,
+                    mocks=surfaces,
+                    identities=names,
+                    access=access,
+                    failures=failures,
+                    security=security,
+                )
+            finally:
+                _echo_usage(_usage_of(author))
             _echo_changes(changes, failed=bool(failures))
-            _echo_usage(_usage_of(author))
             if failures:  # a run of a suite with a gap would pass and hide it
                 _echo_failures(failures)
                 raise typer.Exit(code=2)

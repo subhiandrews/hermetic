@@ -45,7 +45,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copytree(PETCLINIC / "docs", tmp_path / "docs")
     shutil.copy(PETCLINIC / "openapi.yml", tmp_path / "openapi.yml")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda: NothingElse())
+    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda model=None: NothingElse())
     return tmp_path
 
 

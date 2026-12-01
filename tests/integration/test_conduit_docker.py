@@ -40,7 +40,7 @@ def test_conduit_stack_comes_up_from_its_documents(
         else:
             shutil.copy(source, tmp_path / name)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda: MailInferrer())
+    monkeypatch.setattr("hermetic.cli.make_inferrer", lambda model=None: MailInferrer())
     _run("discover", "openapi.yml", "--docs", "docs", "--suite", "suite", "--service", "conduit")
     _run("compose", "--service", "conduit", "--suite", "suite")
     _run(

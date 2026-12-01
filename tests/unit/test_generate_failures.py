@@ -111,7 +111,7 @@ def test_generate_reports_what_failed_writes_the_rest_and_exits_2(
 ) -> None:
     author = FakeAuthor()
     author.source_for["addPet"] = "import os\n"
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
     suite = tmp_path / "suite"
     result = runner.invoke(app, ["generate", str(PETSTORE), "--suite", str(suite)])
     assert result.exit_code == 2
@@ -127,7 +127,7 @@ def test_run_generate_writes_the_rest_but_does_not_run_a_suite_with_a_gap(
 ) -> None:
     author = FakeAuthor()
     author.source_for["addPet"] = "import os\n"
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
     suite = tmp_path / "suite"
     history = tmp_path / "history"
     result = runner.invoke(
@@ -149,7 +149,7 @@ def test_nothing_written_is_not_reported_as_up_to_date(
     author = FakeAuthor()
     for operation in ingest(PETSTORE).operations:
         author.source_for[operation.operation_id] = "import os\n"
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
     suite = tmp_path / "suite"
     result = runner.invoke(app, ["generate", str(PETSTORE), "--suite", str(suite)])
     assert result.exit_code == 2 and "have no test" in result.output

@@ -237,7 +237,7 @@ def test_store_failure_after_the_run_still_exits_1_when_tests_failed(
 
 
 def use_fake_author(monkeypatch: pytest.MonkeyPatch, author: object) -> None:
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
 
 
 def test_generate_command_writes_the_suite_and_lists_changes(

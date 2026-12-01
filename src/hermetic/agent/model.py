@@ -2,5 +2,5 @@
 
 from __future__ import annotations
 
-# An alias with no version, so it follows the newest Sonnet the Agent SDK knows.
+# An alias with no version; the Agent SDK decides which Sonnet release it means.
 DEFAULT_MODEL = "sonnet"

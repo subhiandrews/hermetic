@@ -444,7 +444,7 @@ def test_run_of_a_protected_spec_with_no_choice_stops_before_anything_is_paid_fo
     server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     author = FakeAuthor()
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
     suite = whoami_suite(tmp_path, "unused")
     args = run_args(server, tmp_path, suite, "--spec", str(PETSTORE), "--generate")
     result = runner.invoke(app, args)

@@ -381,7 +381,7 @@ def test_generate_suite_adds_the_probes_only_when_asked(tmp_path: Path) -> None:
 def test_generate_writes_the_probes_by_default_and_no_security_leaves_them_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: FakeAuthor())
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: FakeAuthor())
     model_of(tmp_path, {"/a": {"get": secured("a")}})
     spec = tmp_path / "spec.json"
     default = runner.invoke(app, ["generate", str(spec), "--suite", str(tmp_path / "s1")])
@@ -467,7 +467,7 @@ def test_the_command_reports_a_conflict_as_an_error_and_exits_2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     author = FakeAuthor()
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: author)
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: author)
     model = model_of(tmp_path, {"/a": {"get": secured("a")}})
     suite = tmp_path / "suite"
     suite.mkdir()
@@ -716,7 +716,7 @@ def test_turning_security_off_removes_the_probes_an_earlier_run_wrote(tmp_path: 
 def test_the_command_with_no_security_drops_the_probes_and_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("hermetic.cli.make_author", lambda: FakeAuthor())
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: FakeAuthor())
     model_of(tmp_path, {"/a": {"get": secured("a")}})
     spec, suite = tmp_path / "spec.json", tmp_path / "suite"
     assert runner.invoke(app, ["generate", str(spec), "--suite", str(suite)]).exit_code == 0
