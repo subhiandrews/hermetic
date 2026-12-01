@@ -467,10 +467,11 @@ class HermeticPlugin:
         status = _status_of(report)
         position = self._position.get(nodeid)
         if status is None:
-            if report.when == "teardown":
+            if report.when == "teardown" and position is not None:
                 # A teardown that passes still ran: what it printed belongs to this test, so
                 # the test ends when its teardown does, and its time includes it. Its setup or
-                # its body has settled the test already, so the result is there.
+                # its body has settled the test already, so the result is there; a teardown
+                # with no result before it has nothing to extend.
                 self._extend(nodeid, finished=report.stop)
             return
         if position is not None:

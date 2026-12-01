@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import app
 from hermetic.execute import execute_suite
+from hermetic.execute.plugin import HermeticPlugin
 from hermetic.history import TestResult
 from hermetic.logs import BUILTIN_LOG_SOURCES, LogLine, LogRead
 from hermetic.redact import REDACTED
@@ -162,6 +165,22 @@ def test_both(slow_broken_teardown, broken_setup):
     assert "setup broke" in (result.message or "")
     assert instant(result.finished_at) - instant(result.started_at) >= timedelta(seconds=0.05)
     assert result.duration_ms >= 50
+
+
+def test_a_passing_teardown_of_a_test_with_no_result_is_left_alone() -> None:
+    plugin = HermeticPlugin("http://svc", timeout=1.0)
+    # a teardown whose test never settled: nothing to extend, and nothing to fail on
+    teardown = SimpleNamespace(
+        nodeid="test_api.py::test_x",
+        when="teardown",
+        failed=False,
+        skipped=False,
+        duration=0.01,
+        start=1.0,
+        stop=1.01,
+    )
+    plugin.pytest_runtest_logreport(cast(pytest.TestReport, teardown))
+    assert plugin.results == []
 
 
 def test_what_is_not_a_test_has_no_times(server: str, tmp_path: Path) -> None:
