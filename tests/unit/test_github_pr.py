@@ -653,7 +653,7 @@ def test_a_test_the_base_lists_and_the_suite_dropped_is_removed(tmp_path: Path) 
     assert removed == [f"tests/petstore/{stale}"]  # and not the test written by hand
     (pull,) = github.created[f"repos/{REPO}/pulls"]
     assert pull["title"] == "Update Hermetic tests for petstore"
-    assert "1 tests removed" in str(pull["body"])
+    assert "and 1 test removed." in str(pull["body"])
     manifest = next(r for r in github.requests if r.url.path.endswith("manifest.json"))
     assert manifest.headers["Accept"] == "application/vnd.github.raw+json"
     assert manifest.url.params["ref"] == "base-sha"
@@ -758,3 +758,40 @@ def test_a_reused_branch_must_remove_exactly_the_dropped_tests(tmp_path: Path) -
             github.publisher().publish(
                 "petstore", make_suite(tmp_path / str(len(compare["files"])))
             )
+
+
+def test_several_dropped_tests_are_counted_in_the_plural(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.keep_in_base("deletePet", "addPet")
+    github.publisher().publish("petstore", make_suite(tmp_path / "s"))
+    (pull,) = github.created[f"repos/{REPO}/pulls"]
+    assert "and 2 tests removed." in str(pull["body"])
+
+
+def test_the_same_suite_gets_another_branch_when_what_it_removes_changes(tmp_path: Path) -> None:
+    suite = make_suite(tmp_path / "s")
+    branches = []
+    for operations in ([], ["deletePet"], ["deletePet", "addPet"]):
+        github = FakeGitHub()
+        if operations:
+            github.keep_in_base(*operations)
+        github.publisher().publish("petstore", suite)
+        (ref,) = github.created[f"repos/{REPO}/git/refs"]
+        branches.append(ref["ref"])
+    assert len(set(branches)) == 3
+
+
+def test_a_base_manifest_key_that_cannot_be_encoded_stops_the_publish(tmp_path: Path) -> None:
+    github = FakeGitHub()
+    github.base_folder = []
+    entry = {
+        "operation_id": "\ud800",
+        "test_file": "test_x_00000000.py",
+        "fragment_hash": "h",
+        "fragment": "{}",
+        "prompt_version": "1",
+        "reason": "new",
+    }
+    github.base_manifest = json.dumps({"entries": {"\ud800": entry}}).encode()
+    with pytest.raises(PublisherError, match=r"the manifest in tests/petstore of acme/"):
+        github.publisher().publish("petstore", make_suite(tmp_path / "s"))

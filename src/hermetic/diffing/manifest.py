@@ -91,7 +91,11 @@ def parse_manifest(text: str, where: str) -> Manifest:
     if manifest.version != MANIFEST_VERSION:
         raise ManifestError(f"{where} has version {manifest.version}; expected {MANIFEST_VERSION}")
     for key, entry in manifest.entries.items():
-        if key != entry.operation_id or entry.test_file != file_name_for(key):
+        try:
+            expected = file_name_for(key)
+        except UnicodeEncodeError as exc:  # a JSON "\ud800" escape loads but cannot be encoded
+            raise ManifestError(f"{where} has an invalid entry for {key!r}") from exc
+        if key != entry.operation_id or entry.test_file != expected:
             raise ManifestError(f"{where} has an invalid entry for {key!r}")
     return manifest
 
