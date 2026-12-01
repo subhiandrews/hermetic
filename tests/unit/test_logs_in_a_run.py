@@ -95,6 +95,75 @@ def test_teardown(hermetic_client, slow_broken_teardown):
     assert instant(ok.finished_at) <= instant(late.started_at)
 
 
+def test_a_teardown_that_passes_is_inside_the_test(server: str, tmp_path: Path) -> None:
+    """What a fixture prints while it cleans up belongs to its test, and so does the time."""
+    suite = write_suite(
+        tmp_path,
+        """
+import time
+import pytest
+
+@pytest.fixture
+def slow_teardown():
+    yield
+    time.sleep(0.05)
+
+@pytest.fixture
+def skip_in_setup():
+    pytest.skip("not here")
+
+def test_cleans_up(hermetic_client, slow_teardown):
+    assert hermetic_client.get("/ok").status_code == 418
+
+def test_skipped(slow_teardown, skip_in_setup):
+    pass
+
+def test_next(hermetic_client):
+    assert hermetic_client.get("/ok").status_code == 200
+""",
+    )
+    results = by_name(execute_suite(suite, server))
+
+    failed = results["test_cleans_up"]
+    assert failed.status == "failed"
+    assert instant(failed.finished_at) - instant(failed.started_at) >= timedelta(seconds=0.05)
+    assert failed.duration_ms >= 50
+    assert instant(failed.finished_at) <= instant(results["test_skipped"].started_at)
+    # a test settled in its setup ends with its teardown too
+    skipped = results["test_skipped"]
+    assert skipped.status == "skipped"
+    assert instant(skipped.finished_at) - instant(skipped.started_at) >= timedelta(seconds=0.05)
+    assert instant(skipped.finished_at) <= instant(results["test_next"].started_at)
+
+
+def test_a_teardown_error_after_a_setup_error_moves_the_end(server: str, tmp_path: Path) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+import time
+import pytest
+
+@pytest.fixture
+def slow_broken_teardown():
+    yield
+    time.sleep(0.05)
+    raise RuntimeError("teardown broke")
+
+@pytest.fixture
+def broken_setup():
+    raise RuntimeError("setup broke")
+
+def test_both(slow_broken_teardown, broken_setup):
+    pass
+""",
+    )
+    (result,) = execute_suite(suite, server)
+    assert result.status == "error"
+    assert "setup broke" in (result.message or "")
+    assert instant(result.finished_at) - instant(result.started_at) >= timedelta(seconds=0.05)
+    assert result.duration_ms >= 50
+
+
 def test_what_is_not_a_test_has_no_times(server: str, tmp_path: Path) -> None:
     suite = write_suite(tmp_path, "def test_broken(:\n")
     (result,) = execute_suite(suite, server, logs={"docker:api": Printed()})

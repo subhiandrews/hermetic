@@ -465,17 +465,24 @@ class HermeticPlugin:
         self._started.setdefault(nodeid, report.start)
         self._finished[nodeid] = report.stop
         status = _status_of(report)
-        if status is None:
-            return
         position = self._position.get(nodeid)
+        if status is None:
+            if report.when == "teardown":
+                # A teardown that passes still ran: what it printed belongs to this test, so
+                # the test ends when its teardown does, and its time includes it. Its setup or
+                # its body has settled the test already, so the result is there.
+                self._extend(nodeid, finished=report.stop)
+            return
         if position is not None:
             existing = self.results[position]
             # Only a teardown failure can settle a test twice.
             teardown = self._masked(nodeid, report)
             if existing.status == "failed":  # keep the assertion text, add the teardown error
                 teardown = f"{existing.message}\n\nteardown error: {teardown}"[:MAX_MESSAGE_CHARS]
-            if existing.status != "error":  # an earlier setup error keeps its own message
-                self._replace(position, status="error", message=teardown, finished=report.stop)
+            if existing.status == "error":  # an earlier setup error keeps its own message
+                self._extend(nodeid, finished=report.stop)
+            else:
+                self._replace(nodeid, status="error", message=teardown, finished=report.stop)
             return
         self._position[nodeid] = len(self.results)
         self.results.append(self._result(nodeid, status, self._masked(nodeid, report)))
@@ -522,18 +529,21 @@ class HermeticPlugin:
             finished_at=_instant(self._finished[nodeid]),
         )
 
+    def _extend(self, nodeid: str, *, finished: float) -> None:
+        """Move a settled test's end to `finished`, and count every phase in its time."""
+        index = self._position[nodeid]
+        self.results[index] = self.results[index].model_copy(
+            update={"duration_ms": self._durations[nodeid], "finished_at": _instant(finished)}
+        )
+
     def _replace(
-        self, index: int, *, status: TestStatus, message: str | None, finished: float
+        self, nodeid: str, *, status: TestStatus, message: str | None, finished: float
     ) -> None:
+        self._extend(nodeid, finished=finished)
+        index = self._position[nodeid]
         old = self.results[index]
         self.results[index] = old.model_copy(
-            update={
-                "status": status,
-                "message": message,
-                "duration_ms": self._durations.get(old.test_id, old.duration_ms),
-                "curl": _repro(status, old.exchanges),
-                "finished_at": _instant(finished),
-            }
+            update={"status": status, "message": message, "curl": _repro(status, old.exchanges)}
         )
 
 
