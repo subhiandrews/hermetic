@@ -113,6 +113,11 @@ def test_a_file_too_large_to_be_one_is_refused(tmp_path: Path) -> None:
         ),
         ("version = 1\n[services.orders]\nspec = 3\n", "services.orders.spec must be a path"),
         ('version = 1\n[services.orders]\nsuite = ""\n', "services.orders.suite must be a path"),
+        (
+            'version = 1\n[services.orders]\nspec = "a\\u001b[31m.yaml"\n',
+            "services.orders.spec must be a path",
+        ),
+        ('version = 1\n[services.orders]\ndocs = "a\\u0000b"\n', "services.orders.docs must be a"),
     ],
 )
 def test_a_file_hermetic_does_not_understand_is_refused(
@@ -363,3 +368,25 @@ def test_a_stack_named_on_the_command_line_is_stopped_whatever_the_file_says(
     up = runner.invoke(app, ["up", "--service", "orders"])
     assert up.exit_code == 2
     assert "hermetic.toml" not in up.output  # the missing compose file is what stops it
+
+
+def test_documents_the_file_names_are_left_out_of_a_run_that_has_no_spec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path, 'version = 1\n[services.pets]\ndocs = "docs"\n')
+    result = runner.invoke(app, ["run", "--target", "not a url"])
+    assert result.exit_code == 2
+    assert "--docs needs --spec" not in result.output  # no --docs was given
+    asked = runner.invoke(app, ["run", "--target", "not a url", "--docs", "docs"])
+    assert "--docs needs --spec" in asked.output  # one given here still needs it
+
+
+def test_discover_asks_for_the_spec_before_the_documents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path, 'version = 1\n[services.pets]\ndocs = "docs"\n')
+    result = runner.invoke(app, ["discover"])
+    assert result.exit_code == 2
+    assert "give the spec" in result.output

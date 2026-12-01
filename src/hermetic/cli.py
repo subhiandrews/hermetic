@@ -122,7 +122,8 @@ def _inputs(
 
     Without `--service`, a file that names one service means that one, unless the file names a
     spec for it and the spec given here is a different one: that spec is another service's, and
-    its title says which. A service the file does not name gets nothing from it.
+    its title says which. A service the file does not name gets nothing from it. The file's
+    documents come with a spec: without one they are left out, since they are read with it.
     """
     found = load_config(config)
     if found is None:
@@ -135,7 +136,8 @@ def _inputs(
     entry = found.services.get(service) if service else None
     if entry is None:
         return _Inputs(service, spec, docs, suite)
-    return _Inputs(service, spec or entry.spec, docs or entry.docs, suite or entry.suite)
+    spec = spec or entry.spec
+    return _Inputs(service, spec, docs or (entry.docs if spec else None), suite or entry.suite)
 
 
 @app.command()
@@ -240,9 +242,10 @@ def discover(
     """
     try:
         given = _inputs(config, service, spec=spec, docs=docs, suite=suite)
+        spec = _spec(given)
         if given.docs is None:
             raise ConfigError(f"name the design documents with --docs or in {CONFIG_NAME}")
-        model = run_ingest(_spec(given), given.docs)
+        model = run_ingest(spec, given.docs)
         service_id = resolve_service(model.title, given.service)
         suite_dir = given.suite or _default_suite(service_id)
         found = run_discovery(

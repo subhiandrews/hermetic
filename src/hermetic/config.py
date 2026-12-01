@@ -106,7 +106,9 @@ def _config(data: dict[str, object], path: Path) -> Config:
             raise ConfigError(f"{path}: services.{name} has an unknown key: {unknown[0]!r}")
         paths: dict[str, Path] = {}
         for key, value in entry.items():
-            if not isinstance(value, str) or not value or "\0" in value:
+            # A path ends up in other modules' messages ("cannot read spec ..."), so it must be
+            # one a terminal can show as it is. That also rules out a NUL.
+            if not isinstance(value, str) or not value or not value.isprintable():
                 raise ConfigError(f"{path}: services.{name}.{key} must be a path")
             paths[key] = path.parent / value  # an absolute value stays as it is
         found[name] = ServiceConfig(**paths)
