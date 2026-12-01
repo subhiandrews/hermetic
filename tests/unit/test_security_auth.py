@@ -21,7 +21,8 @@ from hermetic.generate.validate import validate_source
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.ingest.models import SecurityScheme
 from hermetic.provision.compose import ProvisionError
-from hermetic.security import SecurityTestError, sync
+from hermetic.provision.stubs import sample
+from hermetic.security import SecurityTestError, apply, sync
 from hermetic.security.auth import (
     JUNK,
     MARKER,
@@ -154,7 +155,6 @@ def test_the_view_of_a_schema_follows_items_and_combinators_and_keeps_scalars() 
         "oneOf": [{"type": "array", "items": {"type": "object", "properties": {"b": {}}}}],
         "anyOf": "not a list",
         "type": "string",
-        "example": "an example standing for the properties",
         "required": "not a list",
         "properties": {"c": {"type": "string"}},
     }
@@ -166,8 +166,6 @@ def test_the_view_of_a_schema_follows_items_and_combinators_and_keeps_scalars() 
     assert view["allOf"][0]["properties"] == {"a": {"example": 5}}
     assert view["oneOf"][0]["items"]["properties"] == {}
     assert view["properties"] == {}  # `required` is no list, so nothing is required
-    assert "example" not in view  # it has properties, so an example would stand for them all
-    assert _for_request({"type": "string", "example": "x"}) == {"type": "string", "example": "x"}
     assert _for_request(True) is True
     deep: Any = {"type": "object"}
     for _ in range(12):
@@ -238,7 +236,7 @@ def test_a_protected_operation_gets_a_probe_with_no_credential_and_one_per_schem
     )
     source = render(model.operations[0], model)
     assert source is not None and source.startswith(MARKER + "\n")
-    validate_source(source, "getThing")  # the allowlist is the gate for every file
+    validate_source(source, "getThing")  # what it writes passes the generator's own rules
     tree = ast.parse(source)
     tests = sorted(
         node.name
@@ -272,7 +270,7 @@ def test_an_operation_whose_probe_cannot_be_built_or_is_too_large_gets_nothing(
 ) -> None:
     form: dict[str, Any] = {"multipart/form-data": {"schema": {}}}
     upload = secured("upload", requestBody={"required": True, "content": form})
-    huge = {"type": "string", "example": "x" * MAX_SOURCE_CHARS}
+    huge = {"type": "string", "enum": ["x" * MAX_SOURCE_CHARS]}  # an enum value must be kept
     content = {"application/json": {"schema": huge}}
     big = secured("big", requestBody={"required": True, "content": content})
     model = model_of(tmp_path, {"/a": {"post": upload}, "/b": {"post": big}})
@@ -535,3 +533,108 @@ def test_a_junk_cookie_is_added_to_the_cookies_the_operation_needs(
     assert [r.status for r in execute_suite(suite, service)] == ["passed", "passed"]
     cookies = [h.get("Cookie") for path, h in _Service.seen if path == "/things"]
     assert cookies == ["tenant=string", f"tenant=string; sid={JUNK}"]
+
+
+# --- the second review ------------------------------------------------------------------
+
+
+def test_no_example_or_default_reaches_the_target_at_any_depth() -> None:
+    schema = {
+        "type": "object",
+        "example": {"id": 42},
+        "required": ["example", "nested", "list", "either", "both"],
+        "properties": {
+            "example": {"type": "string", "default": "real"},  # a property called `example`
+            "nested": {"allOf": [{"type": "integer", "example": 42, "default": 7}]},
+            "list": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "examples": ["a"]},
+            },
+            "either": {"oneOf": [{"type": "integer", "example": 9}], "anyOf": "not a list"},
+            "both": {"anyOf": [{"type": "boolean", "default": False}]},
+        },
+    }
+    clean = _without_examples(schema)
+    assert "example" not in clean
+    assert "example" in clean["properties"]  # the property is kept; its default is not
+    assert "default" not in clean["properties"]["example"]
+    assert clean["properties"]["nested"]["allOf"] == [{"type": "integer"}]
+    assert clean["properties"]["list"]["items"] == {"type": "string"}
+    assert sample(clean) == {
+        "example": "string",
+        "nested": 0,
+        "list": ["string"],
+        "either": 0,
+        "both": True,
+    }
+    deep: Any = {"type": "string", "example": "real"}
+    for _ in range(12):
+        deep = {"type": "object", "properties": {"n": deep}}
+    assert isinstance(_without_examples(deep), dict)  # too deep to follow: kept as it is
+
+
+def test_probes_send_no_spec_example_in_a_path_query_header_cookie_or_body(
+    tmp_path: Path,
+) -> None:
+    real = {"type": "integer", "example": 42}
+    op = secured(
+        "getThing",
+        parameters=[
+            param("id", "path", {"allOf": [real]}),
+            param("q", "query", real),
+            param("X-Id", "header", real),
+            param("sid", "cookie", real),
+        ],
+        requestBody={
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["owner"],
+                        "properties": {"owner": {"type": "string", "example": "alice"}},
+                    }
+                }
+            },
+        },
+    )
+    probe = probe_of(tmp_path, op, "/things/{id}")
+    assert probe is not None
+    assert (probe.path, probe.params, probe.headers) == (
+        "/things/0",
+        {"q": 0},
+        {"X-Id": "0", "Cookie": "sid=0"},
+    )
+    assert probe.body == {"owner": "string"}
+
+
+def test_a_parameter_that_carries_the_credential_is_left_out_of_the_request(
+    tmp_path: Path,
+) -> None:
+    schemes = {"key": {"type": "apiKey", "name": "X-API-Key", "in": "header"}}
+    op = operation(
+        "getThing",
+        security=[{"key": []}],
+        parameters=[
+            param("x-api-key", "header", {"type": "string"}),  # the scheme's key, in another case
+            param("Authorization", "header", {"type": "string"}),
+            param("X-Tenant", "header", {"type": "string"}),
+        ],
+    )
+    model = model_of(tmp_path, {"/things": {"get": op}}, schemes)
+    source = render(model.operations[0], model)
+    assert source is not None and "HEADERS = {'X-Tenant': 'string'}" in source
+
+
+def test_a_file_that_vanishes_between_the_plan_and_the_write_is_not_an_error(
+    tmp_path: Path,
+) -> None:
+    suite = tmp_path / "suite"
+    both = model_of(tmp_path, {"/a": {"get": secured("a")}, "/b": {"get": secured("b")}})
+    sync(both, suite)
+    one = model_of(tmp_path, {"/a": {"get": secured("a")}})
+    decided = plan(one, suite)
+    assert decided.drops == [file_name(both.operations[1])]
+    (suite / decided.drops[0]).unlink()  # someone else removed it first
+    assert [c.kind for c in apply(decided, suite)] == ["dropped"]

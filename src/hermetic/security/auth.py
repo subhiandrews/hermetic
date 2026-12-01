@@ -60,8 +60,7 @@ def file_name(operation: Operation) -> str:
 
 
 def _for_request(schema: Any, depth: int = 0) -> Any:
-    """`schema` as a request sees it: required properties only, none read-only, and no example
-    standing in for a whole object or array (it may hold what a request must leave out)."""
+    """`schema` as a request sees it: required properties only, none read-only."""
     if not isinstance(schema, dict) or depth > 8:
         return schema
     view = dict(schema)
@@ -83,18 +82,30 @@ def _for_request(schema: Any, depth: int = 0) -> Any:
     for key in ("allOf", "oneOf", "anyOf"):
         if isinstance(schema.get(key), list):
             view[key] = [_for_request(part, depth + 1) for part in schema[key]]
-    if "properties" in schema or "items" in schema:
-        for key in ("example", "examples", "default"):
-            view.pop(key, None)
     return view
 
 
-def _without_examples(schema: Any) -> Any:
-    """A path value must name nothing real: a spec's example id often does, so it is left out
-    and the sampler's fixed sentinel (0, the all-zero UUID, "string") is used instead."""
-    if not isinstance(schema, dict):
+def _without_examples(schema: Any, depth: int = 0) -> Any:
+    """`schema` with every `example`, `examples` and `default` taken out, at every level.
+
+    A probe may be answered by a service that does not check credentials, so nothing it sends
+    may name a real resource, and a spec's example often does. The sampler's fixed values (0, the
+    all-zero UUID, "string") stand in. Only schema keywords are followed, so a property that is
+    itself called `example` is kept.
+    """
+    if not isinstance(schema, dict) or depth > 8:
         return schema
-    return {k: v for k, v in schema.items() if k not in ("example", "examples", "default")}
+    view = {k: v for k, v in schema.items() if k not in ("example", "examples", "default")}
+    if isinstance(view.get("properties"), dict):
+        view["properties"] = {
+            name: _without_examples(sub, depth + 1) for name, sub in view["properties"].items()
+        }
+    if "items" in view:
+        view["items"] = _without_examples(view["items"], depth + 1)
+    for key in ("allOf", "oneOf", "anyOf"):
+        if isinstance(view.get(key), list):
+            view[key] = [_without_examples(part, depth + 1) for part in view[key]]
+    return view
 
 
 def _text(value: Any) -> str:
@@ -116,12 +127,17 @@ def _json_body(operation: Operation) -> tuple[bool, Any]:
     for media_type, schema in body.content.items():
         kind = media_type.split(";")[0].strip().lower()
         if kind == "application/json" or kind.endswith("+json"):
-            return True, sample(_for_request(schema))
+            return True, sample(_without_examples(_for_request(schema)))
     return False, None
 
 
-def build_probe(operation: Operation) -> Probe | None:
-    """The request, valid but for its credential, or None when the spec does not allow one."""
+def build_probe(operation: Operation, credentials: frozenset[str] = frozenset()) -> Probe | None:
+    """The request, valid but for its credential, or None when the spec does not allow one.
+
+    `credentials` are the lower-case names that carry a credential (a scheme's key name, and
+    `authorization`): a parameter of that name is left out, or the request with none would carry
+    one after all.
+    """
     buildable, body = _json_body(operation)
     if not buildable:
         return None
@@ -139,7 +155,9 @@ def build_probe(operation: Operation) -> Probe | None:
     for parameter in operation.parameters:
         if not parameter.required or parameter.location == "path":
             continue
-        value = sample(_for_request(parameter.json_schema))
+        if parameter.name.lower() in credentials | {"authorization"}:
+            continue
+        value = sample(_without_examples(_for_request(parameter.json_schema)))
         if parameter.location == "query":
             params[parameter.name] = value
         elif parameter.location == "header":
@@ -183,13 +201,18 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
     """The module of probes for `operation`, or None when it needs none or none can be built."""
     if not operation.required_security():
         return None
+    names = list(dict.fromkeys(name for each in operation.security for name in each))
+    carriers = frozenset(
+        scheme.name.lower()
+        for name in names
+        if (scheme := model.security_schemes.get(name)) is not None and scheme.name
+    )
     try:
-        probe = build_probe(operation)
+        probe = build_probe(operation, carriers)
     except ProvisionError:  # a bound in the spec too large to sample: no probe for it
         return None
     if probe is None:
         return None
-    names = list(dict.fromkeys(name for each in operation.security for name in each))
     junk = [
         placed
         for name in names
@@ -287,7 +310,7 @@ def apply(decided: SecurityPlan, suite_dir: Path) -> list[SuiteChange]:
             SuiteChange(kind=kind, test_id=name, reason=_ADDED if current is None else _MODIFIED)
         )
     for name in decided.drops:
-        (suite_dir / name).unlink()
+        (suite_dir / name).unlink(missing_ok=True)
         changes.append(SuiteChange(kind="dropped", test_id=name, reason=_DROPPED))
     return changes
 
