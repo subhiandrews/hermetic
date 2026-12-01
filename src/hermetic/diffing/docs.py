@@ -36,8 +36,10 @@ def _path_pattern(path: str) -> re.Pattern[str] | None:
     if path.strip("/") == "":
         return None  # the root path is in every URL
     segments = [_SEGMENT if "{" in segment else re.escape(segment) for segment in path.split("/")]
-    # Not followed by more of a path: `/pet/9/uploadImage` names that path and not `/pet/{id}`.
-    return re.compile("/".join(segments) + rf"(?![{_WORD}])(?!/[{_WORD}])")
+    # Not followed by more of a path: `/pet/9/uploadImage` names that path and not `/pet/{id}`,
+    # `-` continues a segment (`/pet-store`), and so does a `.` with more after it (`/pet.json`),
+    # while a sentence ending in `/pet.` still names it.
+    return re.compile("/".join(segments) + rf"(?![{_WORD}\-])(?!\.[{_WORD}])(?!/[{_WORD}])")
 
 
 class DocsIndex:
