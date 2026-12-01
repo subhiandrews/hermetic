@@ -6,6 +6,7 @@ import base64
 import gzip
 import json
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -109,6 +110,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.send_header("Content-Length", "0")
             self.end_headers()
+        elif self.path == "/drop":  # what a crash looks like: the connection closes, unanswered
+            self.close_connection = True
+        elif self.path == "/slow":
+            time.sleep(1)
+            self._reply(200, {"ok": True})
         else:
             self._reply(200, {"ok": True})
 

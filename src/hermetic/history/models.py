@@ -10,6 +10,7 @@ from hermetic.service import DEFAULT_SERVICE, SERVICE_PATTERN
 from hermetic.usage import GenerationUsage
 
 TestStatus = Literal["passed", "failed", "error", "skipped"]
+NoResponse = Literal["dropped", "unreachable", "timeout", "other"]
 ChangeKind = Literal["added", "modified", "dropped"]
 RECENT_RUNS = 20  # how many of a service's newest runs its summary carries
 # How the id of a response field check's result starts; it is not a test, and sends nothing.
@@ -38,6 +39,12 @@ class Exchange(_Frozen):
     response_headers: dict[str, str]
     response_body: str | None
     duration_ms: float
+    # Why no response arrived, when none did: the connection was `dropped` before an answer
+    # (what a crash looks like), the target was `unreachable` (nothing accepted the
+    # connection), the request hit its `timeout`, or `other`. None with a response, and in
+    # older records.
+    no_response: NoResponse | None = None
+    sent_at: str | None = None  # when the request was sent (ISO 8601, UTC); older records: none
 
 
 class LogExcerpt(_Frozen):
@@ -68,6 +75,26 @@ class TestResult(_Frozen):
     finished_at: str | None = None
     # With `--logs`, what the service printed in that window; failed and error tests only.
     logs: list[LogExcerpt] = Field(default_factory=list)
+
+
+class Outage(_Frozen):
+    """A stretch of a run in which the target did not answer, and the request it began with.
+
+    The trace of a crash: what was being asked when the service went quiet, how far the
+    silence reached, and what the service printed around it.
+    """
+
+    test_id: str  # the test whose request was the first left without an answer
+    operation_id: str | None
+    request: Exchange  # that request: what was being done when the target went quiet
+    curl: str  # the same request, to try by hand
+    unanswered: int  # requests left without an answer, that one included
+    failed: int  # tests that failed or errored on a request left without an answer
+    failed_tests: list[str]  # their ids, the first MAX_OUTAGE_TESTS of them
+    started_at: str | None  # when that first request was sent
+    # When a request was next answered; None if none was before the run ended.
+    answered_again_at: str | None
+    logs: list[LogExcerpt] = Field(default_factory=list)  # with `--logs`: around the outage
 
 
 class SuiteChange(_Frozen):
@@ -118,6 +145,8 @@ class RunRecord(_Frozen):
     auth: list[AuthUse] = Field(default_factory=list)
     unauthenticated: bool = False  # the run was started with --no-auth
     generation: GenerationUsage | None = None  # None when no model call of the run was answered
+    # Times the target stopped answering during the run. Older records read as none.
+    outages: list[Outage] = Field(default_factory=list)
 
 
 class RunSummary(_Frozen):

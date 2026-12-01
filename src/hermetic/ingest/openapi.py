@@ -9,14 +9,14 @@ import math
 import re
 import stat
 from collections.abc import Hashable
+from itertools import islice
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import unquote
 
 import yaml
-from openapi_spec_validator import validate
 from openapi_spec_validator.exceptions import OpenAPISpecValidatorError
-from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
+from openapi_spec_validator.shortcuts import get_validator_cls
 from referencing.exceptions import Unresolvable
 from yaml.nodes import MappingNode
 
@@ -36,6 +36,7 @@ HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "tra
 # Node caps. A few KB of YAML can expand into billions of nodes (alias bombs, or schemas that
 # reference each other with fan-out), so every traversal that copies the document is bounded.
 MAX_SPEC_BYTES = 25_000_000  # the spec file; the read itself is capped at this size + 1 byte
+MAX_SPEC_PROBLEMS = 20  # validation errors listed for one document
 MAX_SPEC_NODES = 1_000_000  # the whole document, after YAML aliases are expanded
 MAX_EXPANDED_NODES = 500_000  # one path item, after its $refs are inlined
 MAX_TOTAL_EXPANDED_NODES = 2_000_000  # all path items together: bounds total memory
@@ -206,8 +207,9 @@ def _validate(spec: Json) -> None:
     _reject_external_refs(spec)
     foreign = _set_aside_foreign_patterns(spec)
     try:
-        validate(spec)
-    except (OpenAPIValidationError, OpenAPISpecValidatorError, Unresolvable, RecursionError) as exc:
+        # Every problem, not the first: a spec with three slips should take one pass to fix.
+        found = list(islice(get_validator_cls(spec)(spec).iter_errors(), MAX_SPEC_PROBLEMS + 1))
+    except (OpenAPISpecValidatorError, Unresolvable, RecursionError) as exc:
         raise IngestError(f"invalid OpenAPI document: {exc}") from exc
     except Exception as exc:
         # The validator is third-party code reading untrusted input and can fail on unusual
@@ -218,6 +220,20 @@ def _validate(spec: Json) -> None:
     finally:
         for node, pattern in foreign:
             node["pattern"] = pattern
+    if found:
+        raise IngestError(_problems(found))
+
+
+def _problems(found: list[Any]) -> str:
+    """One line for each validation error: where it is, then what the validator said."""
+    lines = [
+        f"{getattr(error, 'json_path', '$')}: {str(getattr(error, 'message', error))[:300]}"
+        for error in found[:MAX_SPEC_PROBLEMS]
+    ]
+    if len(lines) == 1:
+        return f"invalid OpenAPI document: {lines[0]}"
+    count = f"the first {MAX_SPEC_PROBLEMS}" if len(found) > MAX_SPEC_PROBLEMS else str(len(found))
+    return f"invalid OpenAPI document, {count} problems:\n" + "\n".join(f"- {x}" for x in lines)
 
 
 def _set_aside_foreign_patterns(spec: Json) -> list[tuple[dict[str, Any], str]]:

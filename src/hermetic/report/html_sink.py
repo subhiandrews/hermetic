@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from html import escape
 
-from hermetic.history.models import Exchange, LogExcerpt, RunRecord, TestResult, summarize
+from hermetic.history.models import Exchange, LogExcerpt, Outage, RunRecord, summarize
 from hermetic.report.auth_notice import auth_notice
+from hermetic.report.markdown import outage_summary
 from hermetic.report.sinks import SinkContext
 
 _STYLE = (
@@ -26,8 +27,25 @@ def _exchange(exchange: Exchange) -> str:
     )
 
 
-def _logs(result: TestResult, excerpt: LogExcerpt) -> str:
-    window = f"{result.started_at} to {result.finished_at}"
+def _outage(outage: Outage) -> str:
+    parts = [f"<h3>During {escape(outage.test_id)}</h3>"]
+    if outage.operation_id:
+        parts.append(f"<p>Operation: {escape(outage.operation_id)}</p>")
+    parts.append(f"<p>{escape(outage_summary(outage))}</p>")
+    parts.append(f"<p>The request:</p><pre>{escape(outage.curl)}</pre>")
+    if outage.failed_tests:
+        more = outage.failed - len(outage.failed_tests)
+        items = [f"<li>{escape(test_id)}</li>" for test_id in outage.failed_tests]
+        items += [f"<li>and {more} more</li>"] if more else []
+        parts.append(
+            f"<p>Tests that failed on a request left unanswered:</p><ul>{''.join(items)}</ul>"
+        )
+    window = f"{outage.started_at} to {outage.answered_again_at or 'the end of the run'}"
+    parts += [_logs(excerpt, window) for excerpt in outage.logs]
+    return "".join(parts)
+
+
+def _logs(excerpt: LogExcerpt, window: str) -> str:
     head = f"<p>Service logs ({escape(excerpt.source)}, {escape(window)}):</p>"
     if excerpt.error:
         body = f"<p>Not read: {escape(excerpt.error)}</p>"
@@ -52,6 +70,9 @@ def render_html(record: RunRecord) -> str:
     notice = auth_notice(record)
     if notice:
         parts.append(f"<p><strong>Auth:</strong> {escape(notice)}</p>")
+    if record.outages:
+        parts.append("<h2>The service stopped answering</h2>")
+        parts += [_outage(outage) for outage in record.outages]
     broken = [r for r in record.results if r.status in ("failed", "error")]
     if broken:
         parts.append("<h2>Failures</h2>")
@@ -65,7 +86,8 @@ def render_html(record: RunRecord) -> str:
         if result.curl:
             parts.append(f"<p>Repro:</p><pre>{escape(result.curl)}</pre>")
         parts += [_exchange(e) for e in result.exchanges[-1:]]
-        parts += [_logs(result, excerpt) for excerpt in result.logs]
+        window = f"{result.started_at} to {result.finished_at}"
+        parts += [_logs(excerpt, window) for excerpt in result.logs]
     warned = [r for r in record.results if r.warnings]
     if warned:
         parts.append("<h2>Warnings</h2>")

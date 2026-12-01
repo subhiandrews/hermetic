@@ -77,7 +77,7 @@ def attach_logs(
                     again = "this source failed for an earlier test and was not asked again"
                     excerpts.append(LogExcerpt(source=label, text="", error=again))
                     continue
-                excerpt = _excerpt(label, source, since, until, secrets)
+                excerpt = read_excerpt(label, source, since, until, secrets)
                 if excerpt.error is not None:
                     unreadable.add(label)
                 kept += len(excerpt.text.encode("utf-8"))
@@ -95,7 +95,7 @@ def _shown(line: str) -> str:
     return "\t".join(printable(part) for part in line.split("\t"))
 
 
-def _excerpt(
+def read_excerpt(
     label: str, source: LogSource, since: datetime, until: datetime, secrets: set[str]
 ) -> LogExcerpt:
     try:
