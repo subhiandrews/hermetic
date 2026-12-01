@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -222,6 +223,8 @@ class HermeticPlugin:
         self._recordings: dict[str, _Recording] = {}
         self._operations: dict[str, str] = {}
         self._durations: dict[str, float] = {}
+        self._started: dict[str, float] = {}  # nodeid -> when its first phase began
+        self._finished: dict[str, float] = {}  # nodeid -> when its latest phase ended
         self.results: list[TestResult] = []
         self._position: dict[str, int] = {}  # nodeid -> index in results
         self.collection_failed = False
@@ -381,6 +384,13 @@ class HermeticPlugin:
             if marker is not None and marker.args:
                 self._operations[item.nodeid] = str(marker.args[0])
 
+    def known_secrets(self) -> set[str]:
+        """Every credential the run was given or saw, in any test."""
+        known = url_secrets(self._target) | self._auth.all_secrets()
+        for recording in self._recordings.values():
+            known |= recording.known()
+        return known
+
     def check_results(self) -> list[TestResult]:
         """The response check's results, with every credential the run has seen masked.
 
@@ -389,9 +399,7 @@ class HermeticPlugin:
         """
         if self._responses is None:
             return []
-        known = url_secrets(self._target) | self._auth.all_secrets()
-        for recording in self._recordings.values():
-            known |= recording.known()
+        known = self.known_secrets()
         return [
             result.model_copy(
                 update={
@@ -407,6 +415,8 @@ class HermeticPlugin:
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         nodeid = report.nodeid
         self._durations[nodeid] = self._durations.get(nodeid, 0.0) + report.duration * 1000
+        self._started.setdefault(nodeid, report.start)
+        self._finished[nodeid] = report.stop
         status = _status_of(report)
         if status is None:
             return
@@ -418,7 +428,7 @@ class HermeticPlugin:
             if existing.status == "failed":  # keep the assertion text, add the teardown error
                 teardown = f"{existing.message}\n\nteardown error: {teardown}"[:MAX_MESSAGE_CHARS]
             if existing.status != "error":  # an earlier setup error keeps its own message
-                self._replace(position, status="error", message=teardown)
+                self._replace(position, status="error", message=teardown, finished=report.stop)
             return
         self._position[nodeid] = len(self.results)
         self.results.append(self._result(nodeid, status, self._masked(nodeid, report)))
@@ -461,9 +471,13 @@ class HermeticPlugin:
             message=message,
             exchanges=exchanges,
             curl=_repro(status, exchanges),
+            started_at=_instant(self._started[nodeid]),
+            finished_at=_instant(self._finished[nodeid]),
         )
 
-    def _replace(self, index: int, *, status: TestStatus, message: str | None) -> None:
+    def _replace(
+        self, index: int, *, status: TestStatus, message: str | None, finished: float
+    ) -> None:
         old = self.results[index]
         self.results[index] = old.model_copy(
             update={
@@ -471,8 +485,14 @@ class HermeticPlugin:
                 "message": message,
                 "duration_ms": self._durations.get(old.test_id, old.duration_ms),
                 "curl": _repro(status, old.exchanges),
+                "finished_at": _instant(finished),
             }
         )
+
+
+def _instant(seconds: float) -> str:
+    """A pytest report's time (seconds since the epoch) as ISO 8601, UTC."""
+    return datetime.fromtimestamp(seconds, UTC).isoformat()
 
 
 def _status_of(report: pytest.TestReport) -> TestStatus | None:

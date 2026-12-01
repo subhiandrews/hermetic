@@ -6,7 +6,7 @@ import re
 
 import typer
 
-from hermetic.history.models import RunRecord, summarize
+from hermetic.history.models import RunRecord, TestResult, summarize
 from hermetic.report.auth_notice import auth_notice
 from hermetic.report.sinks import SinkContext
 
@@ -28,6 +28,11 @@ def _escape(text: str) -> str:
     """Escape Markdown syntax in recorded text, so an id or reason cannot render as a link or
     an image. Text is kept on one line."""
     return _MARKDOWN_SPECIAL.sub(r"\\\1", " ".join(text.split()))
+
+
+def _window(result: TestResult) -> str:
+    """When the test ran, for the heading of its logs: the times to search any other log for."""
+    return f"{result.started_at} to {result.finished_at}"
 
 
 def render_markdown(record: RunRecord) -> str:
@@ -59,6 +64,16 @@ def render_markdown(record: RunRecord) -> str:
                 lines += ["", _fence(result.message)]
             if result.curl:
                 lines += ["", "Repro:", "", _fence(result.curl)]
+            for excerpt in result.logs:
+                lines += ["", f"Service logs ({_escape(excerpt.source)}, {_window(result)}):"]
+                if excerpt.error:
+                    lines += ["", f"Could not be read: {_escape(excerpt.error)}"]
+                elif excerpt.text:
+                    lines += ["", _fence(excerpt.text)]
+                else:
+                    lines += ["", "Nothing was printed in that time."]
+                if excerpt.truncated:
+                    lines += ["", "Earlier lines were left out."]
     warned = [r for r in record.results if r.warnings]
     if warned:
         lines += ["", "## Warnings"]

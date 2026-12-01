@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-from hermetic.history.models import Exchange, RunRecord, summarize
+from hermetic.history.models import Exchange, LogExcerpt, RunRecord, TestResult, summarize
 from hermetic.report.auth_notice import auth_notice
 from hermetic.report.sinks import SinkContext
 
@@ -24,6 +24,19 @@ def _exchange(exchange: Exchange) -> str:
         f"{escape(who)}</p>"
         f"<pre>{escape(body)}</pre>"
     )
+
+
+def _logs(result: TestResult, excerpt: LogExcerpt) -> str:
+    window = f"{result.started_at} to {result.finished_at}"
+    head = f"<p>Service logs ({escape(excerpt.source)}, {escape(window)}):</p>"
+    if excerpt.error:
+        body = f"<p>Could not be read: {escape(excerpt.error)}</p>"
+    elif excerpt.text:
+        body = f"<pre>{escape(excerpt.text)}</pre>"
+    else:
+        body = "<p>Nothing was printed in that time.</p>"
+    cut = "<p>Earlier lines were left out.</p>" if excerpt.truncated else ""
+    return head + body + cut
 
 
 def render_html(record: RunRecord) -> str:
@@ -52,6 +65,7 @@ def render_html(record: RunRecord) -> str:
         if result.curl:
             parts.append(f"<p>Repro:</p><pre>{escape(result.curl)}</pre>")
         parts += [_exchange(e) for e in result.exchanges[-1:]]
+        parts += [_logs(result, excerpt) for excerpt in result.logs]
     warned = [r for r in record.results if r.warnings]
     if warned:
         parts.append("<h2>Warnings</h2>")
