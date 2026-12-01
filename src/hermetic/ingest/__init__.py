@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -16,15 +17,21 @@ from hermetic.ingest.openapi import (
     validate_spec,
     validate_swagger2,
 )
+from hermetic.ingest.repair import repair
 from hermetic.ingest.swagger2 import upgrade
+from hermetic.text import printable
 
 __all__ = ["IngestError", "ServiceModel", "ingest"]
+
+_logger = logging.getLogger("hermetic.ingest")
 
 
 def ingest(spec_path: Path, docs_dir: Path | None = None) -> ServiceModel:
     """Build a ServiceModel from an OpenAPI 3.x or Swagger 2.0 file and an optional docs
     directory (a 2.0 file is converted first; see docs/architecture.md)."""
     spec = load_spec_file(spec_path)
+    for note in repair(spec):  # said, not silent: the spec was read as other than written
+        _logger.warning("spec: %s", printable(note))
     if "swagger" in spec:
         validate_swagger2(spec)
         try:

@@ -12,9 +12,11 @@ import pytest
 
 from hermetic.execute.auth import Auth
 from hermetic.execute.mocks import MockError, check_mock, reset_all
+from hermetic.execute.outage import attach_outage_logs, find_outages
 from hermetic.execute.plugin import HermeticPlugin, OriginError
-from hermetic.history.models import TestResult
+from hermetic.history.models import Outage, TestResult
 from hermetic.logs import LogSource, attach_logs
+from hermetic.logs.attach import LogBudget
 from hermetic.redact import redact_url
 from hermetic.security.response import ResponseCheck
 
@@ -34,6 +36,7 @@ def execute_suite(
     auth: Auth | None = None,
     responses: ResponseCheck | None = None,
     logs: Mapping[str, LogSource] | None = None,
+    outages: list[Outage] | None = None,
 ) -> list[TestResult]:
     """Run the pytest suite at `suite` against `target` and return one result per test.
 
@@ -44,7 +47,9 @@ def execute_suite(
     test reaches a mock. With `responses`, the responses the tests receive are checked against
     the spec, and that check's results follow the tests'. With `logs` (a label for each source),
     a failed or errored test carries what each source printed while it ran; a source that cannot
-    be read is noted on the test and never fails the run. Failing tests are results, not errors;
+    be read is noted on the test and never fails the run. A list given as `outages` is filled
+    with the times the target stopped answering during the run, each with the request it began
+    with and, with `logs`, what was printed around it. Failing tests are results, not errors;
     ExecuteError means the run itself broke (bad path, no tests, internal pytest error, a mock
     name or URL that is unusable).
     """
@@ -87,7 +92,12 @@ def execute_suite(
     results = [*plugin.results, *plugin.check_results()]
     # After the tests: output the service flushed late has arrived, and every credential a
     # test learned is known, so it is masked in a log line too.
-    return attach_logs(results, logs or {}, plugin.known_secrets())
+    secrets = plugin.known_secrets()
+    budget = LogBudget()  # one for the run: the outages are read first, then the failing tests
+    if outages is not None:
+        found = find_outages(results)
+        outages.extend(attach_outage_logs(found, results, logs or {}, secrets, budget))
+    return attach_logs(results, logs or {}, secrets, budget)
 
 
 # A server path made of plain segments. The spec is untrusted and the path goes into every

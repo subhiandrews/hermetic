@@ -248,6 +248,41 @@ function logsView(excerpt) {
   return view;
 }
 
+// A stretch of the run in which the service did not answer: what was asked when it went quiet,
+// how far the silence reached, and what the service printed around it.
+function outageView(outage) {
+  const how =
+    outage.request.no_response === "dropped"
+      ? "the connection was dropped before an answer"
+      : "nothing accepted the connection";
+  const after = outage.unanswered - 1;
+  const parts = [`${outage.request.method} ${outage.request.url} got no answer: ${how}.`];
+  if (after > 0) parts.push(`The ${after} request(s) after it got no answer either.`);
+  if (outage.failed > 0) parts.push(`${outage.failed} test(s) failed on a request left unanswered.`);
+  parts.push(
+    outage.answered_again_at
+      ? `The service answered again at ${formatTime(outage.answered_again_at)}.`
+      : "The service did not answer again before the run ended.",
+  );
+  const view = el(
+    "div",
+    { class: "detail" },
+    el("h3", {}, `During ${outage.test_id}`),
+    outage.operation_id ? el("p", { class: "op" }, outage.operation_id) : null,
+    el("p", {}, parts.join(" ")),
+    el("h3", {}, "The request"),
+    pre(outage.curl),
+    copyButton(outage.curl),
+  );
+  if (outage.failed_tests.length > 0) {
+    const more = outage.failed - outage.failed_tests.length;
+    const names = more > 0 ? [...outage.failed_tests, `and ${more} more`] : outage.failed_tests;
+    view.append(el("h3", {}, "Tests that failed on a request left unanswered"), pre(names.join("\n")));
+  }
+  view.append(...outage.logs.map(logsView));
+  return view;
+}
+
 function resultRow(result) {
   const warnings = result.warnings ?? []; // a server older than the page sends none
   const summary = el(
@@ -303,7 +338,8 @@ function panelFor(tab, items) {
 }
 
 function renderRun(run) {
-  const failing = run.results.filter((r) => r.status === "failed" || r.status === "error");
+  const outages = run.outages ?? [];
+  const failing =run.results.filter((r) => r.status === "failed" || r.status === "error");
   const items = {
     failed: failing,
     added: run.changes.filter((c) => c.kind === "added"),
@@ -352,6 +388,10 @@ function renderRun(run) {
     el("p", {}, el("a", { href: serviceLink(run.service) }, `← ${run.service} runs`)),
     el("h1", {}, run.run_id),
     meta,
+    // Before the tabs: it explains a run of failures that no single one explains. A server
+    // older than the page sends none.
+    outages.length > 0 ? el("h2", {}, "The service stopped answering") : null,
+    outages.map(outageView),
     tablist,
     panel,
   );

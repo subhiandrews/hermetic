@@ -468,7 +468,7 @@ def test_external_refs_are_rejected_before_the_validator_runs(
     def must_not_run(spec: Any) -> None:
         raise AssertionError("the validator would have resolved the reference")
 
-    monkeypatch.setattr(openapi_module, "validate", must_not_run)
+    monkeypatch.setattr(openapi_module, "get_validator_cls", must_not_run)
     schema = {"allOf": [{"$ref": ref}]}  # nested inside a list
     content = {"application/json": {"schema": schema}}
     spec = make_spec(
@@ -492,7 +492,7 @@ def test_validator_recursion_error_is_a_clean_error(monkeypatch: pytest.MonkeyPa
     def too_deep(spec: Any) -> None:
         raise RecursionError
 
-    monkeypatch.setattr(openapi_module, "validate", too_deep)
+    monkeypatch.setattr(openapi_module, "get_validator_cls", too_deep)
     with pytest.raises(IngestError, match="invalid OpenAPI document"):
         validate_spec(make_spec({}))
 

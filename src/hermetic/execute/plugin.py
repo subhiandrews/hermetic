@@ -14,7 +14,7 @@ import pytest
 
 from hermetic.execute.auth import NO_PROXY, Auth, AuthError
 from hermetic.execute.mocks import Declared, MockControl, Mocks
-from hermetic.history.models import Exchange, TestResult, TestStatus
+from hermetic.history.models import Exchange, NoResponse, TestResult, TestStatus
 from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (
@@ -101,11 +101,38 @@ class _Recording:
             response_headers={},
             response_body=None,
             duration_ms=0.0,
+            sent_at=datetime.now(UTC).isoformat(),
         )
         with self._lock:
             # The response hook finds its exchange through the request, not by position.
             request.extensions["hermetic_index"] = len(self.exchanges)
             self.exchanges.append(exchange)
+
+    def on_no_response(self, request: httpx.Request, error: httpx.TransportError) -> None:
+        """Note on a request's exchange why it got no response, and how long that took.
+
+        The kind is what tells a crash (`dropped`) and a service that is down (`unreachable`)
+        from one that is slow (`timeout`). The error's own text is not kept: pytest's failure
+        text has it.
+        """
+        index = request.extensions.get("hermetic_index")
+        if index is None:  # refused before it was recorded, so there is nothing to note it on
+            return
+        kind: NoResponse = "other"
+        if isinstance(error, httpx.TimeoutException):
+            kind = "timeout"
+        elif isinstance(error, httpx.ConnectError):
+            kind = "unreachable"
+        elif isinstance(error, httpx.RemoteProtocolError | httpx.NetworkError):
+            kind = "dropped"
+        elapsed = (time.perf_counter() - request.extensions["hermetic_started"]) * 1000
+        with self._lock:
+            # A connection cut while a body was being read fails the request too, but a
+            # status had arrived: the target answered, so that is not a missing response.
+            if self.exchanges[index].status_code is None:
+                self.exchanges[index] = self.exchanges[index].model_copy(
+                    update={"no_response": kind, "duration_ms": elapsed}
+                )
 
     def _learn(self, values: set[str]) -> None:
         with self._lock:
@@ -198,6 +225,25 @@ class _Recording:
             self._responses.observe(operation, response.status_code, content_type, content)
 
 
+class _Client(httpx.Client):
+    """An httpx client that tells the recording when a request got no response.
+
+    httpx has hooks for a request and for a response, but none for the request that never got
+    one, and that is the one a crash leaves behind.
+    """
+
+    def __init__(self, recording: _Recording, **options: Any) -> None:
+        super().__init__(**options)
+        self._recording = recording
+
+    def send(self, request: httpx.Request, **options: Any) -> httpx.Response:
+        try:
+            return super().send(request, **options)
+        except httpx.TransportError as error:
+            self._recording.on_no_response(request, error)
+            raise
+
+
 class HermeticPlugin:
     """Gives tests an `hermetic_client` fixture and turns pytest reports into TestResults."""
 
@@ -270,7 +316,8 @@ class HermeticPlugin:
         # The recording may be older than a token this client just fetched: hide it now, not
         # only once a request carries it, so a failure that quotes it is masked too.
         recording.learn(self._auth.all_secrets())
-        return httpx.Client(
+        return _Client(
+            recording,
             base_url=self._target,
             timeout=self._timeout,
             follow_redirects=False,

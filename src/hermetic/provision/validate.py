@@ -21,6 +21,7 @@ import yaml
 
 from hermetic.discover.models import MAX_DEPENDENCIES, NAME_PATTERN
 from hermetic.provision.images import APPROVED_IMAGES
+from hermetic.text import printable as printable  # kept here for those who import it from here
 
 MAX_COMPOSE_BYTES = 262_144
 ALLOWED_TOP_LEVEL = frozenset({"name", "services"})
@@ -55,12 +56,6 @@ _MEM = re.compile(r"([1-9]\d{0,5})([mg])")  # a limit of 0 means no limit to Doc
 _TMPFS = re.compile(r"/[A-Za-z0-9_./-]*")
 _HEALTH_KEYS = frozenset({"test", "interval", "timeout", "retries", "start_period"})
 _DEPENDS_CONDITIONS = frozenset({"service_started", "service_healthy"})
-
-
-def printable(text: str) -> str:
-    return "".join(
-        c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text
-    )
 
 
 class ComposeError(Exception):

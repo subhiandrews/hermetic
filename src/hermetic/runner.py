@@ -11,6 +11,7 @@ from hermetic import __version__
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth
 from hermetic.history import GenerationUsage, RunRecord, RunStore, RunStoreError, SuiteChange
+from hermetic.history.models import Outage
 from hermetic.ingest import ServiceModel
 from hermetic.logs import LogSource
 from hermetic.redact import redact_url
@@ -51,8 +52,16 @@ def run_suite(
     """
     started = datetime.now(UTC)
     responses = ResponseCheck(model, target) if model and check_responses else None
+    outages: list[Outage] = []
     results = execute_suite(
-        suite, target, timeout=timeout, mocks=mocks, auth=auth, responses=responses, logs=logs
+        suite,
+        target,
+        timeout=timeout,
+        mocks=mocks,
+        auth=auth,
+        responses=responses,
+        logs=logs,
+        outages=outages,
     )
     finished = datetime.now(UTC)
     record = RunRecord(
@@ -70,6 +79,7 @@ def run_suite(
         auth=auth.recorded_uses() if auth else [],
         unauthenticated=unauthenticated,
         generation=generation,
+        outages=outages,
     )
     try:
         store.save(record)

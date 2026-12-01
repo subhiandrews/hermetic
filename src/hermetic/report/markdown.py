@@ -6,7 +6,7 @@ import re
 
 import typer
 
-from hermetic.history.models import RunRecord, TestResult, summarize
+from hermetic.history.models import LogExcerpt, Outage, RunRecord, TestResult, summarize
 from hermetic.report.auth_notice import auth_notice
 from hermetic.report.sinks import SinkContext
 
@@ -35,6 +35,57 @@ def _window(result: TestResult) -> str:
     return f"{result.started_at} to {result.finished_at}"
 
 
+def _logs(excerpt: LogExcerpt, window: str) -> list[str]:
+    lines = ["", f"Service logs ({_escape(excerpt.source)}, {window}):"]
+    if excerpt.error:
+        lines += ["", f"Not read: {_escape(excerpt.error)}"]
+    elif excerpt.text:
+        lines += ["", _fence(excerpt.text)]
+    else:
+        lines += ["", "Nothing was printed in that time."]
+    if excerpt.truncated:
+        lines += ["", "Earlier lines were left out."]
+    return lines
+
+
+def outage_summary(outage: Outage) -> str:
+    """One sentence on an outage: what was asked, how far the silence reached, how it ended."""
+    how = (
+        "the connection was dropped before an answer"
+        if outage.request.no_response == "dropped"
+        else "nothing accepted the connection"
+    )
+    after = outage.unanswered - 1
+    reach = f" The {after} request(s) after it got no answer either." if after else ""
+    failed = (
+        f" {outage.failed} test(s) failed on a request left unanswered." if outage.failed else ""
+    )
+    end = (
+        f" The service answered again at {outage.answered_again_at}."
+        if outage.answered_again_at
+        else " The service did not answer again before the run ended."
+    )
+    return f"{outage.request.method} {outage.request.url} got no answer: {how}.{reach}{failed}{end}"
+
+
+def _outage(outage: Outage) -> list[str]:
+    lines = ["", f"### During {_escape(outage.test_id)}"]
+    if outage.operation_id:
+        lines.append(f"Operation: {_escape(outage.operation_id)}")
+    lines += ["", _escape(outage_summary(outage))]
+    lines += ["", "The request:", "", _fence(outage.curl)]
+    if outage.failed_tests:
+        more = outage.failed - len(outage.failed_tests)
+        lines += ["", "Tests that failed on a request left unanswered:", ""]
+        lines += [f"- {_escape(test_id)}" for test_id in outage.failed_tests]
+        if more:
+            lines.append(f"- and {more} more")
+    window = f"{outage.started_at} to {outage.answered_again_at or 'the end of the run'}"
+    for excerpt in outage.logs:
+        lines += _logs(excerpt, window)
+    return lines
+
+
 def render_markdown(record: RunRecord) -> str:
     summary = summarize(record)
     lines = [
@@ -53,6 +104,11 @@ def render_markdown(record: RunRecord) -> str:
     notice = auth_notice(record)
     if notice:
         lines += ["", f"**Auth:** {_escape(notice)}"]
+    if record.outages:
+        # Before the failures: it explains a run of them that no single one explains.
+        lines += ["", "## The service stopped answering"]
+        for outage in record.outages:
+            lines += _outage(outage)
     broken = [r for r in record.results if r.status in ("failed", "error")]
     if broken:
         lines += ["", "## Failures"]
@@ -65,15 +121,7 @@ def render_markdown(record: RunRecord) -> str:
             if result.curl:
                 lines += ["", "Repro:", "", _fence(result.curl)]
             for excerpt in result.logs:
-                lines += ["", f"Service logs ({_escape(excerpt.source)}, {_window(result)}):"]
-                if excerpt.error:
-                    lines += ["", f"Not read: {_escape(excerpt.error)}"]
-                elif excerpt.text:
-                    lines += ["", _fence(excerpt.text)]
-                else:
-                    lines += ["", "Nothing was printed in that time."]
-                if excerpt.truncated:
-                    lines += ["", "Earlier lines were left out."]
+                lines += _logs(excerpt, _window(result))
     warned = [r for r in record.results if r.warnings]
     if warned:
         lines += ["", "## Warnings"]
