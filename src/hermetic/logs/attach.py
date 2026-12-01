@@ -32,8 +32,9 @@ class LogBudget:
     """What one run has spent reading logs, shared by everything in the run that reads them.
 
     A source that could not be read is not asked again: one that hangs would otherwise hold
-    the end of the run for its whole timeout at every read. What is kept is counted, so the
-    excerpts on the outages and those on the failing tests stay within one total.
+    the end of the run for its whole timeout at every read. What is kept is counted: the
+    outages are read first, a few at most, and the failing tests then stop at the run's total
+    with what the outages took already in it.
     """
 
     unreadable: set[str] = field(default_factory=set)

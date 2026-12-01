@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from typing import Any
 
-_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+from hermetic.ingest.openapi import HTTP_METHODS
+
 _MAX_NAMED = 5  # operations named in one note; the rest are counted
 
 
@@ -46,7 +47,7 @@ def _operations(spec: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     for path, item in paths.items():
         if not isinstance(item, dict):
             continue
-        for method in _METHODS:
+        for method in HTTP_METHODS:
             operation = item.get(method)
             if isinstance(operation, dict):
                 found.append((f"{method.upper()} {path}", operation))
