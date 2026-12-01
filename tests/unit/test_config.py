@@ -386,7 +386,7 @@ def test_discover_asks_for_the_spec_before_the_documents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    write(tmp_path, 'version = 1\n[services.pets]\ndocs = "docs"\n')
-    result = runner.invoke(app, ["discover"])
+    write(tmp_path, 'version = 1\n[services.pets]\nsuite = "hermetic/pets"\n')
+    result = runner.invoke(app, ["discover"])  # neither is named anywhere
     assert result.exit_code == 2
     assert "give the spec" in result.output
