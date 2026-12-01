@@ -344,7 +344,7 @@ def test_ordinary_strings_marks_and_header_edits_are_accepted() -> None:
                 f"        assert False, {message}\n",
                 r"`assert False` fails without saying why: use pytest\.fail",
             )
-            for message in ("''", "None")
+            for message in ("''", "None", 'f""')
         ),
     ],
 )

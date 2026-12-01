@@ -85,7 +85,7 @@ def test_the_system_prompt_keeps_the_service_up_and_failures_explained() -> None
 
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("7", "cb25e3101f61"), (
+    assert (PROMPT_VERSION, digest) == ("7", "cffaaf6ca358"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )

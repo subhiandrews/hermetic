@@ -95,7 +95,8 @@ Rules for the module:
   crashes, stops, restarts, shuts down or disables the service, or makes it stop answering,
   send no request to it at all, with any method and as any identity: a refusal test would set
   it off too where the refusal is not enforced. Write exactly one test for it, decorated with
-  @pytest.mark.skip(reason="...") saying in a sentence why it is not called, and nothing else.
+  @pytest.mark.skip(reason="...") besides its operation mark, saying in a sentence why it is
+  not called, with no request in its body.
 - When an operation switches something for the whole service (makes every response an error,
   disables a feature, marks the service not ready) and the spec or docs give the operation
   that switches it back, a test that calls it switches it back in a `finally`, so a failure
