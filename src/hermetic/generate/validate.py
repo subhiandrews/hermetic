@@ -201,6 +201,21 @@ def validate_source(source: str, operation_id: str, identities: Collection[str] 
             raise SourceRejected(f"fixture `{node.arg}` is not allowed in a test")
         elif isinstance(node, ast.keyword) and (node.arg or "").startswith("_"):
             raise SourceRejected(f"keyword argument `{node.arg}` is not allowed in a test")
+        elif (
+            isinstance(node, ast.Assert)
+            # an empty message (`assert False, ""`, or `f""`) says no more than none
+            and (
+                node.msg is None
+                or (isinstance(node.msg, ast.Constant) and not node.msg.value)
+                or (isinstance(node.msg, ast.JoinedStr) and not node.msg.values)
+            )
+            and isinstance(node.test, ast.Constant)
+            and not node.test.value
+        ):  # `assert False` fails saying only that: the report could not tell anyone why
+            raise SourceRejected(
+                f"`assert {ast.unparse(node.test)}` fails without saying why: use "
+                'pytest.fail("<what was wrong>") or give the assert a message'
+            )
     _check_identities(tree, frozenset(identities))
     tests = [
         node

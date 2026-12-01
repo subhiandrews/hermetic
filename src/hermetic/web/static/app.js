@@ -277,6 +277,16 @@ function logsView(excerpt, owner) {
   return view;
 }
 
+// One request unanswered and the next one answered: the service did not stay down. The same
+// rule as `single_request` in report/markdown.py.
+function singleRequest(outage) {
+  return outage.unanswered === 1 && Boolean(outage.answered_again_at);
+}
+
+function outagesHeading(outages) {
+  return outages.length > 0 && outages.every(singleRequest) ? "A request got no answer" : "The service stopped answering";
+}
+
 // A stretch of the run in which the service did not answer: what was asked when it went quiet,
 // how far the silence reached, and what the service printed around it.
 function outageView(outage) {
@@ -285,14 +295,23 @@ function outageView(outage) {
       ? "the connection was dropped before an answer"
       : "nothing accepted the connection";
   const after = outage.unanswered - 1;
+  const single = singleRequest(outage);
   const parts = [`${outage.request.method} ${outage.request.url} got no answer: ${how}.`];
-  if (after > 0) parts.push(`The ${after} request(s) after it got no answer either.`);
-  if (outage.failed > 0) parts.push(`${outage.failed} test(s) failed on a request left unanswered.`);
-  parts.push(
-    outage.answered_again_at
-      ? `The service answered again at ${formatTime(outage.answered_again_at)}.`
-      : "The service did not answer again before the run ended.",
-  );
+  if (single) {
+    if (outage.failed > 0) parts.push("The test failed on it.");
+    parts.push(
+      `The next request was answered, at ${formatTime(outage.answered_again_at)}, ` +
+        "so the service did not stay down.",
+    );
+  } else {
+    if (after > 0) parts.push(`The ${after} request(s) after it got no answer either.`);
+    if (outage.failed > 0) parts.push(`${outage.failed} test(s) failed on a request left unanswered.`);
+    parts.push(
+      outage.answered_again_at
+        ? `The service answered again at ${formatTime(outage.answered_again_at)}.`
+        : "The service did not answer again before the run ended.",
+    );
+  }
   const view = el(
     "div",
     { class: "detail" },
@@ -303,7 +322,7 @@ function outageView(outage) {
     pre(outage.curl),
     copyButton(outage.curl),
   );
-  if (outage.failed_tests.length > 0) {
+  if (outage.failed_tests.length > 0 && !single) {
     const more = outage.failed - outage.failed_tests.length;
     const names = more > 0 ? [...outage.failed_tests, `and ${more} more`] : outage.failed_tests;
     view.append(el("h3", {}, "Tests that failed on a request left unanswered"), pre(names.join("\n")));
@@ -422,7 +441,7 @@ function renderRun(run) {
     meta,
     // Before the tabs: it explains a run of failures that no single one explains. A server
     // older than the page sends none.
-    outages.length > 0 ? el("h2", {}, "The service stopped answering") : null,
+    outages.length > 0 ? el("h2", {}, outagesHeading(outages)) : null,
     outages.map(outageView),
     tablist,
     panel,

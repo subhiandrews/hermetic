@@ -75,9 +75,17 @@ def test_the_system_prompt_forbids_destroying_the_identity_the_run_uses() -> Non
     assert "cover only its refusals and its validation errors" in SYSTEM_PROMPT
 
 
+def test_the_system_prompt_keeps_the_service_up_and_failures_explained() -> None:
+    assert "send no request to it at all, with any method" in SYSTEM_PROMPT
+    assert '@pytest.mark.skip(reason="...")' in SYSTEM_PROMPT
+    assert "switches it back in a `finally`" in SYSTEM_PROMPT
+    assert "never a bare assert False" in SYSTEM_PROMPT
+    assert "{key!r} is {value!r}" in SYSTEM_PROMPT  # the f-string's braces survive
+
+
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("6", "dc628e6dbc64"), (
+    assert (PROMPT_VERSION, digest) == ("7", "cffaaf6ca358"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )
