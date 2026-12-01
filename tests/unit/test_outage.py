@@ -26,7 +26,7 @@ from hermetic.logs import BUILTIN_LOG_SOURCES, LogLine, LogRead, LogSource, atta
 from hermetic.logs.attach import LogBudget
 from hermetic.net import origin_of
 from hermetic.report.html_sink import render_html
-from hermetic.report.markdown import render_markdown
+from hermetic.report.markdown import outages_heading, render_markdown
 from hermetic.web.app import STATIC_DIR
 from tests.factories import make_record
 
@@ -485,6 +485,10 @@ def test_html_tells_an_outage_escaped() -> None:
     assert "<p>The request:</p><pre>curl -sS -i -X GET" in page
     assert "<li>test_api.py::next</li>" in page
     assert "<pre>&lt;b&gt;panic&lt;/b&gt;: boom</pre>" in page and "<b>" not in page
+
+
+def test_no_outages_is_not_read_as_a_single_dropped_request() -> None:
+    assert outages_heading([]) == "The service stopped answering"
 
 
 def test_a_record_from_before_outages_existed_still_reads_and_reports() -> None:

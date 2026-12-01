@@ -58,7 +58,7 @@ def single_request(outage: Outage) -> bool:
 
 def outages_heading(outages: list[Outage]) -> str:
     """The heading over a run's outages: a stop only when one of them reached past a request."""
-    if all(single_request(outage) for outage in outages):
+    if outages and all(single_request(outage) for outage in outages):
         return "A request got no answer"
     return "The service stopped answering"
 
