@@ -256,6 +256,19 @@ def test_a_path_inside_a_url_is_a_mention(tmp_path: Path) -> None:
     assert url.hash_for("findPetsByTags") == bare.hash_for("findPetsByTags")  # not named
 
 
+def test_a_longer_segment_is_not_a_mention_but_the_end_of_a_sentence_is(tmp_path: Path) -> None:
+    ops = model_with(tmp_path).operations
+    bare = DocsIndex(ops, [])
+    for text in ("See /pet-store for the shop.", "Download /pet.json today.", "The /pet.v2 route."):
+        longer = DocsIndex(ops, [doc("a.md", text)])
+        assert longer.hash_for("addPet") != bare.hash_for("addPet")  # general: names no operation
+        assert longer.hash_for("findPetsByTags") != bare.hash_for("findPetsByTags")
+    for text in ("Create one with POST /pet.", "POST /pet, then read it.", "(see /pet)", "/pet:"):
+        names = DocsIndex(ops, [doc("a.md", text)])
+        assert names.hash_for("addPet") != bare.hash_for("addPet")
+        assert names.hash_for("findPetsByTags") == bare.hash_for("findPetsByTags")  # not general
+
+
 def test_a_path_with_adjacent_parameters_cannot_make_a_search_backtrack(tmp_path: Path) -> None:
     pattern = _path_pattern("/files/{a}{b}{c}{d}/{name}.{ext}")
     assert pattern is not None
