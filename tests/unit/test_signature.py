@@ -46,6 +46,14 @@ def test_an_exception_line_gives_its_name_without_package_or_message() -> None:
     assert sig(*PYTHON) == "RuntimeError"
     assert sig("java.lang.NullPointerException") == "NullPointerException"
     assert sig("Outer$InnerError: boom") == "Outer$InnerError"
+    assert sig("ERROR handled", "Exception: boom") == "Exception"  # `raise Exception(...)`
+    assert sig("builtins.Error") == "Error"
+
+
+def test_control_characters_a_json_line_decodes_stay_escaped() -> None:
+    line = json.dumps({"level": "error", "msg": "\x1b]0;owned\x07 \x1b[2J failed"})
+    found = sig(line)
+    assert found is not None and found.isprintable() and found.endswith("failed")
 
 
 def test_a_line_that_only_mentions_an_exception_is_not_one() -> None:

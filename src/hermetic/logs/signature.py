@@ -24,6 +24,7 @@ import re
 from collections.abc import Iterable
 
 from hermetic.history.models import LogExcerpt
+from hermetic.text import printable
 
 MAX_SIGNATURE_CHARS = 120
 MAX_LINE_CHARS = 4096  # longer lines are not parsed: a signature comes from a line, not a dump
@@ -31,7 +32,7 @@ MAX_LINE_CHARS = 4096  # longer lines are not parsed: a signature comes from a l
 _ERROR_LEVELS = frozenset({"error", "err", "fatal", "panic", "critical", "crit", "severe", "alert"})
 _WARN_LEVELS = frozenset({"warn", "warning"})
 
-_EXCEPTION = re.compile(r"^\s*(?:[A-Za-z_$][\w$]*\.)*([A-Z][\w$]*(?:Exception|Error))(?::|$)")
+_EXCEPTION = re.compile(r"^\s*(?:[A-Za-z_$][\w$]*\.)*((?:[A-Z][\w$]*)?(?:Exception|Error))(?::|$)")
 # An upper-case level word anywhere (`ERROR Foo - ...`, `[WARN] ...`), or any case after `level=`:
 # a lower-case `error` in running text is not a level.
 _PLAIN_LEVEL = re.compile(
@@ -58,7 +59,9 @@ def error_signature(excerpts: Iterable[LogExcerpt], test_id: str) -> str | None:
     for read in (_exception, _at_error_level, _at_warning_level):
         for line in lines:
             # A line that normalizes to nothing (`ERROR ...`) names no error: keep looking.
-            signature = normalize(found) if (found := read(line)) else ""
+            # printable again: a JSON line's escapes decode back to the control characters
+            # the excerpt had made harmless, and the signature is shown on terminals too.
+            signature = normalize(printable(found)) if (found := read(line)) else ""
             if signature:
                 return signature
     return None
