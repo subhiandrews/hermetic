@@ -105,14 +105,17 @@ def test_the_system_prompt_asks_for_tests_that_blame_the_service_only_when_it_is
     assert "put the status in its own\n  test function" in SYSTEM_PROMPT
     assert "assert only that the status is 2xx (any 2xx" in SYSTEM_PROMPT
     assert 'never repeats the status check beyond "is 2xx"' in SYSTEM_PROMPT
-    assert "resp.text[:200]" in SYSTEM_PROMPT
+    # The whole text goes in a message: Hermetic masks it and then shortens it, so a cut made in
+    # the test could leave half of a credential that no longer matches.
+    assert "resp.text, all of it: Hermetic masks credentials in a message" in SYSTEM_PROMPT
+    assert "resp.text[" not in SYSTEM_PROMPT
     assert "Never call .json() on a response whose body you have not checked" in SYSTEM_PROMPT
     assert "accepts any 2xx status the spec declares for\n  it" in SYSTEM_PROMPT
 
 
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("9", "86993a4a1aa4"), (
+    assert (PROMPT_VERSION, digest) == ("9", "6d69d9431f94"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )

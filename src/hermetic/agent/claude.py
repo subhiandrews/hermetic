@@ -120,17 +120,19 @@ Rules for the module:
   expected it to refuse, and a leftover would then collide with a later test.
 - When an operation's success response has a body shape to check, put the status in its own
   test function, asserting the exact declared success status with a message that includes
-  resp.text[:200]. The shape checks go in other test functions that make their own request
-  (still with values they created), assert only that the status is 2xx (any 2xx, message with
-  resp.text[:200]) and then check the body against the declared success schema. A shape test
+  resp.text, all of it: Hermetic masks credentials in a message and only then shortens it, so
+  a cut made in the test could leave half of one. The shape checks go in other test
+  functions that make their own request (still with values they created),
+  assert only that the status is 2xx (any 2xx, message with resp.text) and then check the
+  body against the declared success schema. A shape test
   never repeats the status check beyond "is 2xx", so a wrong success status fails once and
   does not hide the shape checks. This is for the success response, not for every error case.
 - Never call .json() on a response whose body you have not checked is JSON: a service may
   answer an error with plain text. Check the content type first, for example
-  assert resp.headers.get("content-type", "").startswith("application/json"), resp.text[:200]
-  or use a small helper in the module that fails with the status and resp.text[:200].
+  assert resp.headers.get("content-type", "").startswith("application/json"), resp.text
+  or use a small helper in the module that fails with the status and resp.text.
 - A setup request (a create that prepares state) accepts any 2xx status the spec declares for
-  it, not one exact status, and fails with the status and resp.text[:200] for anything else.
+  it, not one exact status, and fails with the status and resp.text for anything else.
 - Never read files, spawn processes or use the network except through the fixtures named here.
 - The tests run against a live service, as the identities the run was given, and the run cannot
   go on without them. Never delete, deactivate, lock out or change the password, email or role
