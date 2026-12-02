@@ -19,8 +19,12 @@ from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (
     MAX_BODY_CHARS,
+    MaskWith,
+    Secrets,
     capture_body,
+    mask_prose,
     mask_secrets,
+    mask_test_id,
     redact_body,
     redact_headers,
     redact_url,
@@ -110,7 +114,7 @@ class _Recording:
         self._lock = threading.Lock()  # a test may share the client across threads
         # Raw credential values seen, to mask failure text. The run's own credentials are known
         # before the first request, so a header the redactor does not recognise by name is masked.
-        self.secrets: set[str] = set(secrets)
+        self.secrets = Secrets(credentials=set(secrets))
 
     def on_request(self, request: httpx.Request) -> None:
         if origin_of(str(request.url)) not in self.allowed:
@@ -172,18 +176,18 @@ class _Recording:
                     update={"no_response": kind, "duration_ms": elapsed}
                 )
 
-    def _learn(self, values: set[str]) -> None:
+    def _learn(self, values: Secrets) -> None:
         with self._lock:
-            self.secrets |= values
+            self.secrets.update(values)
 
     def learn(self, values: frozenset[str]) -> None:
         """Add credentials the run has gained since this recording was made."""
-        self._learn(set(values))
+        self._learn(Secrets(credentials=set(values)))
 
-    def known(self) -> set[str]:
+    def known(self) -> Secrets:
         """A snapshot: another thread may add secrets while this one is masking."""
         with self._lock:
-            return set(self.secrets)
+            return self.secrets.copy()
 
     def final_exchanges(self) -> list[Exchange]:
         """The exchanges re-masked with every credential the test eventually saw.
@@ -399,11 +403,11 @@ class HermeticPlugin:
                 raise AuthError(f"identity {name}: {exc}") from exc
         recording = self._recordings.setdefault(
             request.node.nodeid,
-            _Recording(self._allowed, self._auth.all_secrets(), self._responses),
+            _Recording(self._allowed, frozenset(self.configured_secrets()), self._responses),
         )
         # The recording may be older than a token this client just fetched: hide it now, not
         # only once a request carries it, so a failure that quotes it is masked too.
-        recording.learn(self._auth.all_secrets())
+        recording.learn(frozenset(self.configured_secrets()))
         return _Client(
             recording,
             base_url=self._target,
@@ -414,7 +418,7 @@ class HermeticPlugin:
             # taking another route could be refused by a proxy and not by the target. The rest
             # of what the environment sets (a CA bundle, netrc) stays, which trust_env=False
             # would drop. Without a credential, a proxy that reaches the target works as before.
-            mounts=NO_PROXY if self._auth.all_secrets() else None,
+            mounts=NO_PROXY if self.configured_secrets() else None,
             # Identity keeps bodies readable and bounded, so credentials in them can be
             # collected and masked; a compressed body is never decoded by the hook. The run's
             # credentials ride on every request, and the origin check above keeps them from
@@ -523,11 +527,15 @@ class HermeticPlugin:
             if marker is not None and marker.args:
                 self._operations[item.nodeid] = str(marker.args[0])
 
-    def known_secrets(self) -> set[str]:
+    def configured_secrets(self) -> set[str]:
+        """The run's own credentials: those of `--target` and `--auth`, tokens received too."""
+        return url_secrets(self._target).everything() | self._auth.all_secrets()
+
+    def known_secrets(self) -> Secrets:
         """Every credential the run was given or saw, in any test."""
-        known = url_secrets(self._target) | self._auth.all_secrets()
+        known = Secrets(credentials=self.configured_secrets())
         for recording in self._recordings.values():
-            known |= recording.known()
+            known.update(recording.known())
         return known
 
     def check_results(self) -> list[TestResult]:
@@ -544,8 +552,8 @@ class HermeticPlugin:
                 update={
                     "message": None
                     if result.message is None
-                    else mask_secrets(result.message, known),
-                    "warnings": [mask_secrets(warning, known) for warning in result.warnings],
+                    else mask_prose(result.message, known),
+                    "warnings": [mask_prose(warning, known) for warning in result.warnings],
                 }
             )
             for result in self._responses.results()
@@ -589,9 +597,7 @@ class HermeticPlugin:
                     operation_id=None,
                     status="error",
                     duration_ms=0.0,
-                    message=_message_of(
-                        report, url_secrets(self._target) | self._auth.all_secrets()
-                    ),
+                    message=_message_of(report, self.configured_secrets()),
                     exchanges=[],
                     curl=None,
                 )
@@ -600,18 +606,19 @@ class HermeticPlugin:
     def _masked(self, nodeid: str, report: pytest.TestReport) -> str | None:
         """The report's message with any credential this test sent or received masked."""
         recording = self._recordings.get(nodeid)
-        return _message_of(
-            report, recording.known() if recording else set(self._auth.all_secrets())
-        )
+        return _message_of(report, recording.known() if recording else self.configured_secrets())
 
     def _result(self, nodeid: str, status: TestStatus, message: str | None) -> TestResult:
         recording = self._recordings.get(
-            nodeid, _Recording(self._allowed, self._auth.all_secrets())
+            nodeid, _Recording(self._allowed, frozenset(self.configured_secrets()))
         )
         exchanges = recording.final_exchanges()
         return TestResult(
-            # Parametrize ids are used verbatim, so one can carry a credential the test also sent.
-            test_id=mask_secrets(nodeid, recording.known()),
+            # pytest puts a parametrize value in the id verbatim, so one can carry a credential
+            # the test also sent (read from the environment, say), in a header or a body field.
+            test_id=mask_test_id(
+                nodeid, recording.known() | Secrets(credentials=set(self.configured_secrets()))
+            ),
             operation_id=self._operations.get(nodeid),
             status=status,
             duration_ms=self._durations.get(nodeid, 0.0),
@@ -668,7 +675,7 @@ def _status_of(report: pytest.TestReport) -> TestStatus | None:
 
 
 def _message_of(
-    report: pytest.TestReport | pytest.CollectReport, secrets: set[str] | None = None
+    report: pytest.TestReport | pytest.CollectReport, secrets: MaskWith | None = None
 ) -> str | None:
     """Failure text for a failed report, the reason for a skipped one, else None."""
     longrepr: Any = report.longrepr
@@ -682,7 +689,7 @@ def _message_of(
     if text is None:
         return None
     # Mask before cutting: a credential that straddles the cut would no longer match.
-    return mask_secrets(text, secrets or set())[:MAX_MESSAGE_CHARS]
+    return mask_prose(text, secrets or set())[:MAX_MESSAGE_CHARS]
 
 
 def _repro(status: TestStatus, exchanges: list[Exchange]) -> str | None:

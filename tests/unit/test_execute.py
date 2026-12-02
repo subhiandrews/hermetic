@@ -312,7 +312,7 @@ def test_a_chunked_body_is_masked_like_any_other() -> None:
     response.read()
     body = json.loads(recording.exchanges[0].response_body or "")
     assert body == {"password": REDACTED, "name": "rex"}
-    assert "pw-123" in recording.known()  # and masked in later text too
+    assert "pw-123" in recording.known().learned  # collected, as a field of any body is
 
 
 def test_a_chunked_response_is_timed_through_its_body(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -775,3 +775,48 @@ def test_param(hermetic_client, key):
     assert "PARAMSECRET99" not in result.test_id and result.test_id.startswith(
         "test_api.py::test_param["
     )
+
+
+def test_a_made_up_password_leaves_test_ids_and_other_fields_alone(
+    server: str, tmp_path: Path
+) -> None:
+    # What a Petstore run did: a made-up password in a query and in a body, the same digits as
+    # the phone number. The password is masked where it was sent; nothing else is.
+    suite = write_suite(
+        tmp_path,
+        """
+def test_login_wrong_credentials(hermetic_client):
+    hermetic_client.get("/ok", params={"username": "nobody", "password": "wrong"})
+    sent = {"username": "theUser", "password": "12345", "phone": "12345"}
+    body = hermetic_client.post("/pets", json=sent).json()
+    assert body == {}, body
+""",
+    )
+    (result,) = execute_suite(suite, server)
+    assert result.test_id == "test_api.py::test_login_wrong_credentials"
+    login, create = result.exchanges
+    assert login.url == f"{server}/ok?username=nobody&password=%5BREDACTED%5D"
+    fields = {"username": "theUser", "password": REDACTED, "phone": "12345"}
+    assert json.loads(create.request_body or "") == fields
+    assert json.loads(create.response_body or "") == {"received": fields}
+    # A failure message has no fields to go by, so the password is masked there as a word.
+    message = result.message or ""
+    assert f"'password': '{REDACTED}'" in message and f"'phone': '{REDACTED}'" in message
+    assert "'username': 'theUser'" in message
+
+
+def test_a_credential_header_sent_by_the_test_is_masked_in_its_test_id_parameters_only(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+import pytest
+
+@pytest.mark.parametrize("key", ["junk"])
+def test_junk_key(hermetic_client, key):
+    hermetic_client.get("/ok", headers={"X-Api-Key": key})
+""",
+    )
+    (result,) = execute_suite(suite, server)
+    assert result.test_id == f"test_api.py::test_junk_key[{REDACTED}]"  # not test_[REDACTED]_key

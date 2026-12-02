@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from hermetic.history.models import LogExcerpt, TestResult
 from hermetic.logs.sources import MAX_ERROR_CHARS, LogSource
-from hermetic.redact import mask_secrets
+from hermetic.redact import MaskWith, mask_prose
 from hermetic.text import printable
 from hermetic.trace import mark_lines
 
@@ -47,7 +47,7 @@ class LogBudget:
         source: LogSource,
         since: datetime,
         until: datetime,
-        secrets: set[str],
+        secrets: MaskWith,
         traces: Mapping[str, str] | None = None,
     ) -> LogExcerpt:
         """Read one window from one source, unless that source has already failed."""
@@ -64,7 +64,7 @@ class LogBudget:
 def attach_logs(
     results: list[TestResult],
     sources: Mapping[str, LogSource],
-    secrets: set[str],
+    secrets: MaskWith,
     budget: LogBudget | None = None,
 ) -> list[TestResult]:
     """Return `results` with each source's lines on every failed or errored test.
@@ -136,7 +136,7 @@ def read_excerpt(
     source: LogSource,
     since: datetime,
     until: datetime,
-    secrets: set[str],
+    secrets: MaskWith,
     traces: Mapping[str, str] | None = None,
 ) -> LogExcerpt:
     """One window of one source, made safe to show; `traces` (trace id -> test id) marks the
@@ -151,12 +151,12 @@ def read_excerpt(
         ]
     except Exception as exc:  # a third-party source can fail in any way
         # Masked before the cut, as below: an error can quote what the service printed.
-        said = printable(mask_secrets(str(exc), secrets))[:MAX_ERROR_CHARS]
+        said = printable(mask_prose(str(exc), secrets))[:MAX_ERROR_CHARS]
         return LogExcerpt(source=label, text="", error=said or type(exc).__name__)
     truncated = window.truncated or len(lines) > MAX_LOG_LINES
     # The end is kept: what went wrong is usually the last thing printed. Masked before the
     # cut by size, because a credential that straddles the cut would no longer match.
-    masked = mask_secrets("\n".join(lines[-MAX_LOG_LINES:]), secrets)
+    masked = mask_prose("\n".join(lines[-MAX_LOG_LINES:]), secrets)
     text = "\n".join(_shown(line) for line in masked.split("\n"))
     if len(text) > MAX_LOG_CHARS:
         truncated = True

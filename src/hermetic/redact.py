@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
@@ -85,24 +87,83 @@ def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
     return {name: _redact_header(name, value) for name, value in headers.items()}
 
 
-def secret_values(headers: Mapping[str, str]) -> set[str]:
+MIN_MASKED_LENGTH = 4  # shorter values would mangle the text they are replaced in
+# A value read from a credential-like field of a body or a query string is masked in that
+# field whatever its length. Elsewhere in a request or response it is masked only from this
+# length on, because a short one is more often data that happens to match (a test that sends
+# the password "12345" and the phone number "12345"). Eight is the shortest password NIST SP
+# 800-63B lets a service accept, and the tokens and session ids such a field carries are
+# longer still. Free text masks a shorter one too, as a whole word (`mask_prose`).
+MIN_LEARNED_LENGTH = 8
+
+
+@dataclass
+class Secrets:
+    """Values to mask, kept apart by how sure Hermetic is that they are credentials.
+
+    `credentials` are the run's own (configured, or a token its login received) and the values
+    of credential headers, cookies and URL user info: they are masked wherever they appear,
+    from `MIN_MASKED_LENGTH` on. `learned` are the values of credential-like fields of a JSON
+    or form body and of a query string, which a test often makes up (`"password": "wrong"`):
+    the field itself is always masked, but elsewhere such a value is masked only from
+    `MIN_LEARNED_LENGTH` on, or as a whole word in free text (`mask_prose`). A test id is
+    masked only in its parametrize part, as free text (`mask_test_id`). A value in both sets
+    is a credential.
+    """
+
+    credentials: set[str] = field(default_factory=set)
+    learned: set[str] = field(default_factory=set)
+
+    def __or__(self, other: Secrets) -> Secrets:
+        return Secrets(self.credentials | other.credentials, self.learned | other.learned)
+
+    def update(self, other: Secrets) -> None:
+        self.credentials |= other.credentials
+        self.learned |= other.learned
+
+    def copy(self) -> Secrets:
+        return Secrets(set(self.credentials), set(self.learned))
+
+    def everything(self) -> set[str]:
+        """Every value, whatever its kind."""
+        return self.credentials | self.learned
+
+    def maskable(self) -> set[str]:
+        """The values masked wherever they appear in text."""
+        return {s for s in self.credentials if len(s) >= MIN_MASKED_LENGTH} | {
+            s for s in self.learned if len(s) >= MIN_LEARNED_LENGTH
+        }
+
+
+# What masking takes: a `Secrets`, or a plain set, whose values are all treated as credentials.
+MaskWith = Secrets | AbstractSet[str]
+
+
+def _maskable(secrets: MaskWith) -> set[str]:
+    if isinstance(secrets, Secrets):
+        return secrets.maskable()
+    return {s for s in secrets if len(s) >= MIN_MASKED_LENGTH}
+
+
+def secret_values(headers: Mapping[str, str]) -> Secrets:
     """Raw values of the sensitive headers, plus the credential after a scheme word.
 
     `Authorization: Bearer abc` yields both the whole value and `abc`, so free text that
-    quotes only the token can still be masked.
+    quotes only the token can still be masked. These are credentials; the query values of a
+    `Location` URL are learned (see `url_secrets`).
     """
-    found: set[str] = set()
+    found = Secrets()
     for name, value in headers.items():
         lowered = name.lower()
         if lowered in _URL_HEADERS:
-            found |= url_secrets(value)
+            found.update(url_secrets(value))
         elif is_sensitive_header(name) and value:
-            found.add(value)
+            found.credentials.add(value)
             _, _, credential = value.partition(" ")
             if credential:
-                found.add(credential)
+                found.credentials.add(credential)
             if lowered in ("cookie", "set-cookie"):
-                found |= _cookie_values(value)
+                found.credentials |= _cookie_values(value)
     return found
 
 
@@ -116,14 +177,59 @@ def _cookie_values(header: str) -> set[str]:
     return {morsel.value for morsel in jar.values() if morsel.value}
 
 
-MIN_MASKED_LENGTH = 4  # shorter values would mangle the text they are replaced in
+def mask_secrets(text: str, secrets: MaskWith) -> str:
+    """`text` with every maskable value replaced, wherever it appears (inside a word too).
 
-
-def mask_secrets(text: str, secrets: set[str]) -> str:
-    for secret in sorted(secrets, key=len, reverse=True):
-        if len(secret) >= MIN_MASKED_LENGTH:
-            text = text.replace(secret, REDACTED)
+    For what a request or response held, where a learned value is masked by its field and a
+    short one elsewhere is more likely data (see `MIN_LEARNED_LENGTH`).
+    """
+    for secret in sorted(_maskable(secrets), key=len, reverse=True):  # longest first
+        text = text.replace(secret, REDACTED)
     return text
+
+
+def mask_prose(text: str, secrets: MaskWith) -> str:
+    """`mask_secrets`, and a learned value too short for it where it stands as a whole word.
+
+    For text a person reads with no field to tell a value by: a failure message (pytest prints
+    `{'password': '12345'}`), a log line. Matching whole words keeps the value a test made up
+    (`wrong`) from cutting into the words around it (`wrongly`).
+    """
+    text = mask_secrets(text, secrets)
+    if isinstance(secrets, Secrets):
+        text = mask_whole(text, {s for s in secrets.learned if len(s) < MIN_LEARNED_LENGTH})
+    return text
+
+
+def mask_test_id(nodeid: str, secrets: MaskWith) -> str:
+    """A pytest node id with `secrets` masked in its parametrize part only.
+
+    The part before `[` (file, class and function names) is the suite's own source text: a
+    value written there is in the committed file already, and masking it would only break the
+    id (the made-up password `wrong` turned `test_login_wrong_credentials` into
+    `test_login_[REDACTED]_credentials`). The part from `[` on is built at collection from
+    parametrize values, verbatim, which a suite can read from the environment and then send
+    in a header or in a body field, so it is masked as free text is (`mask_prose`): learned
+    values included, a short one as a whole word.
+    """
+    name, bracket, parameters = nodeid.partition("[")
+    return name + bracket + mask_prose(parameters, secrets)
+
+
+def mask_whole(text: str, secrets: AbstractSet[str]) -> str:
+    """`text` with each value of `secrets` replaced where it stands as a whole word.
+
+    Values shorter than `MIN_MASKED_LENGTH` are left. An end of a value that is not a word
+    character needs no boundary. One pass over the text, longest value first, since a log
+    excerpt can be long and a run can have learned many values.
+    """
+    words = [
+        (r"(?<!\w)" if re.match(r"\w", secret[0]) else "")
+        + re.escape(secret)
+        + (r"(?!\w)" if re.match(r"\w", secret[-1]) else "")
+        for secret in sorted(_maskable(secrets), key=len, reverse=True)
+    ]
+    return re.sub("|".join(words), REDACTED, text) if words else text
 
 
 def _mask_params(encoded: str) -> str:
@@ -136,21 +242,22 @@ def _mask_params(encoded: str) -> str:
     )
 
 
-def url_secrets(url: str) -> set[str]:
-    """The userinfo password and the secret-looking query and fragment values of a URL."""
+def url_secrets(url: str) -> Secrets:
+    """The userinfo password (a credential) and the secret-looking query and fragment values
+    (learned: a test chooses them, as it does a body's) of a URL."""
+    found = Secrets()
     try:
         parts = urlsplit(url)
     except ValueError:  # a buggy service can send a malformed URL; there is nothing to mask
-        return set()
-    found: set[str] = set()
+        return found
     for encoded in (parts.query, parts.fragment):
         for pair in encoded.split("&"):
             key, _, raw = pair.partition("=")
             if raw and _is_sensitive_key(unquote_plus(key)):
                 # Both forms: error text quotes the encoded URL, a test quotes the decoded value.
-                found |= {raw, unquote_plus(raw)}
+                found.learned |= {raw, unquote_plus(raw)}
     if parts.password:
-        found.add(parts.password)
+        found.credentials.add(parts.password)
     return found
 
 
@@ -174,12 +281,13 @@ def redact_url(url: str) -> str:
 
 
 def _mask_json_strings(value: Any, secrets: set[str]) -> Any:
-    """Mask known credentials inside decoded string values, so JSON escaping cannot hide them."""
+    """Mask `secrets` (maskable values) inside decoded string values, so JSON escaping cannot
+    hide them."""
     if isinstance(value, str):
         return mask_secrets(value, secrets)
     if isinstance(value, int | float) and not isinstance(value, bool):
-        # A numeric credential echoed as a JSON number (long enough to be a secret).
-        return REDACTED if len(str(value)) >= MIN_MASKED_LENGTH and str(value) in secrets else value
+        # A numeric credential echoed as a JSON number.
+        return REDACTED if str(value) in secrets else value
     if isinstance(value, dict):
         return {key: _mask_json_strings(item, secrets) for key, item in value.items()}
     if isinstance(value, list):
@@ -240,13 +348,13 @@ def _redact_form(text: str, found: set[str]) -> str | None:
     return urlencode([(k, REDACTED if _is_sensitive_key(k) else v) for k, v in pairs])
 
 
-def capture_body(raw: bytes, secrets: set[str] | None = None) -> Captured:
+def capture_body(raw: bytes, secrets: Secrets | None = None) -> Captured:
     """Decode a body for storage.
 
-    Secret-looking JSON and form fields are masked, then every credential in `secrets` is
-    masked, then the text is cut to a bound. String values masked here are added to `secrets`
-    (when given), so later text that quotes them is masked too. An empty body has no text; a
-    body that is not UTF-8 is described, not stored.
+    Secret-looking JSON and form fields are masked, then every maskable value of `secrets`,
+    then the text is cut to a bound. The values masked by field are added to `secrets` (when
+    given) as learned, so later text that quotes a long enough one is masked too. An empty body
+    has no text; a body that is not UTF-8 is described, not stored.
     """
     if not raw:
         return Captured(None, True)
@@ -260,18 +368,18 @@ def capture_body(raw: bytes, secrets: set[str] | None = None) -> Captured:
     except ValueError:  # not JSON: a form, or plain text kept as is
         text = _redact_form(text, found) or text
         if secrets is not None:
-            secrets |= found
-            text = mask_secrets(
-                text, secrets
-            )  # before the cut: a credential across it would escape
+            secrets.learned |= found
+            # Before the cut: a credential across it would escape.
+            text = mask_secrets(text, secrets)
     except RecursionError:  # nested too deeply to parse, so too deeply to redact
         return Captured(NESTED_BODY, False)
     else:
         try:
             redacted = _redact_json(parsed, found)
             if secrets is not None:
-                secrets |= found
-                redacted = _mask_json_strings(redacted, secrets)  # on values, not escaped text
+                secrets.learned |= found
+                # On values, not escaped text.
+                redacted = _mask_json_strings(redacted, secrets.maskable())
             text = json.dumps(redacted)
         except RecursionError:  # parsed, but too deep for the redaction walk: store nothing
             return Captured(NESTED_BODY, False)
@@ -280,6 +388,6 @@ def capture_body(raw: bytes, secrets: set[str] | None = None) -> Captured:
     return Captured(text, True)
 
 
-def redact_body(raw: bytes, secrets: set[str] | None = None) -> str | None:
+def redact_body(raw: bytes, secrets: Secrets | None = None) -> str | None:
     """The text of `capture_body`."""
     return capture_body(raw, secrets).text
