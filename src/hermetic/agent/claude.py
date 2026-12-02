@@ -54,7 +54,7 @@ Rules for the module:
 - Make requests only with the `hermetic_client` fixture. It is the only fixture you may use,
   except `hermetic_mocks` when the request has a <mocks> block and `hermetic_anonymous` when
   it has an <auth> block (both below).
-  Use relative paths such as hermetic_client.get("/pets/1").
+  Use relative paths such as hermetic_client.get("/pets").
 - `hermetic_client` carries the credential the run was given, if any; a test never writes or
   reads one. Only when the request has an <auth> block, the operation needs a credential and
   the `hermetic_anonymous` fixture, an httpx.Client that sends none, is also available. Use it
@@ -105,9 +105,12 @@ Rules for the module:
   violation test asserts only that the status is not 5xx and is one the operation declares
   (or a 2xx), and its failure message says the spec does not promise rejection.
 - Use only ids, names, slugs and other values the test created itself (through the operations
-  it needs) or read from a list response. Never write a literal id or name the test did not
-  create (a comment id 1, a user "admin"): another database does not have it. For a missing
-  resource use a fresh random value, such as a uuid.
+  it needs) or, in a request that changes nothing, read from a list response.
+  Never write a literal id or name the test did not create (a comment id 1, a user "bob"):
+  another database does not have it. The one exception is an identity name the <identities>
+  block lists, which hermetic_as takes as a string literal. For a missing resource use a fresh
+  random value of the id's own type: a uuid for a string id, a large random integer for an
+  integer id.
 - Every value that creates something (a username, email, title, slug, name) is unique to the
   test run, from a uuid or counter, in setup requests and in tests that expect a refusal. A
   service may accept the value you expected it to refuse, and a leftover would then collide
