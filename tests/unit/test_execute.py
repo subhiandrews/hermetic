@@ -971,6 +971,13 @@ def test_a_masked_id_without_a_position_is_still_distinct() -> None:
     assert plugin._test_id("d[open]/test_a.py::test_a", secrets) == "d[open]/test_a.py::test_a"
 
 
+def test_a_callspec_without_indices_has_no_position() -> None:
+    from hermetic.execute.plugin import case_position
+
+    item = SimpleNamespace(callspec=SimpleNamespace(indices={}), iter_markers=lambda name: [])
+    assert case_position(item) is None  # type: ignore[arg-type]
+
+
 class _Traced:
     """A log source that prints the lines the tests wrote to `path`, whenever it is asked."""
 

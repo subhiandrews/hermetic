@@ -716,6 +716,8 @@ def case_position(item: pytest.Item) -> str | None:
         if name not in done:
             done |= together.get(name, frozenset({name}))
             parts.append(str(index))
+    if not parts:
+        return None
     return parts[0] if len(set(parts)) == 1 else "-".join(parts)
 
 
