@@ -332,12 +332,45 @@ function outageView(outage) {
   return view;
 }
 
+// Why tests did not pass, in the words of `cause_line` and `CAUSE_SHORT` in report/markdown.py.
+const CAUSE_TITLES = {
+  service: "Service",
+  test: "Test could not set up",
+  undocumented: "Undocumented status",
+  expectation: "Declared status the test did not expect",
+};
+const CAUSE_SHORT = {
+  service: "service",
+  test: "test setup",
+  undocumented: "undocumented status",
+  expectation: "check the expectation",
+};
+const counted = (number, word) => `${number} ${word}${number === 1 ? "" : "s"}`;
+
+function causeLine(group) {
+  const tests = counted(group.tests, "test");
+  if (group.cause === "test") return `${CAUSE_TITLES.test}: ${group.operation} refused with ${group.status} (${tests})`;
+  const answer = group.status === null ? "no answer" : String(group.status);
+  return `${CAUSE_TITLES[group.cause]}: ${answer} from ${counted(group.operations, "operation")} (${tests})`;
+}
+
+function causesView(groups, omitted) {
+  const items = groups.map((group) => {
+    const more = group.tests - group.test_ids.length;
+    const named = group.test_ids.join(", ") + (more > 0 ? ` and ${more} more` : "");
+    return el("li", {}, `${causeLine(group)}: ${named}`);
+  });
+  if (omitted > 0) items.push(el("li", {}, `and ${counted(omitted, "more group")}`));
+  return el("ul", { class: "causes" }, items);
+}
+
 function resultRow(result) {
   const warnings = result.warnings ?? []; // a server older than the page sends none
   const summary = el(
     "summary",
     {},
     badge(result.status, result.status),
+    result.cause ? badge(CAUSE_SHORT[result.cause], "cause") : null,
     el("span", { class: "test-id" }, result.test_id),
     result.operation_id ? el("span", { class: "op" }, result.operation_id) : null,
     warnings.length > 0
@@ -346,6 +379,7 @@ function resultRow(result) {
     el("span", { class: "ms" }, ms(result.duration_ms)),
   );
   const detail = el("div", { class: "detail" });
+  if (result.cause_detail) detail.append(el("p", {}, `Likely cause: ${result.cause_detail}`));
   if (result.message) detail.append(el("h3", {}, "What happened"), pre(result.message));
   if (warnings.length > 0) detail.append(el("h3", {}, "Warnings"), pre(warnings.join("\n")));
   detail.append(...result.exchanges.map(exchangeView));
@@ -390,6 +424,7 @@ function panelFor(tab, items) {
 
 function renderRun(run) {
   const outages = run.outages ?? [];
+  const causes = run.cause_groups ?? []; // a server older than the page sends none
   const failing =run.results.filter((r) => r.status === "failed" || r.status === "error");
   const items = {
     failed: failing,
@@ -439,6 +474,9 @@ function renderRun(run) {
     el("p", {}, el("a", { href: serviceLink(run.service) }, `← ${run.service} runs`)),
     el("h1", {}, run.run_id),
     meta,
+    // First: a run of many failures is read by the few reasons behind them.
+    causes.length > 0 ? el("h2", {}, "Why tests did not pass") : null,
+    causes.length > 0 ? causesView(causes, run.cause_groups_omitted ?? 0) : null,
     // Before the tabs: it explains a run of failures that no single one explains. A server
     // older than the page sends none.
     outages.length > 0 ? el("h2", {}, outagesHeading(outages)) : null,

@@ -6,7 +6,16 @@ from html import escape
 
 from hermetic.history.models import Exchange, LogExcerpt, Outage, RunRecord, summarize
 from hermetic.report.auth_notice import auth_notice
-from hermetic.report.markdown import marked, outage_summary, outages_heading, single_request
+from hermetic.report.markdown import (
+    cause_line,
+    cause_tests,
+    counted,
+    heading_status,
+    marked,
+    outage_summary,
+    outages_heading,
+    single_request,
+)
 from hermetic.report.sinks import SinkContext
 
 _STYLE = (
@@ -96,6 +105,14 @@ def render_html(record: RunRecord) -> str:
     notice = auth_notice(record)
     if notice:
         parts.append(f"<p><strong>Auth:</strong> {escape(notice)}</p>")
+    if record.cause_groups:
+        items = "".join(
+            f"<li>{escape(cause_line(group))}: {escape(cause_tests(group))}</li>"
+            for group in record.cause_groups
+        )
+        if record.cause_groups_omitted:
+            items += f"<li>and {counted(record.cause_groups_omitted, 'more group')}</li>"
+        parts.append(f"<h2>Why tests did not pass</h2><ul>{items}</ul>")
     if record.outages:
         parts.append(f"<h2>{escape(outages_heading(record.outages))}</h2>")
         parts += [_outage(outage) for outage in record.outages]
@@ -105,8 +122,10 @@ def render_html(record: RunRecord) -> str:
     for result in broken:
         parts.append(
             f"<h3>{escape(result.test_id)} <span class='{result.status}'>"
-            f"{escape(result.status)}</span></h3>"
+            f"{escape(heading_status(result))}</span></h3>"
         )
+        if result.cause_detail:
+            parts.append(f"<p>Likely cause: {escape(result.cause_detail)}</p>")
         if result.trace_id:
             parts.append(f"<p>Trace id: {escape(result.trace_id)}</p>")
         if result.message:
