@@ -169,7 +169,7 @@ def _cause(
         and requires_carried_credential(operation, schemes)
     ):
         detail = (
-            f"{shown} answered {status} to a request with no valid credential, "
+            f"{shown} answered {status} to a request sent without the run's credential, "
             "though the spec requires one"
         )
         return "unprotected", detail, name, status

@@ -178,7 +178,7 @@ td.bad {
   color: var(--bad);
 }
 
-/* A protected operation that answered without a valid credential: listed first, and marked. */
+/* A protected operation that answered without the run's credential: listed first, and marked. */
 .causes li.security {
   color: var(--bad);
   font-weight: 600;

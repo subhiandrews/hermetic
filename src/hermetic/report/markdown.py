@@ -93,14 +93,14 @@ def _logs(excerpt: LogExcerpt, window: str, owner: str) -> list[str]:
 
 
 CAUSE_TITLES: dict[Cause, str] = {
-    "unprotected": "Security: protected operation answered without a valid credential",
+    "unprotected": "Security: protected operation answered without the run's credential",
     "service": "Service",
     "test": "Test could not set up",
     "undocumented": "Undocumented status",
     "expectation": "Declared status the test did not expect",
 }
 CAUSE_SHORT: dict[Cause, str] = {  # beside a failure's status in its heading
-    "unprotected": "security: served without a valid credential",
+    "unprotected": "security: served without the run's credential",
     "service": "service",
     "test": "test setup",
     "undocumented": "undocumented status",

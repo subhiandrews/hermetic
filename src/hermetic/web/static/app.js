@@ -334,14 +334,14 @@ function outageView(outage) {
 
 // Why tests did not pass, in the words of `cause_line` and `CAUSE_SHORT` in report/markdown.py.
 const CAUSE_TITLES = {
-  unprotected: "Security: protected operation answered without a valid credential",
+  unprotected: "Security: protected operation answered without the run's credential",
   service: "Service",
   test: "Test could not set up",
   undocumented: "Undocumented status",
   expectation: "Declared status the test did not expect",
 };
 const CAUSE_SHORT = {
-  unprotected: "security: served without a valid credential",
+  unprotected: "security: served without the run's credential",
   service: "service",
   test: "test setup",
   undocumented: "undocumented status",

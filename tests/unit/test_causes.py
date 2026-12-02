@@ -437,7 +437,7 @@ def test_a_run_without_the_spec_labels_nothing(server: str, tmp_path: Path) -> N
     assert record.results[0].cause is None and record.cause_groups == []
 
 
-# --- a protected operation that answered a request without a valid credential ---
+# --- a protected operation that answered a request without the run's credential ---
 
 
 def _secured(path: str, operation_id: str, security: Any, *codes: str) -> dict[str, Any]:
@@ -506,7 +506,7 @@ def test_a_protected_operation_that_served_an_anonymous_request_is_a_security_fi
     probe = result("failed", operation, exchange, test_id="test_security_auth_x.py::t")
     assert cause_of(secured_label(tmp_path, probe)) == (
         "unprotected",
-        f"{operation} answered {status} to a request with no valid credential, "
+        f"{operation} answered {status} to a request sent without the run's credential, "
         "though the spec requires one",
         operation,
         status,
@@ -601,7 +601,7 @@ def test_the_cap_never_leaves_out_a_security_finding() -> None:
 
 def _record_with_a_security_finding(*, recorded_first: bool) -> Any:
     found = _labelled("unprotected", "byKey", 200, "test_security_auth_k.py::t").model_copy(
-        update={"cause_detail": "byKey answered 200 to a request with no valid credential"}
+        update={"cause_detail": "byKey answered 200 to a request sent without the run's credential"}
     )
     service = [_labelled("service", "boom", 500, f"test_b.py::t{n}") for n in range(4)]
     groups = group_causes([found, *service])[0]
@@ -612,18 +612,18 @@ def _record_with_a_security_finding(*, recorded_first: bool) -> Any:
 @pytest.mark.parametrize("recorded_first", [True, False])
 def test_the_reports_lead_with_a_security_finding(recorded_first: bool) -> None:
     record = _record_with_a_security_finding(recorded_first=recorded_first)
-    title = "Security: protected operation answered without a valid credential"
+    title = "Security: protected operation answered without the run's credential"
     text = render_markdown(record)
     first = text.index("## Why tests did not pass")
     assert text.index(f"- {title}: 200 from 1 operation \\(1 test\\)") > first
     assert text.index(f"- {title}") < text.index("- Service: 500")
-    assert "(failed, security: served without a valid credential)" in text
+    assert "(failed, security: served without the run's credential)" in text
     page = render_html(record)
     assert page.index(f"<li class='security'>{title}: 200 from 1 operation (1 test)") < (
         page.index("<li>Service: 500")
     )
     assert ".security{" in page
-    assert "failed, security: served without a valid credential</span>" in page
+    assert "failed, security: served without the run's credential</span>" in page
 
 
 def test_a_record_with_a_security_finding_is_kept_and_read_back(tmp_path: Path) -> None:

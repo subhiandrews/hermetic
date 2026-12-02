@@ -13,7 +13,7 @@ TestStatus = Literal["passed", "failed", "error", "skipped"]
 NoResponse = Literal["dropped", "unreachable", "timeout", "other"]
 Cause = Literal["unprotected", "test", "service", "undocumented", "expectation"]
 # Listed before every other cause, whatever its size: a protected operation that served a request
-# without a valid credential is a security finding, not one more failure among many.
+# without the run's credential is a security finding, not one more failure among many.
 FIRST_CAUSE: Cause = "unprotected"
 ChangeKind = Literal["added", "modified", "dropped"]
 RECENT_RUNS = 20  # how many of a service's newest runs its summary carries
