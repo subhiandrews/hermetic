@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from hermetic.redact import MAX_BODY_CHARS, REDACTED, redact_body, redact_headers
+from hermetic.redact import MAX_BODY_CHARS, REDACTED, Secrets, redact_body, redact_headers
 
 
 def test_sensitive_headers_are_masked_case_insensitively() -> None:
@@ -81,7 +81,7 @@ def test_secret_values_and_masking() -> None:
     secrets = secret_values(
         {"Authorization": "Bearer abc123", "Accept": "x", "X-Api-Key": "", "X-Auth-Token": "k123"}
     )
-    assert secrets == {"Bearer abc123", "abc123", "k123"}
+    assert secrets == Secrets(credentials={"Bearer abc123", "abc123", "k123"})
     assert mask_secrets("got Bearer abc123 and abc123", secrets) == f"got {REDACTED} and {REDACTED}"
 
 
@@ -94,17 +94,19 @@ def test_short_secrets_are_not_masked() -> None:
 def test_url_secrets() -> None:
     from hermetic.redact import url_secrets
 
-    assert url_secrets("http://u:pw123@h/p?api_key=K1&q=v&token=") == {"pw123", "K1"}
-    assert url_secrets("http://h/p") == set()
+    # The user info is a credential; a query value is learned, as a body field's is.
+    assert url_secrets("http://u:pw123@h/p?api_key=K1&q=v&token=") == Secrets({"pw123"}, {"K1"})
+    assert url_secrets("http://h/p") == Secrets()
 
 
 def test_redact_body_reports_the_values_it_masked() -> None:
-    found: set[str] = set()
+    found = Secrets()
     redact_body(
         b'{"password": "pw", "token": 123456, "secret_flag": true, "x": {"secret": "deep"}}',
         found,
     )
-    assert found == {"pw", "deep", "123456"}  # numbers count, booleans do not
+    # Numbers count, booleans do not; all are learned, not credentials.
+    assert found == Secrets(learned={"pw", "deep", "123456"})
 
 
 def test_json_nested_too_deeply_to_redact_is_omitted() -> None:
@@ -142,19 +144,19 @@ def test_cookie_values_are_collected_and_a_malformed_cookie_is_ignored() -> None
             "Location": "/x?token=T1",
         }
     )
-    assert {"abc123", "111111", "222222"} <= found and "T1" in found
+    assert {"abc123", "111111", "222222"} <= found.credentials and found.learned == {"T1"}
     # SimpleCookie rejects this header; the whole value is still masked.
-    assert secret_values({"Cookie": "=="}) == {"=="}
+    assert secret_values({"Cookie": "=="}) == Secrets(credentials={"=="})
 
 
 def test_form_encoded_secrets_are_masked_and_collected() -> None:
-    found: set[str] = set()
+    found = Secrets()
     text = redact_body(b"grant_type=password&username=a&password=hunter2xx&client_secret=cs", found)
     assert (
         text
         == "grant_type=password&username=a&password=%5BREDACTED%5D&client_secret=%5BREDACTED%5D"
     )
-    assert found == {"hunter2xx", "cs"}
+    assert found == Secrets(learned={"hunter2xx", "cs"})
 
 
 @pytest.mark.parametrize("text", ["plain words here", "no_equals", "a=1 b=2", "a=1&b"])
@@ -165,14 +167,14 @@ def test_text_that_is_not_a_form_is_kept(text: str) -> None:
 def test_malformed_urls_do_not_raise() -> None:
     from hermetic.redact import redact_url, url_secrets
 
-    assert url_secrets("http://[bad") == set()
+    assert url_secrets("http://[bad") == Secrets()
     assert redact_url("http://[bad") == "<unparseable URL>"
     assert redact_headers({"Location": "http://[bad"}) == {"Location": "<unparseable URL>"}
 
 
 def test_a_credential_across_the_cut_is_masked() -> None:
     secret = "CROSSING-SECRET-123"
-    text = redact_body(b"x" * (MAX_BODY_CHARS - 5) + secret.encode(), {secret}) or ""
+    text = redact_body(b"x" * (MAX_BODY_CHARS - 5) + secret.encode(), Secrets({secret})) or ""
     assert "CROSSING" not in text
 
 
@@ -207,27 +209,27 @@ def test_url_fragment_parameters_are_masked_and_collected() -> None:
     assert (
         redact_url(url) == "http://h/cb?sig=%5BREDACTED%5D&x=1#access_token=%5BREDACTED%5D&state=ok"
     )
-    assert url_secrets(url) == {"SIGV", "FRAGTOK"}
+    assert url_secrets(url) == Secrets(learned={"SIGV", "FRAGTOK"})
     assert redact_url("http://h/p#section-2") == "http://h/p#section-2"
 
 
 def test_url_secrets_include_the_encoded_form() -> None:
     from hermetic.redact import url_secrets
 
-    found = url_secrets("http://h/p?sig=a%2Bb%2Fc%3D&q=1#access_token=x%20y")
+    found = url_secrets("http://h/p?sig=a%2Bb%2Fc%3D&q=1#access_token=x%20y").everything()
     assert {"a%2Bb%2Fc%3D", "a+b/c=", "x%20y", "x y"} <= found
     assert not any(value in ("1", "q") for value in found)
 
 
 def test_known_secrets_are_masked_inside_json_despite_escaping() -> None:
-    secrets = {'pässword"\\x'}
+    secrets = Secrets({'pässword"\\x'})
     body = json.dumps({"note": 'pässword"\\x', "list": ['pässword"\\x'], "n": 1}).encode()
     text = redact_body(body, secrets) or ""
     assert "pässword" not in text and "p\\u00e4ssword" not in text and REDACTED in text
 
 
 def test_a_numeric_credential_echoed_as_a_number_is_masked() -> None:
-    secrets = {"123456"}
+    secrets = Secrets({"123456"})
     body = json.dumps({"echo": 123456, "list": [123456.0, 123456], "short": 12, "ok": True})
     found = json.loads(redact_body(body.encode(), secrets) or "")
     assert found == {"echo": REDACTED, "list": [123456.0, REDACTED], "short": 12, "ok": True}
@@ -239,8 +241,90 @@ def test_more_password_field_names_are_masked(name: str) -> None:
 
 
 def test_credentials_nested_under_a_secret_key_are_collected() -> None:
-    found: set[str] = set()
+    found = Secrets()
     body = b'{"credentials": {"refresh": "RT-1234", "list": ["a-secret", 987654, true]}, "ok": 1}'
     text = redact_body(body, found) or ""
     assert json.loads(text) == {"credentials": REDACTED, "ok": 1}
-    assert found == {"RT-1234", "a-secret", "987654"}
+    assert found == Secrets(learned={"RT-1234", "a-secret", "987654"})
+
+
+# --- how sure Hermetic is that a value is a credential ----------------------------------------
+
+
+def test_a_short_learned_value_is_masked_in_its_field_and_nowhere_else_in_a_body() -> None:
+    found = Secrets()
+    body = b'{"username": "theUser", "password": "12345", "phone": "12345", "id": 12345}'
+    assert json.loads(redact_body(body, found) or "") == {
+        "username": "theUser",
+        "password": REDACTED,
+        "phone": "12345",  # the same digits, but not the field that held the password
+        "id": 12345,
+    }
+    assert found == Secrets(learned={"12345"})
+
+
+def test_a_long_learned_value_is_masked_wherever_it_appears() -> None:
+    from hermetic.redact import mask_secrets
+
+    found = Secrets()
+    body = b'{"password": "hunter2hunter2", "note": "set to hunter2hunter2!", "n": 123456789}'
+    assert json.loads(redact_body(body, found) or "") == {
+        "password": REDACTED,
+        "note": f"set to {REDACTED}!",
+        "n": 123456789,
+    }
+    assert mask_secrets("xhunter2hunter2y", found) == f"x{REDACTED}y"  # inside a word too
+    numeric = Secrets(learned={"123456789"})
+    assert json.loads(redact_body(b'{"n": 123456789}', numeric) or "") == {"n": REDACTED}
+
+
+def test_a_credential_is_masked_from_four_characters_inside_words_and_numbers() -> None:
+    from hermetic.redact import mask_prose, mask_secrets
+
+    secrets = Secrets(credentials={"k9Zq", "4242"})
+    assert mask_secrets("pre-k9Zq-post xk9Zqx", secrets) == f"pre-{REDACTED}-post x{REDACTED}x"
+    found = json.loads(redact_body(b'{"phone": "k9Zq", "n": 4242}', secrets) or "")
+    assert found == {"phone": REDACTED, "n": REDACTED}
+    assert mask_prose("xk9Zqx", secrets) == f"x{REDACTED}x"
+    # A plain set is all credentials, the strict reading.
+    assert mask_secrets("xk9Zqx", {"k9Zq"}) == f"x{REDACTED}x"
+
+
+def test_a_value_both_learned_and_a_credential_is_a_credential() -> None:
+    from hermetic.redact import mask_secrets
+
+    both = Secrets(credentials={"k9Zq"}, learned={"k9Zq"})
+    assert mask_secrets("phone xk9Zq", both) == f"phone x{REDACTED}"
+    assert (Secrets({"a"}) | Secrets(learned={"b"})) == Secrets({"a"}, {"b"})
+
+
+def test_free_text_masks_a_short_learned_value_as_a_whole_word() -> None:
+    from hermetic.redact import mask_prose
+
+    secrets = Secrets(learned={"12345", "wrong", "abc"})
+    text = "{'password': '12345', 'phone': '123456'} wrong; wrongly test_login_wrong_creds abc"
+    assert mask_prose(text, secrets) == (
+        f"{{'password': '{REDACTED}', 'phone': '123456'}} {REDACTED}; wrongly "
+        "test_login_wrong_creds abc"  # "abc" is too short to mask at all
+    )
+    assert mask_prose("x12345", {"12345"}) == f"x{REDACTED}"  # a plain set: credentials
+
+
+def test_a_whole_word_is_one_bounded_by_non_word_characters_or_the_ends() -> None:
+    from hermetic.redact import mask_whole
+
+    assert mask_whole("test_admin_login", {"admin"}) == "test_admin_login"
+    assert mask_whole("t[x-admin-1]", {"admin"}) == f"t[x-{REDACTED}-1]"
+    assert mask_whole("admin", {"admin"}) == REDACTED
+    # An end that is not a word character needs no boundary of its own.
+    assert mask_whole("t[x-tok.en!y]", {"-tok.en!"}) == f"t[x{REDACTED}y]"
+    assert mask_whole("t[abc]", {"abc"}) == "t[abc]"  # too short to mask
+
+
+def test_a_test_id_is_masked_in_its_parametrize_part_only() -> None:
+    from hermetic.redact import mask_test_id
+
+    assert mask_test_id("t.py::test_admin_login", {"admin"}) == "t.py::test_admin_login"
+    assert mask_test_id("t.py::C::test_admin[xadminy-2]", {"admin"}) == (
+        f"t.py::C::test_admin[x{REDACTED}y-2]"
+    )

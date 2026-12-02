@@ -15,6 +15,7 @@ from hermetic.execute import execute_suite
 from hermetic.execute.auth import FORMS, AuthError, parse_auth, protected_operations, resolve_auth
 from hermetic.history import AuthUse, FileRunStore
 from hermetic.ingest import ingest
+from hermetic.logs import LogLine, LogRead
 from hermetic.redact import REDACTED
 from tests.fakes import FakeAuthor
 
@@ -280,6 +281,65 @@ def test_fails_showing_what_it_got(hermetic_client):
     everything = result.model_dump_json()
     assert key not in everything and "ab%2Bcd" not in everything and "ab+cd" not in everything
     assert result.curl is not None and "ab%2B" not in result.curl
+
+
+class _Printed:
+    """A log source that printed `lines` (no times, so they are kept for any window)."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = lines
+
+    def read(self, since: Any, until: Any) -> LogRead:
+        return LogRead([LogLine(None, line) for line in self.lines])
+
+
+def test_a_configured_credential_however_short_appears_nowhere_a_run_keeps(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    short = "k9Zq"  # the shortest value --auth accepts
+    monkeypatch.setenv("SHORT_KEY", short)
+    suite = write_suite(
+        tmp_path,
+        """
+import json
+import os
+
+import pytest
+
+KEY = os.environ["SHORT_KEY"]
+
+
+@pytest.mark.parametrize("value", [KEY, "x" + KEY + "y"])
+def test_leaks(hermetic_client, value):
+    hermetic_client.post("/pets", json={"note": "a" + value + "b", "phone": value})
+    hermetic_client.get("/whoami", params={"q": "pre" + value + "post"})
+    raise RuntimeError("quoting " + value + " in " + json.dumps({"k": value}))
+""",
+    )
+    logs = {"fake:api": _Printed([f"GET /whoami?q=pre{short}post", f"key={short}", short])}
+    auth = parse_auth(["header:X-Custom-Key=SHORT_KEY"], {"SHORT_KEY": short})
+    whole, inside = execute_suite(suite, server, auth=auth, logs=logs)
+    assert whole.test_id == f"test_api.py::test_leaks[{REDACTED}]"
+    assert inside.test_id == f"test_api.py::test_leaks[x{REDACTED}y]"
+    for result in (whole, inside):
+        assert result.status == "failed" and result.curl is not None and result.logs
+        assert short not in result.model_dump_json()
+        assert REDACTED in (result.message or "") and REDACTED in result.logs[0].text
+
+
+def test_a_basic_credential_appears_nowhere_a_run_keeps(server: str, tmp_path: Path) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+def test_echoed(hermetic_client):
+    assert False, hermetic_client.get("/echo-auth").text
+""",
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth(["basic=A_USER:A_PASS"], ENV))
+    blob = base64.b64encode(b"admin@example.com:pa55word").decode()
+    everything = result.model_dump_json()
+    assert result.status == "failed" and result.curl is not None
+    assert all(value not in everything for value in ("admin@example.com", "pa55word", blob))
 
 
 def test_proxy_variables_are_ignored_while_a_credential_is_in_use(

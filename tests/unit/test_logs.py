@@ -20,7 +20,7 @@ from hermetic.logs import (
 )
 from hermetic.logs.attach import MAX_LOG_CHARS, MAX_LOG_LINES, MAX_TESTS_WITH_LOGS
 from hermetic.logs.docker import MAX_READ_BYTES, Output, read_output
-from hermetic.redact import REDACTED
+from hermetic.redact import REDACTED, Secrets
 
 START = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
 END = START + timedelta(seconds=2)
@@ -160,6 +160,15 @@ def test_known_secrets_are_masked_and_control_characters_escaped() -> None:
     (attached,) = attach_logs([result()], {"docker:api": source}, {"HUNTER2SECRET"})
     # a tab is kept: a stack trace indents with it, and it cannot start a control sequence
     assert attached.logs[0].text == f"token={REDACTED}\n\\x1b[31mred\\x1b[0m\ttab"
+
+
+def test_learned_values_are_masked_in_log_lines_short_ones_as_words() -> None:
+    lines = [at(1, "login wrong for pw hunter2hunter2x"), at(1, "wrongly: 12345 phone 123456")]
+    secrets = Secrets(credentials={"k9Zq"}, learned={"wrong", "hunter2hunter2", "12345"})
+    (attached,) = attach_logs([result()], {"docker:api": FakeSource(lines)}, secrets)
+    assert attached.logs[0].text == (
+        f"login {REDACTED} for pw {REDACTED}x\nwrongly: {REDACTED} phone 123456"
+    )
 
 
 def test_a_stack_trace_keeps_its_indentation() -> None:

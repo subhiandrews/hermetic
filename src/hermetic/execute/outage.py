@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from hermetic.history.models import Exchange, Outage, TestResult
 from hermetic.logs import LogSource
 from hermetic.logs.attach import GRACE, LogBudget, run_traces
+from hermetic.redact import MaskWith
 from hermetic.report.curl import build_curl
 
 MAX_OUTAGES = 5  # recorded for one run: a service that flaps all run long is one finding
@@ -75,7 +76,7 @@ def attach_outage_logs(
     outages: list[Outage],
     results: list[TestResult],
     sources: Mapping[str, LogSource],
-    secrets: set[str],
+    secrets: MaskWith,
     budget: LogBudget,
 ) -> list[Outage]:
     """Each outage with what the sources printed around it: from the start of the test that
