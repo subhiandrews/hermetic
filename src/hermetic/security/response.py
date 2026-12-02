@@ -315,6 +315,11 @@ class ResponseCheck:
             return None
         return operation if _json_schemas(operation, status) else None
 
+    def register(self, operation: Operation) -> None:
+        """Note that `operation` had a response whose body is still to be observed."""
+        with self._lock:
+            self._found.setdefault(operation.operation_id, _Found())
+
     def observe(
         self, operation: Operation, status: int, content_type: str, body: bytes | None
     ) -> None:
@@ -372,10 +377,12 @@ class ResponseCheck:
             if problems:
                 status, message = "failed", "\n".join([where, *problems])
             elif found.checked == found.empty and (found.unread or not found.checked):
-                # Empty bodies alone say nothing of the ones that could not be read.
+                # Empty bodies alone say nothing of the ones that could not be read, and an
+                # operation only registered (a stream never closed) had none read.
                 status = "skipped"
                 message = (
-                    f"{where}: no response could be checked. A body is read only when it is "
+                    f"{where}: no response with a body could be checked. A body is read only "
+                    "when it is "
                     "JSON (or has no Content-Type and the spec declares only JSON), "
                     "uncompressed, at most 64 KiB and, without a Content-Length, read to its "
                     "end by the test."

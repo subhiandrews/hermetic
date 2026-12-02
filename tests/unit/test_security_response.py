@@ -576,10 +576,10 @@ def test_an_operation_whose_bodies_cannot_be_checked_is_reported_as_skipped(
     observed(responses, body, content_type=content_type)
     (result,) = responses.results()
     assert result.status == "skipped"
-    assert "no response could be checked" in (result.message or "")
+    assert "no response with a body could be checked" in (result.message or "")
 
 
-@pytest.mark.parametrize("end", ["read", "closed unread", "never closed"])
+@pytest.mark.parametrize("end", ["read", "closed unread", "never closed", "read empty"])
 def test_a_chunked_body_is_checked_once_the_test_has_read_it(tmp_path: Path, end: str) -> None:
     import httpx
 
@@ -594,21 +594,23 @@ def test_a_chunked_body_is_checked_once_the_test_has_read_it(tmp_path: Path, end
     response = httpx.Response(
         200,
         headers={"content-type": "application/json"},
-        content=iter([b'{"a": "x", ', b'"b": 1}']),
+        content=iter([b""] if end == "read empty" else [b'{"a": "x", ', b'"b": 1}']),
         request=request,
     )
     recording.on_response(response)
-    # Until the body is read the operation has only an unreadable response, so a stream the
-    # test never closes still leaves it reported as skipped.
+    # Until the body is read the operation is only registered, so a stream the test never
+    # closes still leaves it reported as skipped.
     (early,) = responses.results()
     assert early.status == "skipped"
-    if end == "read":
+    if end.startswith("read"):
         response.read()
     elif end == "closed unread":
         response.close()
     (result,) = responses.results()
     if end == "read":
         assert result.status == "passed" and unlisted(result) == ["b (status 200)"]
+    elif end == "read empty":  # observed once, as an empty body, not also as an unread one
+        assert result.status == "passed" and "no field seen" in (result.message or "")
     else:
         assert result.status == "skipped"
 
