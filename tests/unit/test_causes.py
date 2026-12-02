@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from pathlib import Path
@@ -619,11 +620,12 @@ def test_the_reports_lead_with_a_security_finding(recorded_first: bool) -> None:
     assert text.index(f"- {title}") < text.index("- Service: 500")
     assert "(failed, security: served without the run's credential)" in text
     page = render_html(record)
-    assert page.index(f"<li class='security'>{title}: 200 from 1 operation (1 test)") < (
+    shown = html.escape(title)  # the apostrophe is escaped like any other text
+    assert page.index(f"<li class='security'>{shown}: 200 from 1 operation (1 test)") < (
         page.index("<li>Service: 500")
     )
     assert ".security{" in page
-    assert "failed, security: served without the run's credential</span>" in page
+    assert f"failed, {html.escape(CAUSE_SHORT['unprotected'])}</span>" in page
 
 
 def test_a_record_with_a_security_finding_is_kept_and_read_back(tmp_path: Path) -> None:
