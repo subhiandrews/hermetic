@@ -256,25 +256,32 @@ class _Recording:
         }
         with self._lock:  # the body of a streamed response may be recorded from another thread
             self.exchanges[index] = self.exchanges[index].model_copy(update=update)
+        # Register the operation now: a teed stream the test never closes still counts as a
+        # response that could not be read (skipped), not as no response at all.
+        self._check(response, content)
         if tee:
             inner = cast(httpx.SyncByteStream, response.stream)  # the client here is sync
             response.stream = _Tee(inner, lambda raw: self._on_body(response, raw))
-        else:
-            self._check(response, content)
 
     def _on_body(self, response: httpx.Response, content: bytes | None) -> None:
-        """Record a body `_Tee` copied, once its stream is closed; None if none was kept."""
-        body = None
+        """Record a body `_Tee` copied, once its stream is closed; None if none was kept.
+
+        The duration is taken again here so it covers the body read, as it does for a body
+        with a Content-Length, which is read inside the hook.
+        """
+        update: dict[str, Any] = {
+            "duration_ms": (time.perf_counter() - response.request.extensions["hermetic_started"])
+            * 1000
+        }
         if content is not None:
             known = self.known()
-            body = redact_body(content, known)
+            update["response_body"] = redact_body(content, known)
             self._learn(known)
-            index = response.request.extensions["hermetic_index"]
-            with self._lock:
-                self.exchanges[index] = self.exchanges[index].model_copy(
-                    update={"response_body": body}
-                )
-        self._check(response, content)
+        index = response.request.extensions["hermetic_index"]
+        with self._lock:
+            self.exchanges[index] = self.exchanges[index].model_copy(update=update)
+        if content is not None:  # None was already registered by the hook
+            self._check(response, content)
 
     def _check(self, response: httpx.Response, content: bytes | None) -> None:
         """Hand a response to the field check, which reads the body before it is redacted."""

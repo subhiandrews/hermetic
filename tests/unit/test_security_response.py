@@ -579,10 +579,8 @@ def test_an_operation_whose_bodies_cannot_be_checked_is_reported_as_skipped(
     assert "no response could be checked" in (result.message or "")
 
 
-@pytest.mark.parametrize(("read", "checked"), [(True, True), (False, False)])
-def test_a_chunked_body_is_checked_once_the_test_has_read_it(
-    tmp_path: Path, read: bool, checked: bool
-) -> None:
+@pytest.mark.parametrize("end", ["read", "closed unread", "never closed"])
+def test_a_chunked_body_is_checked_once_the_test_has_read_it(tmp_path: Path, end: str) -> None:
     import httpx
 
     from hermetic.execute.plugin import _Recording
@@ -600,13 +598,16 @@ def test_a_chunked_body_is_checked_once_the_test_has_read_it(
         request=request,
     )
     recording.on_response(response)
-    assert responses.results() == []  # nothing is judged before the body is read
-    if read:
+    # Until the body is read the operation has only an unreadable response, so a stream the
+    # test never closes still leaves it reported as skipped.
+    (early,) = responses.results()
+    assert early.status == "skipped"
+    if end == "read":
         response.read()
-    else:
+    elif end == "closed unread":
         response.close()
     (result,) = responses.results()
-    if checked:
+    if end == "read":
         assert result.status == "passed" and unlisted(result) == ["b (status 200)"]
     else:
         assert result.status == "skipped"

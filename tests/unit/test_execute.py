@@ -314,6 +314,23 @@ def test_a_chunked_body_is_masked_like_any_other() -> None:
     assert "pw-123" in recording.known()  # and masked in later text too
 
 
+def test_a_chunked_response_is_timed_through_its_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hermetic.execute.plugin as plugin
+
+    clock = iter([0.0, 1.0, 5.0])  # request sent, headers in, body read
+    monkeypatch.setattr("hermetic.execute.plugin.time.perf_counter", lambda: next(clock))
+    from hermetic.net import origin_of
+
+    recording = plugin._Recording({origin_of("http://svc")})
+    request = httpx.Request("GET", "http://svc/x")
+    recording.on_request(request)
+    response = httpx.Response(200, content=iter([b"a", b"b"]), request=request)
+    recording.on_response(response)
+    assert recording.exchanges[0].duration_ms == 1000
+    response.read()
+    assert recording.exchanges[0].duration_ms == 5000
+
+
 def test_a_chunked_body_past_the_bound_is_not_kept_but_reaches_the_test() -> None:
     from hermetic.redact import MAX_BODY_CHARS
 
