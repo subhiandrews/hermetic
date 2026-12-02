@@ -266,22 +266,23 @@ class _Recording:
     def _on_body(self, response: httpx.Response, content: bytes | None) -> None:
         """Record a body `_Tee` copied, once its stream is closed; None if none was kept.
 
-        The duration is taken again here so it covers the body read, as it does for a body
-        with a Content-Length, which is read inside the hook.
+        A body read to its end is timed again here, so its duration covers the read as it does
+        for a body with a Content-Length (read inside the hook). One cut short keeps the hook's
+        time: its stream may be closed long after, when the test is done with it.
         """
-        update: dict[str, Any] = {
+        if content is None:  # nothing kept; the hook already registered the operation
+            return
+        known = self.known()
+        update = {
+            "response_body": redact_body(content, known),
             "duration_ms": (time.perf_counter() - response.request.extensions["hermetic_started"])
-            * 1000
+            * 1000,
         }
-        if content is not None:
-            known = self.known()
-            update["response_body"] = redact_body(content, known)
-            self._learn(known)
+        self._learn(known)
         index = response.request.extensions["hermetic_index"]
         with self._lock:
             self.exchanges[index] = self.exchanges[index].model_copy(update=update)
-        if content is not None:  # None was already registered by the hook
-            self._check(response, content)
+        self._check(response, content)
 
     def _check(self, response: httpx.Response, content: bytes | None) -> None:
         """Hand a response to the field check, which reads the body before it is redacted."""
