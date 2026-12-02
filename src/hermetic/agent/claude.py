@@ -87,9 +87,10 @@ Rules for the module:
   (/readyz/enable beside /readyz/disable). When a test first creates something it needs, make
   that request to the operation listed, with a body that satisfies its schema exactly: every
   required field, and each value within its type, pattern, length, range and enum. Make values
-  unique (a counter or uuid where the pattern allows it, letters only where it allows only
-  letters) without leaving the pattern. If that setup request is refused, fail the test with
-  pytest.fail saying the setup was refused and with what status; do not skip it. An entry's
+  unique (a uuid where the pattern allows it, never a bare counter, which repeats on every
+  run; letters only where it allows only letters) without leaving the pattern. If that setup
+  request is refused, fail the test with pytest.fail saying the setup was refused and with
+  what status; do not skip it. An entry's
   `security` names the credentials its operation needs (empty: none). Make every setup request
   with `hermetic_client`, which carries the run's credential, never with `hermetic_anonymous`;
   a setup request refused with 401 or 403 means the run has no credential for it, which the
@@ -109,8 +110,9 @@ Rules for the module:
   Never write a literal id or name the test did not create (a comment id 1, a user "bob"):
   another database does not have it. The one exception is an identity name the <identities>
   block lists, which hermetic_as takes as a string literal. For a missing resource use a fresh
-  random value of the id's own type: a uuid for a string id, for an integer id a large number
-  from a uuid (uuid.uuid4().int % 10**9 + 10**9), since `random` cannot be imported.
+  random value of the id's own type, inside its minimum and maximum if it has them: a uuid
+  for a string id, for an integer id a number from a uuid (uuid.uuid4().int % 10**9 + 10**9
+  when its range allows it), since `random` cannot be imported.
 - Every value that creates something (a username, email, title, slug, name) is unique to the
   test run, from a uuid (a counter alone repeats on every run, and the service keeps its data),
   in setup requests and in tests that expect a refusal. A service may accept the value you
