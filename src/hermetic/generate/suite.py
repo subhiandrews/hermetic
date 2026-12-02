@@ -21,6 +21,7 @@ from hermetic.diffing.manifest import (
     manifest_text,
     save_manifest,
 )
+from hermetic.diffing.related import RelatedIndex
 from hermetic.generate.access import AccessFile
 from hermetic.generate.author import (
     AuthoredTest,
@@ -109,6 +110,7 @@ def generate_suite(
     manifest_path = suite_dir / MANIFEST_NAME
     manifest = load_manifest(manifest_path)
     docs = DocsIndex(model.operations, model.docs)
+    related = RelatedIndex(model.operations)
     plan = plan_changes(
         model,
         manifest,
@@ -116,6 +118,7 @@ def generate_suite(
         force=force,
         existing_files=_existing_files(suite_dir),
         docs=docs,
+        related=related,
     )
 
     work: list[tuple[Operation, str, str | None]] = []  # operation, reason, previous source
@@ -128,7 +131,9 @@ def generate_suite(
     # one this run would write, with the longest note `_reason` allows, so a spec that cannot fit
     # fails here, before the paid authoring step, and not after the files are written.
     worst = {op.operation_id: _reason(reason, _WORST_NOTE) for op, reason, _ in work}
-    probe = Manifest(entries=_next_entries(manifest, plan, author.prompt_version, worst, docs))
+    probe = Manifest(
+        entries=_next_entries(manifest, plan, author.prompt_version, worst, docs, related)
+    )
     needed = len(manifest_text(probe).encode("utf-8"))
     if needed > MAX_MANIFEST_BYTES:
         raise GenerateError(
@@ -156,6 +161,7 @@ def generate_suite(
             mocks=tuple(mocks),
             security=operation.required_security(),
             identities=offer,
+            related=related.for_operation(operation.operation_id),
         )
         try:
             rejection: Rejection | None = None
@@ -255,7 +261,7 @@ def generate_suite(
     for entry in plan.dropped:
         (suite_dir / entry.test_file).unlink(missing_ok=True)
     reasons = {key: _reason(reason, result.note) for key, (result, reason) in authored.items()}
-    entries = _next_entries(manifest, plan, author.prompt_version, reasons, docs)
+    entries = _next_entries(manifest, plan, author.prompt_version, reasons, docs, related)
     save_manifest(manifest_path, Manifest(entries=entries))
     changes.extend(security_apply(probes, suite_dir))  # code writes them: free to redo
     return changes
@@ -279,13 +285,15 @@ def _next_entries(
     prompt_version: str,
     reasons: dict[str, str],
     docs: DocsIndex,
+    related: RelatedIndex,
 ) -> dict[str, ManifestEntry]:
     """The manifest's entries once `plan` is applied; `reasons` maps operation id to its reason.
 
     A rewritten test records the hash of the documents that bear on it, which is the hash of no
-    documents when the run was given none, so documents added later make it stale. A kept test
-    from before the field existed has no record: it gets the current one, so the documents are
-    compared from the next run on without rewriting anything now.
+    documents when the run was given none, so documents added later make it stale, and the hash
+    of the related operations it was shown. A kept test from before either field existed has no
+    record: it gets the current one, so they are compared from the next run on without rewriting
+    anything now.
     """
     entries = dict(manifest.entries)
     for operation in [*plan.added, *(m.operation for m in plan.modified)]:
@@ -297,13 +305,15 @@ def _next_entries(
             prompt_version=prompt_version,
             reason=reasons[operation.operation_id],
             docs_hash=docs.hash_for(operation.operation_id),  # no documents: the empty hash
+            related_hash=related.hash_for(operation.operation_id),
         )
     for operation_id in plan.unchanged:
         kept = entries[operation_id]
         if docs.present and kept.docs_hash is None:
-            entries[operation_id] = kept.model_copy(
-                update={"docs_hash": docs.hash_for(operation_id)}
-            )
+            kept = kept.model_copy(update={"docs_hash": docs.hash_for(operation_id)})
+        if kept.related_hash is None:
+            kept = kept.model_copy(update={"related_hash": related.hash_for(operation_id)})
+        entries[operation_id] = kept
     for entry in plan.dropped:
         del entries[entry.operation_id]
     return entries

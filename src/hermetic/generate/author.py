@@ -67,6 +67,9 @@ class AuthorRequest:
     security: tuple[tuple[str, ...], ...] = ()
     # None: the run has no other identity, and the test gets no `hermetic_as` fixture.
     identities: IdentityAccess | None = None
+    # The operations a test of this one may need to call (diffing/related.py): the creators of
+    # its parent resources and its siblings. Empty: the request has no <related> block.
+    related: tuple[Operation, ...] = ()
     # Set only on the second try, after the first answer could not be used.
     rejection: Rejection | None = None
 
