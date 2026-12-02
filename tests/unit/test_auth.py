@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,7 @@ TOKEN = "tok-3f9a1c77"
 KEY_ONE = "key-one-1111"
 KEY_TWO = "key-two-2222"
 ENV = {"A_TOKEN": TOKEN, "A_USER": "admin@example.com", "A_PASS": "pa55word"}
+KEYS = {"K1": KEY_ONE}
 
 
 def spec_with(tmp_path: Path, security: Any = None, top: Any = None) -> Path:
@@ -82,30 +85,73 @@ def test_an_api_key_travels_in_a_named_header_or_query_parameter() -> None:
 
 
 @pytest.mark.parametrize(
-    "value",
+    "name",
     [
-        "bearer",
-        "bearer=",
-        "=A_TOKEN",
-        "bearer=lower",
-        "bearer=eyJhbGciOi.payload.signature",  # a token pasted in place of a variable name
-        "token=A_TOKEN",
-        "bearer:x=A_TOKEN",
-        "basic=ONLY",
-        "basic=A:B:C",
-        "basic=A_USER:lower",
-        "header=A_TOKEN",
-        "header:=A_TOKEN",
-        "header:Bad Name=A_TOKEN",
-        "query=A_TOKEN",
-        "query:=A_TOKEN",
-        "query:bad name=A_TOKEN",
+        "api_key",  # Swagger Petstore's
+        "X-API-Key",
+        "!#$%&'*+-.^_`|~",  # every RFC 9110 tchar that is not a letter or digit
+        "a" * 100,
     ],
 )
-def test_a_malformed_value_is_refused_without_being_printed_back(value: str) -> None:
+def test_a_header_name_is_any_rfc_9110_token(name: str) -> None:
+    auth = parse_auth([f"header:{name}=A_TOKEN"], ENV)
+    assert auth.headers == {name: TOKEN}
+    assert auth.uses == (AuthUse(scheme="header", variables=["A_TOKEN"], name=name),)
+
+
+@pytest.mark.parametrize("name", ["app_id", "api-key", "v1.key", "~key", "Z" * 100])
+def test_a_query_parameter_name_is_any_unreserved_url_text(name: str) -> None:
+    auth = parse_auth([f"query:{name}=A_TOKEN"], ENV)
+    assert auth.params == {name: TOKEN}
+
+
+VARIABLE_PART = "environment variable that is not one"
+
+
+@pytest.mark.parametrize(
+    ("value", "part"),
+    [
+        ("bearer", "no variable after its ="),
+        ("bearer=", "no variable after its ="),
+        ("bearer:", "no variable after its ="),
+        ("=A_TOKEN", "kind of credential"),
+        ("token=A_TOKEN", "kind of credential"),
+        ("bearer:x=A_TOKEN", "kind of credential"),
+        ("basic:x=A_USER:A_PASS", "kind of credential"),
+        ("header=A_TOKEN", "kind of credential"),
+        ("query=A_TOKEN", "kind of credential"),
+        ("bearer=lower", VARIABLE_PART),
+        ("bearer=eyJhbGciOi.payload.signature", VARIABLE_PART),  # a token pasted in place
+        ("bearer=A_TOKEN:A_PASS", "bearer reads VAR after its =, 1 variable"),
+        ("basic=ONLY", "basic reads USER_VAR:PASS_VAR after its =, 2 variable"),
+        ("basic=A:B:C", "basic reads USER_VAR:PASS_VAR"),
+        ("basic=A_USER:lower", VARIABLE_PART),
+        ("header:X-Key=secret-value-1", VARIABLE_PART),
+        ("header:=A_TOKEN", "NAME that is not a header name"),
+        ("header:Bad Name=A_TOKEN", "NAME that is not a header name"),
+        ("header:x(y)=A_TOKEN", "NAME that is not a header name"),
+        ("header:näme=A_TOKEN", "NAME that is not a header name"),
+        (f"header:{'a' * 101}=A_TOKEN", "NAME that is not a header name"),
+        ("query:=A_TOKEN", "NAME that is not a query parameter name"),
+        ("query:bad name=A_TOKEN", "NAME that is not a query parameter name"),
+        ("query:a&b=A_TOKEN", "NAME that is not a query parameter name"),
+        ("query:a%20b=A_TOKEN", "NAME that is not a query parameter name"),
+        ("query:a+b=A_TOKEN", "NAME that is not a query parameter name"),
+        ("query:a#b=A_TOKEN", "NAME that is not a query parameter name"),
+        ("query:api_key[0]=A_TOKEN", "NAME that is not a query parameter name"),
+    ],
+)
+def test_a_malformed_value_names_the_bad_part_without_printing_it_back(
+    value: str, part: str
+) -> None:
     with pytest.raises(AuthError) as caught:
         parse_auth([value], ENV)
-    assert str(caught.value) == FORMS
+    text = str(caught.value)
+    assert text.startswith("--auth ") and part in text
+    assert (FORMS in text) == (part in ("no variable after its =", "kind of credential"))
+    kind, _, variables = value.partition("=")
+    typed = [kind.partition(":")[2], variables]  # what was typed: either may be a secret
+    assert not any(len(t) >= 4 and t in text for t in typed)
 
 
 @pytest.mark.parametrize(
@@ -263,6 +309,37 @@ def test_fails_showing_what_it_got(hermetic_client):
     assert REDACTED in (result.message or "") and REDACTED in (exchange.response_body or "")
     everything = result.model_dump_json()
     assert KEY_ONE not in everything and KEY_TWO not in everything
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "api_key",  # Swagger Petstore's, which looks secret by its name
+        "X~Plain.Name!",  # a token that does not: the value is masked as a known credential
+    ],
+)
+def test_a_header_named_with_any_token_is_sent_as_named_and_hidden_everywhere(
+    server: str, tmp_path: Path, name: str
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+def test_fails_showing_what_it_got(hermetic_client):
+    assert False, hermetic_client.get("/headers").text
+""",
+    )
+    (result,) = execute_suite(suite, server, auth=parse_auth([f"header:{name}=K1"], KEYS))
+    assert result.status == "failed"
+    (exchange,) = result.exchanges
+    assert json.loads(exchange.response_body or "{}")[name] == REDACTED  # it arrived as named
+    sent = {k.lower(): v for k, v in exchange.request_headers.items()}
+    assert sent[name.lower()] == REDACTED
+    assert REDACTED in (result.message or "")
+    assert KEY_ONE not in result.model_dump_json()
+    assert result.curl is not None
+    argv = shlex.split(result.curl)
+    header = next(a for a in argv if a.lower().startswith(name.lower() + ":"))
+    assert header.endswith(": $" + re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_"))
 
 
 def test_a_query_key_is_hidden_in_the_form_the_url_carries_it(server: str, tmp_path: Path) -> None:

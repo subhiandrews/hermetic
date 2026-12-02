@@ -59,7 +59,7 @@ def test_marker_without_args():
     assert boom.exchanges[0].request_headers["authorization"] == REDACTED
     assert json.loads(boom.exchanges[0].response_body or "")["token"] == REDACTED
     assert boom.curl is not None and "s3cret" not in boom.curl
-    assert '"authorization: $AUTHORIZATION"' in boom.curl
+    assert "'authorization: '\"$AUTHORIZATION\"" in boom.curl
 
     skipped = results["test_skipped"]
     assert (skipped.status, skipped.message) == ("skipped", "Skipped: not yet")
