@@ -18,6 +18,7 @@ from hermetic.history.models import Exchange, NoResponse, TestResult, TestStatus
 from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (
+    CASE_MARK,
     MAX_BODY_CHARS,
     MaskWith,
     Secrets,
@@ -360,6 +361,9 @@ class HermeticPlugin:
         self._allowed = {origin_of(target)}
         self._recordings: dict[str, _Recording] = {}
         self._operations: dict[str, str] = {}
+        self._cases: dict[str, str] = {}  # nodeid -> its position in its parametrization
+        self._collected: set[str] = set()  # every nodeid collected
+        self._taken: set[str] = set()  # the masked ids given so far
         self._durations: dict[str, float] = {}
         self._started: dict[str, float] = {}  # nodeid -> when its first phase began
         self._finished: dict[str, float] = {}  # nodeid -> when its latest phase ended
@@ -523,9 +527,14 @@ class HermeticPlugin:
 
     def pytest_collection_modifyitems(self, items: list[pytest.Item]) -> None:
         for item in items:
+            # Every id a test can keep unmasked; a masked id must never take one (`_test_id`).
+            self._collected.add(item.nodeid)
             marker = item.get_closest_marker("operation")
             if marker is not None and marker.args:
                 self._operations[item.nodeid] = str(marker.args[0])
+            case = case_position(item)
+            if case is not None:
+                self._cases[item.nodeid] = case
 
     def configured_secrets(self) -> set[str]:
         """The run's own credentials: those of `--target` and `--auth`, tokens received too."""
@@ -614,9 +623,7 @@ class HermeticPlugin:
         )
         exchanges = recording.final_exchanges()
         return TestResult(
-            # pytest puts a parametrize value in the id verbatim, so one can carry a credential
-            # the test also sent (read from the environment, say), in a header or a body field.
-            test_id=mask_test_id(
+            test_id=self._test_id(
                 nodeid, recording.known() | Secrets(credentials=set(self.configured_secrets()))
             ),
             operation_id=self._operations.get(nodeid),
@@ -638,6 +645,31 @@ class HermeticPlugin:
             else None,
         )
 
+    def _test_id(self, nodeid: str, secrets: Secrets) -> str:
+        """`nodeid` as the record keeps it: masked, and never the same as another test's.
+
+        pytest puts a parametrize value in the id verbatim, so one can carry a credential the
+        test also sent (read from the environment, say), in a header or a body field. An id
+        masking leaves alone is returned as it is. A masked one carries its case's position
+        (`mask_test_id`), which keeps the cases of one test apart; should it still match an id
+        collected in this run or one already given (an id with `[` in a file name, which
+        has no position, or a nodeid that happens to read like a masked one), a counter after
+        `~` follows: after the position, inside the brackets, or at the end when there is no
+        position. Positions are digits and `-`, so a counter never makes an id a later case's
+        position would. An unmasked id is never changed, so it is the masked one that gives way.
+        """
+        case = self._cases.get(nodeid)
+        masked = mask_test_id(nodeid, secrets, case)
+        if masked == nodeid:
+            return nodeid
+        positioned = case is not None and masked.endswith(f"{CASE_MARK}{case}]")
+        unique, count = masked, 1
+        while unique in self._collected or unique in self._taken:
+            count += 1
+            unique = f"{masked[:-1]}~{count}]" if positioned else f"{masked}~{count}"
+        self._taken.add(unique)
+        return unique
+
     def _extend(self, nodeid: str, *, finished: float) -> None:
         """Move a settled test's end to `finished`, and count every phase in its time."""
         index = self._position[nodeid]
@@ -654,6 +686,39 @@ class HermeticPlugin:
         self.results[index] = old.model_copy(
             update={"status": status, "message": message, "curl": _repro(status, old.exchanges)}
         )
+
+
+def case_position(item: pytest.Item) -> str | None:
+    """Where a parametrized test's case sits in its parametrization, or None when it has none.
+
+    Read from `callspec.indices`, which pytest fixes when it generates the cases, before any
+    is selected or deselected, so the same case gets the same position in every run of the
+    same suite. One number per `parametrize` marker, since the arguments of
+    `parametrize("a,b", ...)` share one index, and one for each other argument (a fixture's
+    `params`, a `pytest_generate_tests` call), in the order of pytest's own id. Every case of
+    a test has as many, so when they are all the same number it is given once: pytest gives
+    each argument a marker names the case's place among all the test's cases, so a test
+    parametrized directly, stacked markers included, gets one number (`3`), and one that
+    also uses a parametrized fixture gets two (`1-6`). Nothing is drawn from a value.
+    """
+    callspec = getattr(item, "callspec", None)
+    if callspec is None:
+        return None
+    together: dict[str, frozenset[str]] = {}
+    for mark in item.iter_markers("parametrize"):
+        names = mark.args[0] if mark.args else mark.kwargs.get("argnames", ())
+        if isinstance(names, str):
+            names = names.split(",")
+        group = frozenset(str(name).strip() for name in names)
+        together.update(dict.fromkeys(group, group))
+    indices: dict[str, int] = callspec.indices
+    done: set[str] = set()
+    parts: list[str] = []
+    for name, index in indices.items():
+        if name not in done:
+            done |= together.get(name, frozenset({name}))
+            parts.append(str(index))
+    return parts[0] if len(set(parts)) == 1 else "-".join(parts)
 
 
 def _instant(seconds: float) -> str:

@@ -10,6 +10,8 @@ import pytest
 
 from hermetic.execute import ExecuteError, execute_suite
 from hermetic.history import TestResult
+from hermetic.logs import LogLine, LogRead
+from hermetic.logs.signature import error_signature
 from hermetic.redact import REDACTED
 
 
@@ -819,4 +821,194 @@ def test_junk_key(hermetic_client, key):
 """,
     )
     (result,) = execute_suite(suite, server)
-    assert result.test_id == f"test_api.py::test_junk_key[{REDACTED}]"  # not test_[REDACTED]_key
+    # Not test_[REDACTED]_key; masked, it carries its case's position.
+    assert result.test_id == f"test_api.py::test_junk_key[{REDACTED}#0]"
+
+
+# --- masked test ids stay distinct ---
+
+_BAD_AUTHORIZATION = """
+import pytest
+
+BAD = ["Bearer not-a-real-token", "Basic Zm9vOmJhcg==", "Token abcdef12", "garbage-value", "x.y.z1"]
+
+@pytest.mark.parametrize("value", BAD)
+def test_validate_with_bad_authorization_header(hermetic_client, value):
+    hermetic_client.get("/ok", headers={"Authorization": value})
+
+@pytest.mark.parametrize("name", ["plain", "also plain"])
+def test_unmasked(hermetic_client, name):
+    hermetic_client.get("/ok", params={"name": name})
+
+def test_not_parametrized(hermetic_client):
+    hermetic_client.get("/ok")
+"""
+_BAD_ID = "test_api.py::test_validate_with_bad_authorization_header"
+
+
+def test_masked_cases_of_one_test_keep_distinct_ids(server: str, tmp_path: Path) -> None:
+    # Five values in a credential header all mask to [REDACTED]: each case keeps its position.
+    results = execute_suite(write_suite(tmp_path, _BAD_AUTHORIZATION), server)
+    assert [r.test_id for r in results] == [
+        *(f"{_BAD_ID}[{REDACTED}#{i}]" for i in range(5)),
+        # Ids masking does not change are kept byte for byte, with no position.
+        "test_api.py::test_unmasked[plain]",
+        "test_api.py::test_unmasked[also plain]",
+        "test_api.py::test_not_parametrized",
+    ]
+
+
+def test_a_masked_case_keeps_its_position_when_only_some_cases_run(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(tmp_path, _BAD_AUTHORIZATION)
+    (suite / "conftest.py").write_text(
+        """
+def pytest_collection_modifyitems(config, items):
+    keep = [i for i in items if i.nodeid.endswith(("[Token abcdef12]", "[x.y.z1]"))]
+    config.hook.pytest_deselected(items=[i for i in items if i not in keep])
+    items[:] = keep
+"""
+    )
+    ids = [r.test_id for r in execute_suite(suite, server)]
+    assert ids == [f"{_BAD_ID}[{REDACTED}#2]", f"{_BAD_ID}[{REDACTED}#4]"]
+    # A single file as the suite: the same ids.
+    (suite / "conftest.py").unlink()
+    ids = [r.test_id for r in execute_suite(suite / "test_api.py", server)]
+    assert ids[:5] == [f"{_BAD_ID}[{REDACTED}#{i}]" for i in range(5)]
+
+
+def test_a_masked_id_says_nothing_of_the_value(server: str, tmp_path: Path) -> None:
+    # The position depends on where a case is, not on what it holds: other secrets of other
+    # lengths in the same places give the very same ids.
+    source = """
+import pytest
+
+@pytest.mark.parametrize("value", [{values}])
+def test_secret(hermetic_client, value):
+    hermetic_client.get("/ok", headers={{"X-Api-Key": value}})
+"""
+    short, long = ["abcd", "efgh"], ["a-much-longer-secret-1", "another-one-of-31-characters!!"]
+    ids = []
+    for where, values in (("first", short), ("second", long)):
+        (tmp_path / where).mkdir()
+        suite = write_suite(tmp_path / where, source.format(values=", ".join(map(repr, values))))
+        results = execute_suite(suite, server)
+        for result, value in zip(results, values, strict=True):
+            assert value not in result.test_id
+        ids.append([r.test_id for r in results])
+    assert ids[0] == ids[1] == [f"test_api.py::test_secret[{REDACTED}#{i}]" for i in (0, 1)]
+
+
+def test_stacked_and_fixture_parametrizations_give_short_distinct_positions(
+    server: str, tmp_path: Path
+) -> None:
+    suite = write_suite(
+        tmp_path,
+        """
+import pytest
+
+@pytest.fixture(params=["p", "q"])
+def flavour(request):
+    return request.param
+
+@pytest.mark.parametrize("scheme,token", [("Bearer", "tok-aaaa-1111"), ("Bearer", "tok-bbbb-2222")])
+@pytest.mark.parametrize("n", [1, 2])
+def test_stacked(hermetic_client, n, scheme, token):
+    hermetic_client.get("/ok", headers={"Authorization": f"{scheme} {token}"})
+
+@pytest.mark.parametrize(argnames=["token"], argvalues=[["tok-cccc-3333"], ["tok-dddd-4444"]])
+def test_with_fixture(hermetic_client, flavour, token):
+    hermetic_client.get("/ok", headers={"Authorization": f"Bearer {token}"})
+""",
+    )
+    ids = [r.test_id.partition("::")[2] for r in execute_suite(suite, server)]
+    assert ids == [
+        # Every argument a marker names carries the case's place among all its test's cases,
+        # so stacked markers give one number, and `scheme,token` is not counted twice.
+        f"test_stacked[1-Bearer-{REDACTED}#0]",
+        f"test_stacked[1-Bearer-{REDACTED}#1]",
+        f"test_stacked[2-Bearer-{REDACTED}#2]",
+        f"test_stacked[2-Bearer-{REDACTED}#3]",
+        # A parametrized fixture's index is its own: both numbers, unless they are the same.
+        f"test_with_fixture[p-{REDACTED}#0]",
+        f"test_with_fixture[p-{REDACTED}#0-1]",
+        f"test_with_fixture[q-{REDACTED}#1-2]",
+        f"test_with_fixture[q-{REDACTED}#1-3]",
+    ]
+
+
+def test_a_masked_id_never_takes_an_id_another_test_keeps(server: str, tmp_path: Path) -> None:
+    suite = write_suite(
+        tmp_path,
+        f"""
+import pytest
+
+@pytest.mark.parametrize("key", ["s3cret-key-0001", pytest.param("plain", id="{REDACTED}#0")])
+def test_key(hermetic_client, key):
+    hermetic_client.get("/ok", headers={{"X-Api-Key": key}})
+""",
+    )
+    masked, literal = (r.test_id for r in execute_suite(suite, server))
+    # The case whose id masking left alone keeps it; the masked one gives way, after its
+    # position, so it cannot take a later case's position either.
+    assert literal == f"test_api.py::test_key[{REDACTED}#0]"
+    assert masked == f"test_api.py::test_key[{REDACTED}#0~2]"
+
+
+def test_a_masked_id_without_a_position_is_still_distinct() -> None:
+    from hermetic.execute.plugin import HermeticPlugin
+    from hermetic.redact import Secrets
+
+    # A `[` in a directory name puts a value before any parametrize part, and a test with no
+    # parametrization has no position: a counter keeps two such ids apart.
+    plugin = HermeticPlugin("http://127.0.0.1:1", timeout=1.0)
+    secrets = Secrets(credentials={"sekrit-1111", "sekrit-2222"})
+    first = plugin._test_id("d[sekrit-1111]/test_a.py::test_a", secrets)
+    second = plugin._test_id("d[sekrit-2222]/test_a.py::test_a", secrets)
+    assert first == f"d[{REDACTED}]/test_a.py::test_a"
+    assert second == f"d[{REDACTED}]/test_a.py::test_a~2"
+    assert plugin._test_id("d[open]/test_a.py::test_a", secrets) == "d[open]/test_a.py::test_a"
+
+
+class _Traced:
+    """A log source that prints the lines the tests wrote to `path`, whenever it is asked."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def read(self, since: Any, until: Any) -> LogRead:
+        return LogRead([LogLine(None, line) for line in self.path.read_text().splitlines()])
+
+
+def test_log_lines_go_to_the_case_that_caused_them_when_masked_ids_would_have_matched(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    printed = tmp_path / "printed.log"
+    printed.write_text("")
+    monkeypatch.setenv("PRINTED_LOG", str(printed))
+    suite = write_suite(
+        tmp_path,
+        """
+import os
+import pytest
+
+ERRORS = {"Bearer first-secret": "KeyError", "Bearer other-secret": "ValueError"}
+
+@pytest.mark.parametrize("value", list(ERRORS))
+def test_bad(hermetic_client, value):
+    response = hermetic_client.get("/ok", headers={"Authorization": value})
+    with open(os.environ["PRINTED_LOG"], "a") as log:
+        log.write(f"{ERRORS[value]}: boom {response.request.headers['traceparent']}\\n")
+    raise AssertionError("refused")
+""",
+    )
+    first, second = execute_suite(suite, server, logs={"fake:api": _Traced(printed)})
+    # Both used to be `test_bad[[REDACTED]]`, so each took the other's line for its own.
+    assert first.test_id == f"test_api.py::test_bad[{REDACTED}#0]"
+    assert second.test_id == f"test_api.py::test_bad[{REDACTED}#1]"
+    for result, error in ((first, "KeyError"), (second, "ValueError")):
+        (excerpt,) = result.logs
+        # Each line goes to the case that sent its trace id, and the signature is its own.
+        assert [mark.test_id for mark in excerpt.marks] == [first.test_id, second.test_id]
+        assert error_signature(result.logs, result.test_id) == error
