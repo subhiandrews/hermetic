@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from hermetic.agent.claude import (
     MAX_RELATED_CHARS,
@@ -110,6 +111,18 @@ def test_paths_at_the_root_are_not_siblings_of_each_other() -> None:
 def test_a_prefix_that_ends_in_a_parameter_is_not_a_collection() -> None:
     ops = [op("POST", "/a/{x}", "postOnItem"), op("GET", "/a/{x}/{y}", "deep")]
     assert related_ids(RelatedIndex(ops), "deep") == []
+
+
+def test_the_text_around_a_parameter_still_tells_paths_apart() -> None:
+    ops = [
+        op("POST", "/files/{id}.json/notes", "noteOnJson"),
+        op("POST", "/files/{name}/notes", "noteOnFile"),
+        op("GET", "/files/{fileId}/notes/{noteId}", "getNote"),
+        op("GET", "/files/{id}.json/notes/{noteId}", "getJsonNote"),
+    ]
+    index = RelatedIndex(ops)
+    assert related_ids(index, "getNote") == ["noteOnFile"]
+    assert related_ids(index, "getJsonNote") == ["noteOnJson"]
 
 
 def test_the_selection_is_capped_and_an_unknown_operation_has_none() -> None:
@@ -236,12 +249,70 @@ def test_the_prompt_lists_each_related_operation_with_its_schema() -> None:
     assert shown["parameters"][0]["name"] == "x"
 
 
-def test_the_related_block_is_cut_at_whole_operations_and_says_so() -> None:
-    big: dict[str, object] = {"type": "object", "description": "x" * (MAX_RELATED_CHARS // 2)}
-    many = tuple(op("POST", f"/c{n}", f"c{n}", body=big) for n in range(3))
-    prompt = build_prompt(request_with(many))
-    assert prompt.count('"operationId": "c') == 1
-    assert "(more related operations not listed)" in prompt
+def related_entries(prompt: str) -> list[dict[str, Any]]:
+    block = prompt.split("<related>\n", 1)[1].split("\n</related>", 1)[0]
+    return [json.loads(line.replace("<\\/", "</")) for line in block.split("\n")]
+
+
+def test_a_single_oversized_creator_is_shown_with_lean_schemas_not_dropped() -> None:
+    wordy: dict[str, object] = {
+        "type": "object",
+        "required": ["lastName"],
+        "description": "x" * MAX_RELATED_CHARS,
+        "properties": {
+            # a property named like a keyword is a name, and stays
+            "description": {"type": "string", "title": "t" * 100},
+            "lastName": {"type": "string", "pattern": "^[a-z]+$", "examples": ["smith"]},
+            "tags": {"type": "array", "items": {"type": "string", "description": "d"}},
+            "kind": {"oneOf": [{"const": "a", "title": "A"}], "x-note": "n"},
+            "extra": {"additionalProperties": {"type": "integer", "example": 1}},
+            "anything": True,  # a boolean schema (OpenAPI 3.1) has nothing to leave out
+        },
+    }
+    prompt = build_prompt(request_with((op("POST", "/owners", "addOwner", body=wordy),)))
+    (entry,) = related_entries(prompt)
+    assert len(prompt) < MAX_RELATED_CHARS + 5_000
+    assert entry["operationId"] == "addOwner" and "without their descriptions" in entry["shortened"]
+    schema = entry["requestBody"]["content"]["application/json"]
+    assert "description" not in schema and schema["required"] == ["lastName"]
+    properties = schema["properties"]
+    assert properties["description"] == {"type": "string"}
+    assert properties["lastName"] == {"type": "string", "pattern": "^[a-z]+$"}
+    assert properties["tags"]["items"] == {"type": "string"}
+    assert properties["kind"] == {"oneOf": [{"const": "a"}]}
+    assert properties["extra"] == {"additionalProperties": {"type": "integer"}}
+    assert properties["anything"] is True
+
+
+def test_schemas_still_too_large_are_left_out_and_the_operation_kept() -> None:
+    huge: dict[str, object] = {
+        "type": "object",
+        "properties": {f"p{n}": {"type": "string", "pattern": "x" * 50} for n in range(500)},
+    }
+    creator = op("POST", "/owners", "addOwner", body=huge).model_copy(
+        update={
+            "parameters": [
+                Parameter(name="q", location="query", required=True, json_schema={"type": "string"})
+            ],
+            "security": [{"api_key": []}],
+        }
+    )
+    sibling = op("POST", "/owners/x", "other")
+    first, second = related_entries(build_prompt(request_with((creator, sibling))))
+    assert first["operationId"] == "addOwner" and "left out" in first["shortened"]
+    assert first["requestBody"] == {"required": True, "content": ["application/json"]}
+    assert first["parameters"] == [{"name": "q", "location": "query", "required": True}]
+    assert first["security"] == [["api_key"]]
+    assert second["operationId"] == "other" and "shortened" not in second
+    assert second["security"] == [] and second["requestBody"] is None
+
+
+def test_a_related_entry_names_the_credential_its_operation_needs() -> None:
+    secured = op("POST", "/owners", "addOwner").model_copy(
+        update={"security": [{"oauth": ["write"]}, {"api_key": []}]}
+    )
+    (entry,) = related_entries(build_prompt(request_with((secured,))))
+    assert entry["security"] == [["oauth"], ["api_key"]]
 
 
 def test_a_request_with_no_related_operations_has_no_block() -> None:

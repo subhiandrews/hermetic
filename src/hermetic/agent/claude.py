@@ -89,7 +89,12 @@ Rules for the module:
   required field, and each value within its type, pattern, length, range and enum. Make values
   unique (a counter or uuid where the pattern allows it, letters only where it allows only
   letters) without leaving the pattern. If that setup request is refused, fail the test with
-  pytest.fail saying the setup was refused and with what status; do not skip it.
+  pytest.fail saying the setup was refused and with what status; do not skip it. An entry's
+  `security` names the credentials its operation needs (empty: none). Make every setup request
+  with `hermetic_client`, which carries the run's credential, never with `hermetic_anonymous`;
+  a setup request refused with 401 or 403 means the run has no credential for it, which the
+  failure says. An entry whose schemas were shortened or left out says so: then build the
+  request from what it does show and the docs.
 - Cover the documented success response, each documented error response you can trigger,
   and a request that breaks a documented constraint. Assert on status code and on the
   response shape the spec describes. Do not assert on values the spec does not promise.
@@ -206,33 +211,86 @@ def build_prompt(request: AuthorRequest) -> str:
 
 
 def _related_lines(related: tuple[Operation, ...]) -> str:
-    """One JSON object per related operation, as much of each as a setup request needs, cut at
-    a fixed size: whole operations only, so a schema is never shown half."""
+    """One JSON object per related operation, each within an equal share of the block's size.
 
+    Every operation is listed, since the one a test needs may be any of them: an entry over its
+    share shows its schemas without their documentation keywords, and one still over it leaves
+    the schemas out (keeping each parameter's name and where it goes), and says which it did.
+    """
+    share = MAX_RELATED_CHARS // len(related)
+    return "\n".join(_related_entry(operation, share) for operation in related)
+
+
+def _related_entry(operation: Operation, share: int) -> str:
     def cut(text: str | None) -> str | None:
         return None if text is None else text[:MAX_RELATED_TEXT_CHARS]
 
-    lines: list[str] = []
-    size = 0
-    for operation in related:
-        shown = {
-            "method": operation.method,
-            "path": operation.path,
-            "operationId": operation.operation_id,
-            "summary": cut(operation.summary),
-            "description": cut(operation.description),
-            "parameters": [p.model_dump(mode="json") for p in operation.parameters],
-            "requestBody": None
-            if operation.request_body is None
-            else operation.request_body.model_dump(mode="json"),
-        }
-        line = json.dumps(shown, sort_keys=True, ensure_ascii=False)
-        if size + len(line) > MAX_RELATED_CHARS:
-            lines.append("(more related operations not listed)")
-            break
-        lines.append(line)
-        size += len(line) + 1
-    return "\n".join(lines)
+    head: dict[str, Any] = {
+        "method": operation.method,
+        "path": operation.path,
+        "operationId": operation.operation_id,
+        "summary": cut(operation.summary),
+        "description": cut(operation.description),
+        # Scheme names only: which credential a setup call to it needs, if any.
+        "security": [list(each) for each in operation.required_security()],
+    }
+    parameters = [p.model_dump(mode="json") for p in operation.parameters]
+    body = (
+        None if operation.request_body is None else operation.request_body.model_dump(mode="json")
+    )
+    full = {**head, "parameters": parameters, "requestBody": body}
+    line = json.dumps(full, sort_keys=True, ensure_ascii=False)
+    if len(line) <= share:
+        return line
+    lean = {
+        **head,
+        "parameters": [{**p, "json_schema": _lean(p["json_schema"])} for p in parameters],
+        "requestBody": None
+        if body is None
+        else {**body, "content": {k: _lean(v) for k, v in body["content"].items()}},
+        "shortened": "schemas shown without their descriptions, titles and examples, to fit",
+    }
+    line = json.dumps(lean, sort_keys=True, ensure_ascii=False)
+    if len(line) <= share:
+        return line
+    bare = {
+        **head,
+        "parameters": [
+            {"name": p["name"], "location": p["location"], "required": p["required"]}
+            for p in parameters
+        ],
+        "requestBody": None
+        if body is None
+        else {"required": body["required"], "content": sorted(body["content"])},
+        "shortened": "schemas left out: too large to show; build the request from the docs",
+    }
+    return json.dumps(bare, sort_keys=True, ensure_ascii=False)
+
+
+# What a schema says for people, not what it allows: left out first when an entry must shrink.
+_DOC_KEYWORDS = frozenset({"description", "title", "example", "examples", "externalDocs"})
+_SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
+_SCHEMA_LISTS = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+
+
+def _lean(schema: Any) -> Any:
+    """`schema` without its documentation keywords, read by position: a property named
+    `description` is a name under `properties`, and is kept."""
+    if not isinstance(schema, dict):
+        return schema
+    lean: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in _DOC_KEYWORDS or key.startswith("x-"):
+            continue
+        if key in _SCHEMA_MAPS and isinstance(value, dict):
+            lean[key] = {name: _lean(sub) for name, sub in value.items()}
+        elif key in _SCHEMA_LISTS and isinstance(value, list):
+            lean[key] = [_lean(sub) for sub in value]
+        elif key in ("items", "additionalProperties", "not"):
+            lean[key] = _lean(value)
+        else:
+            lean[key] = value
+    return lean
 
 
 def _auth_line(security: tuple[tuple[str, ...], ...]) -> str:

@@ -18,13 +18,15 @@ Two rules, read from paths only (no names, no word lists), so they hold for any 
   root are not siblings of each other: every top-level path would be one, which says nothing.
 
 Parameter names do not matter when paths are compared (`/owners/{id}/pets` is
-`/owners/{ownerId}/pets`). The result is in a fixed order and capped, and its hash goes into the
-manifest, so a change to a related operation rewrites exactly the tests that were shown it.
+`/owners/{ownerId}/pets`), but the text around a parameter does (`/{id}.json` is not `/{id}`).
+The result is in a fixed order and capped, and its hash goes into the manifest, so a change to
+a related operation rewrites exactly the tests that were shown it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 
 from hermetic.ingest.models import Operation
@@ -32,13 +34,18 @@ from hermetic.ingest.models import Operation
 MAX_RELATED = 8  # a test needs a few; a spec with many siblings must not flood the prompt
 
 
+_PARAMETER = re.compile(r"\{[^{}/]*\}")
+
+
 def _segments(path: str) -> tuple[str, ...]:
-    """The path's segments, with every parameter segment as `{}` so names do not matter."""
-    return tuple("{}" if "{" in part else part for part in path.strip("/").split("/") if part)
+    """The path's segments with each parameter's name left out (`{id}.json` is `{}.json`), so
+    names do not matter and the literal text around a parameter still does."""
+    return tuple(_PARAMETER.sub("{}", part) for part in path.strip("/").split("/") if part)
 
 
 def _literal(segment: str) -> bool:
-    return segment != "{}"
+    """A segment with no parameter in it."""
+    return "{" not in segment
 
 
 def _collections(segments: tuple[str, ...]) -> list[tuple[str, ...]]:
