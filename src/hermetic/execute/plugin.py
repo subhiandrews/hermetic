@@ -606,9 +606,7 @@ class HermeticPlugin:
     def _masked(self, nodeid: str, report: pytest.TestReport) -> str | None:
         """The report's message with any credential this test sent or received masked."""
         recording = self._recordings.get(nodeid)
-        return _message_of(
-            report, recording.known() if recording else self.configured_secrets()
-        )
+        return _message_of(report, recording.known() if recording else self.configured_secrets())
 
     def _result(self, nodeid: str, status: TestStatus, message: str | None) -> TestResult:
         recording = self._recordings.get(
