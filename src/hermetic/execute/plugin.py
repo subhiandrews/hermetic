@@ -403,11 +403,11 @@ class HermeticPlugin:
                 raise AuthError(f"identity {name}: {exc}") from exc
         recording = self._recordings.setdefault(
             request.node.nodeid,
-            _Recording(self._allowed, self._auth.all_secrets(), self._responses),
+            _Recording(self._allowed, frozenset(self.configured_secrets()), self._responses),
         )
         # The recording may be older than a token this client just fetched: hide it now, not
         # only once a request carries it, so a failure that quotes it is masked too.
-        recording.learn(self._auth.all_secrets())
+        recording.learn(frozenset(self.configured_secrets()))
         return _Client(
             recording,
             base_url=self._target,
@@ -607,12 +607,12 @@ class HermeticPlugin:
         """The report's message with any credential this test sent or received masked."""
         recording = self._recordings.get(nodeid)
         return _message_of(
-            report, recording.known() if recording else set(self._auth.all_secrets())
+            report, recording.known() if recording else self.configured_secrets()
         )
 
     def _result(self, nodeid: str, status: TestStatus, message: str | None) -> TestResult:
         recording = self._recordings.get(
-            nodeid, _Recording(self._allowed, self._auth.all_secrets())
+            nodeid, _Recording(self._allowed, frozenset(self.configured_secrets()))
         )
         exchanges = recording.final_exchanges()
         return TestResult(

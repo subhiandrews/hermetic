@@ -404,6 +404,29 @@ def test_leaks(hermetic_client, value):
         assert REDACTED in (result.message or "") and REDACTED in result.logs[0].text
 
 
+def test_a_short_target_query_secret_appears_nowhere_a_run_keeps(
+    server: str, tmp_path: Path
+) -> None:
+    # A --target query secret is the run's own credential, so it is masked as a substring
+    # from 4 characters, not as a learned value only from 8.
+    short = "Tq5zK"
+    suite = write_suite(
+        tmp_path,
+        f"""
+import json
+
+
+def test_leaks(hermetic_client):
+    hermetic_client.post("/pets", json={{"note": "a{short}b", "phone": "{short}"}})
+    raise RuntimeError("quoting x{short}y in " + json.dumps({{"k": "{short}"}}))
+""",
+    )
+    (result,) = execute_suite(suite, f"{server}?api_token={short}")
+    assert result.status == "failed" and result.exchanges and result.curl is not None
+    assert short not in result.model_dump_json()
+    assert REDACTED in (result.message or "")
+
+
 def test_a_basic_credential_appears_nowhere_a_run_keeps(server: str, tmp_path: Path) -> None:
     suite = write_suite(
         tmp_path,

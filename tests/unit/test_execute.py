@@ -805,7 +805,7 @@ def test_login_wrong_credentials(hermetic_client):
     assert "'username': 'theUser'" in message
 
 
-def test_a_credential_header_sent_by_the_test_is_masked_in_its_test_id_as_a_word(
+def test_a_credential_header_sent_by_the_test_is_masked_in_its_test_id_parameters_only(
     server: str, tmp_path: Path
 ) -> None:
     suite = write_suite(
