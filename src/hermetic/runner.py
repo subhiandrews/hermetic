@@ -10,6 +10,7 @@ from pathlib import Path
 from hermetic import __version__
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth
+from hermetic.execute.causes import group_causes, label_causes
 from hermetic.history import GenerationUsage, RunRecord, RunStore, RunStoreError, SuiteChange
 from hermetic.history.models import Outage
 from hermetic.ingest import ServiceModel
@@ -44,7 +45,9 @@ def run_suite(
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
 
-    With `logs`, each failing test carries what those sources printed while it ran.
+    With `logs`, each failing test carries what those sources printed while it ran. With a
+    `model`, each test that did not pass carries its likely cause (`execute/causes.py`), and
+    the record groups them.
 
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
@@ -64,6 +67,8 @@ def run_suite(
         outages=outages,
     )
     finished = datetime.now(UTC)
+    if model is not None:  # which tests went wrong for which reason, read against the spec
+        results = label_causes(results, model, target)
     record = RunRecord(
         service=service,
         run_id=new_run_id(started),
@@ -80,6 +85,7 @@ def run_suite(
         unauthenticated=unauthenticated,
         generation=generation,
         outages=outages,
+        cause_groups=group_causes(results),
     )
     try:
         store.save(record)

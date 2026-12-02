@@ -11,6 +11,7 @@ from hermetic.usage import GenerationUsage
 
 TestStatus = Literal["passed", "failed", "error", "skipped"]
 NoResponse = Literal["dropped", "unreachable", "timeout", "other"]
+Cause = Literal["test", "service", "undocumented", "expectation"]
 ChangeKind = Literal["added", "modified", "dropped"]
 RECENT_RUNS = 20  # how many of a service's newest runs its summary carries
 # How the id of a response field check's result starts; it is not a test, and sends nothing.
@@ -89,6 +90,16 @@ class TestResult(_Frozen):
     # the test up in the service's traces or logs. None for a test that made no request, for
     # what is not a test, and in older records.
     trace_id: str | None = None
+    # Whose fault a failed, errored or skipped test most likely is, read from its requests against
+    # the spec (`execute/causes.py`): `test` (it could not set up), `service` (a 5xx or no
+    # answer), `undocumented` (a status the spec does not declare) or `expectation` (a declared
+    # status the test did not expect). None without a spec, when nothing tells, and in older
+    # records. `cause_operation` and `cause_status` are what the reports group by: the
+    # operation that answered and its status (None when no answer came).
+    cause: Cause | None = None
+    cause_detail: str | None = None  # one line naming the operation and status, never a body
+    cause_operation: str | None = None
+    cause_status: int | None = None
 
 
 class Outage(_Frozen):
@@ -110,6 +121,21 @@ class Outage(_Frozen):
     answered_again_at: str | None
     logs: list[LogExcerpt] = Field(default_factory=list)  # with `--logs`: around the outage
     trace_id: str | None = None  # that test's trace id; older records have none
+
+
+class CauseGroup(_Frozen):
+    """Tests of a run that most likely went wrong for one reason, as the reports list them.
+
+    For `test`, `operation` is the setup operation that refused and `status` its answer; for
+    the others, `status` is the answer (None: no answer came) from `operations` operations.
+    """
+
+    cause: Cause
+    status: int | None
+    operation: str | None = None
+    operations: int  # how many operations gave that answer
+    tests: int  # how many tests it covers
+    test_ids: list[str]  # the first few of them
 
 
 class SuiteChange(_Frozen):
@@ -162,6 +188,9 @@ class RunRecord(_Frozen):
     generation: GenerationUsage | None = None  # None when no model call of the run was answered
     # Times the target stopped answering during the run. Older records read as none.
     outages: list[Outage] = Field(default_factory=list)
+    # The labelled tests (see TestResult.cause) grouped, largest first. Empty without a spec, and
+    # in older records.
+    cause_groups: list[CauseGroup] = Field(default_factory=list)
 
 
 class RunSummary(_Frozen):

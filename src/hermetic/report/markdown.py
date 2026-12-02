@@ -6,7 +6,15 @@ import re
 
 import typer
 
-from hermetic.history.models import LogExcerpt, Outage, RunRecord, TestResult, summarize
+from hermetic.history.models import (
+    Cause,
+    CauseGroup,
+    LogExcerpt,
+    Outage,
+    RunRecord,
+    TestResult,
+    summarize,
+)
 from hermetic.report.auth_notice import auth_notice
 from hermetic.report.sinks import SinkContext
 
@@ -81,6 +89,47 @@ def _logs(excerpt: LogExcerpt, window: str, owner: str) -> list[str]:
     if excerpt.truncated:
         lines += ["", "Earlier lines were left out."]
     return lines
+
+
+CAUSE_TITLES: dict[Cause, str] = {
+    "service": "Service",
+    "test": "Test could not set up",
+    "undocumented": "Undocumented status",
+    "expectation": "Declared status the test did not expect",
+}
+CAUSE_SHORT: dict[Cause, str] = {  # beside a failure's status in its heading
+    "service": "service",
+    "test": "test setup",
+    "undocumented": "undocumented status",
+    "expectation": "check the expectation",
+}
+
+
+def _counted(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def cause_line(group: CauseGroup) -> str:
+    """One line for a group of tests that went wrong for one reason. `app.js` writes the same."""
+    tests = _counted(group.tests, "test")
+    if group.cause == "test":
+        return f"{CAUSE_TITLES['test']}: {group.operation} refused with {group.status} ({tests})"
+    answer = "no answer" if group.status is None else str(group.status)
+    operations = _counted(group.operations, "operation")
+    return f"{CAUSE_TITLES[group.cause]}: {answer} from {operations} ({tests})"
+
+
+def heading_status(result: TestResult) -> str:
+    """A failure's status, and its likely cause when it has one: `failed, service`."""
+    return (
+        result.status if result.cause is None else f"{result.status}, {CAUSE_SHORT[result.cause]}"
+    )
+
+
+def cause_tests(group: CauseGroup) -> str:
+    """The tests a group names, and how many more it holds."""
+    more = group.tests - len(group.test_ids)
+    return ", ".join(group.test_ids) + (f" and {more} more" if more else "")
 
 
 def single_request(outage: Outage) -> bool:
@@ -164,6 +213,13 @@ def render_markdown(record: RunRecord) -> str:
     notice = auth_notice(record)
     if notice:
         lines += ["", f"**Auth:** {_escape(notice)}"]
+    if record.cause_groups:
+        # First: a run of many failures is read by the few reasons behind them.
+        lines += ["", "## Why tests did not pass", ""]
+        lines += [
+            f"- {_escape(cause_line(group))}: {_escape(cause_tests(group))}"
+            for group in record.cause_groups
+        ]
     if record.outages:
         # Before the failures: it explains a run of them that no single one explains.
         lines += ["", f"## {outages_heading(record.outages)}"]
@@ -173,9 +229,11 @@ def render_markdown(record: RunRecord) -> str:
     if broken:
         lines += ["", "## Failures"]
         for result in broken:
-            lines += ["", f"### {_escape(result.test_id)} ({result.status})"]
+            lines += ["", f"### {_escape(result.test_id)} ({heading_status(result)})"]
             if result.operation_id:
                 lines.append(f"Operation: {_escape(result.operation_id)}")
+            if result.cause_detail:
+                lines.append(f"Likely cause: {_escape(result.cause_detail)}")
             if result.trace_id:
                 lines.append(f"Trace id: {_escape(result.trace_id)}")
             if result.message:

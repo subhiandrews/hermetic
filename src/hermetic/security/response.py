@@ -30,11 +30,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
-from urllib.parse import urlsplit
 
 from hermetic.history.models import RESPONSE_CHECK_PREFIX, TestResult, TestStatus
 from hermetic.ingest import ServiceModel
-from hermetic.ingest.models import Operation, Response
+from hermetic.ingest.models import Operation
+from hermetic.routes import Routes, declared_response
 
 PREFIX = RESPONSE_CHECK_PREFIX
 HIDDEN_NAME = "(a name not shown)"
@@ -43,7 +43,6 @@ MAX_DEPTH = 32
 MAX_SCHEMA_DEPTH = 8  # compositions within compositions that are followed for one value
 MAX_FIELDS = 20  # fields of one kind named for an operation
 _NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$.-]{0,63}")
-_PARAMETER = re.compile(r"\{[^{}/]+\}")
 
 
 @dataclass
@@ -261,15 +260,6 @@ class _Walk:
             into[line] = None
 
 
-def _declared_response(operation: Operation, status: int) -> Response | None:
-    """The response the spec declares for `status`: the code, then its range, then `default`."""
-    by_status = {response.status.upper(): response for response in operation.responses}
-    for key in (str(status), f"{status // 100}XX", "DEFAULT"):
-        if key in by_status:
-            return by_status[key]
-    return None
-
-
 def _is_json(media_type: str) -> bool:
     kind = media_type.split(";")[0].strip().lower()
     return kind == "application/json" or kind.endswith("+json")
@@ -281,7 +271,7 @@ def _may_be_json(media_type: str) -> bool:
 
 
 def _json_schemas(operation: Operation, status: int) -> list[dict[str, Any]]:
-    declared = _declared_response(operation, status)
+    declared = declared_response(operation, status)
     if declared is None:
         return []
     return [
@@ -298,25 +288,13 @@ class ResponseCheck:
     """
 
     def __init__(self, model: ServiceModel, base_url: str) -> None:
-        self._base = urlsplit(base_url).path.rstrip("/")
         self._lock = threading.Lock()  # a test may share its client across threads
         self._found: dict[str, _Found] = {}
         self._operations = {op.operation_id: op for op in model.operations}
-        # Most literal first, so `/users/me` is not taken for `/users/{id}`.
-        self._routes = sorted(
-            ((op.method.upper(), *_route(op.path), op) for op in model.operations),
-            key=lambda route: -route[2],
-        )
+        self._routes = Routes(model, base_url)
 
     def operation_for(self, method: str, path: str) -> Operation | None:
-        if self._base:
-            if not path.startswith(self._base + "/"):
-                return None
-            path = path[len(self._base) :]
-        for wanted, pattern, _, operation in self._routes:
-            if wanted == method.upper() and pattern.fullmatch(path):
-                return operation
-        return None
+        return self._routes.operation_for(method, path)
 
     def wants(self, method: str, path: str, status: int) -> Operation | None:
         """The operation a response belongs to, if the spec declares a JSON schema for it."""
@@ -382,23 +360,3 @@ class ResponseCheck:
                 curl=None,
                 warnings=[f"field the spec does not list: {line}" for line in found.unlisted],
             )
-
-
-def _route(path: str) -> tuple[re.Pattern[str], int]:
-    """A pattern for a spec path, and how much literal text it holds a request to.
-
-    Each `{parameter}` stands for part of one segment.
-    """
-    segments = []
-    literal = 0
-    for segment in path.split("/"):
-        if _PARAMETER.search(segment):
-            # One wildcard for the whole segment: adjacent wildcards would backtrack badly.
-            head = segment[: segment.index("{")]
-            tail = segment[segment.rindex("}") + 1 :]
-            segments.append(f"{re.escape(head)}[^/]+{re.escape(tail)}")
-            literal += len(head) + len(tail)
-        else:
-            segments.append(re.escape(segment))
-            literal += len(segment)
-    return re.compile("/".join(segments)), literal + len(segments)
