@@ -224,6 +224,20 @@ def test_a_login_file_that_is_wrong_is_refused_without_quoting_it(
     assert LOGIN_CALLS == []
 
 
+def test_a_body_that_cannot_be_encoded_is_refused_whatever_its_source(
+    server: str, tmp_path: Path
+) -> None:
+    for body in ({"name": "\ud800"}, {"\ud800": 1}, {"a": ["x", {"b": "\udfff"}]}):
+        text = refused([f"login={write_login(tmp_path, body=body)}"], server)
+        assert "the login body cannot be sent as JSON" in text and "Traceback" not in text
+    # An environment value with a lone surrogate (bytes that are not UTF-8) is refused when it
+    # is read, before the body is built: the same clean refusal, from the other route.
+    file = write_login(tmp_path, body={"user": {"password": "${CONDUIT_PASS}"}})
+    text = refused([f"login={file}"], server, environ={**ENV, "CONDUIT_PASS": "bad\udc80"})
+    assert "does not hold valid text" in text and "bad" not in text
+    assert LOGIN_CALLS == []
+
+
 def test_the_file_must_be_a_small_utf8_json_object_not_nested_too_deep(
     server: str, tmp_path: Path
 ) -> None:

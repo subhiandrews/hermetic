@@ -165,7 +165,22 @@ class FileLogin(Login):
         return self._plan.template.replace("{token}", self._token)
 
     def _login(self) -> None:
-        status, body = _post(self._url, self._timeout, json=self._body)
+        # Encoded here, the one place the body is sent from, in the form httpx's `json=` gives it
+        # (compact, UTF-8): whatever it cannot encode (a lone surrogate in the file, NaN,
+        # infinity) is a refusal and not a traceback at the first request. An environment value
+        # that is not valid text is already refused when it is read.
+        try:
+            content = json.dumps(
+                self._body, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")  # UnicodeEncodeError is a ValueError
+        except (ValueError, RecursionError) as exc:
+            raise AuthError("the login body cannot be sent as JSON") from exc
+        status, body = _post(
+            self._url,
+            self._timeout,
+            content=content,
+            headers={"Content-Type": "application/json"},
+        )
         if not 200 <= status < 300:
             raise AuthError(f"the login was refused with status {status}")
         try:
