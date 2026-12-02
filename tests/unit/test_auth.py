@@ -396,8 +396,8 @@ def test_leaks(hermetic_client, value):
     logs = {"fake:api": _Printed([f"GET /whoami?q=pre{short}post", f"key={short}", short])}
     auth = parse_auth(["header:X-Custom-Key=SHORT_KEY"], {"SHORT_KEY": short})
     whole, inside = execute_suite(suite, server, auth=auth, logs=logs)
-    assert whole.test_id == f"test_api.py::test_leaks[{REDACTED}]"
-    assert inside.test_id == f"test_api.py::test_leaks[x{REDACTED}y]"
+    assert whole.test_id == f"test_api.py::test_leaks[{REDACTED}#0]"
+    assert inside.test_id == f"test_api.py::test_leaks[x{REDACTED}y#1]"
     for result in (whole, inside):
         assert result.status == "failed" and result.curl is not None and result.logs
         assert short not in result.model_dump_json()

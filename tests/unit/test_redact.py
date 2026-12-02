@@ -342,3 +342,16 @@ def test_a_parametrize_part_masks_learned_values_too() -> None:
     assert mask_test_id("t.py::test_wrong_login[wrong-wrongly]", learned) == (
         f"t.py::test_wrong_login[{REDACTED}-wrongly]"
     )
+
+
+def test_a_masked_test_id_carries_its_case_and_an_unmasked_one_does_not() -> None:
+    from hermetic.redact import mask_test_id
+
+    secrets = {"s3cret-token"}
+    assert mask_test_id("t.py::test_x[s3cret-token]", secrets, "3") == f"t.py::test_x[{REDACTED}#3]"
+    # Masking changed nothing: the id is returned as it came, whatever the case.
+    assert mask_test_id("t.py::test_x[plain]", secrets, "3") == "t.py::test_x[plain]"
+    assert mask_test_id("t.py::test_x", secrets, "3") == "t.py::test_x"
+    # No case known (no parametrization), or no closing bracket left to put it in.
+    assert mask_test_id("d[s3cret-token]/t.py::test_x", secrets) == f"d[{REDACTED}]/t.py::test_x"
+    assert mask_test_id("t.py::test_x[abc]", {"abc]"}, "3") == f"t.py::test_x[{REDACTED}"
