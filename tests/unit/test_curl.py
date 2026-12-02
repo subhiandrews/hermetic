@@ -45,6 +45,19 @@ def test_redacted_header_becomes_an_expandable_placeholder() -> None:
     assert "--data-raw" not in command
 
 
+def test_headers_whose_names_read_as_one_variable_get_one_each() -> None:
+    headers = {"api_key_2": REDACTED, "api_key": REDACTED, "api-key": REDACTED, "API.KEY": REDACTED}
+    command = build_curl(_exchange(request_headers=headers, request_body=None, method="GET"))
+    environ = {"API_KEY_2": "two", "API_KEY": "under", "API_KEY_3": "dash", "API_KEY_4": "dot"}
+    argv = _argv(command, **environ)
+    assert [argv[i + 1] for i, part in enumerate(argv) if part == "-H"] == [
+        "api_key_2: two",
+        "api_key: under",
+        "api-key: dash",
+        "API.KEY: dot",
+    ]
+
+
 def _argv(command: str, **environ: str) -> list[str]:
     """The arguments a POSIX shell gives curl for `command`, with `environ` set."""
     show = 'for a in "$@"; do printf "%s\\0" "$a"; done'
