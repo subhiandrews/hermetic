@@ -76,6 +76,23 @@ def test_check_lists_what_a_changed_spec_would_change_and_writes_nothing(
     assert snapshot(suite) == before  # not a file added, changed or removed
 
 
+@pytest.mark.parametrize(
+    "options",
+    [["--mock-spec", "not-a-mock-spec"], ["--identity", "bad name!"]],
+    ids=["mock-spec", "identity"],
+)
+def test_check_refuses_the_options_generate_refuses_even_though_they_do_not_change_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]
+) -> None:
+    spec, suite, author = generated(tmp_path, monkeypatch)
+    before = snapshot(suite)
+    result = runner.invoke(app, ["generate", str(spec), "--suite", str(suite), "--check", *options])
+    assert result.exit_code == 2, result.output
+    assert "up to date" not in result.output
+    assert author.requests == []
+    assert snapshot(suite) == before
+
+
 def test_check_on_a_spec_with_no_suite_lists_every_test_and_creates_no_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -531,15 +531,16 @@ def generate(
         model = run_ingest(_spec(given), given.docs)
         service_id = resolve_service(model.title, given.service)
         suite_dir = given.suite or _default_suite(service_id)
+        # Read before --check answers, so that it refuses what `generate` would refuse.
+        surfaces = _parse_mock_specs(mock_spec or [])
+        names = list(dict.fromkeys(check_identity_name(name) for name in identity or []))
+        access = load_access(suite_dir / ACCESS_NAME) if names else None
         if check:
             # Building the author asks nothing of the model: only its prompt version is read.
             version = make_author(model_id).prompt_version
             stale = pending_changes(model, version, suite_dir, security=security)
             _echo_changes(stale)
             raise typer.Exit(code=1 if stale else 0)
-        surfaces = _parse_mock_specs(mock_spec or [])
-        names = list(dict.fromkeys(check_identity_name(name) for name in identity or []))
-        access = load_access(suite_dir / ACCESS_NAME) if names else None
         failures: list[OperationFailure] = []
         author = make_author(model_id)
         try:
