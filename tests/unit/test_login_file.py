@@ -23,7 +23,7 @@ from hermetic.execute.auth import (
 from hermetic.history import AuthUse, FileRunStore
 from hermetic.ingest import ingest
 from hermetic.report.markdown import render_markdown
-from tests.conftest import GOOD_PASSWORD, GOOD_USER, LOGIN_CALLS, TOKEN_CALLS
+from tests.conftest import GOOD_PASSWORD, GOOD_USER, LOGIN_CALLS, LOGIN_FIXED, TOKEN_CALLS
 from tests.unit.test_login import password, write_spec
 
 runner = CliRunner()
@@ -213,7 +213,7 @@ def refused(values: list[str], target: str = "http://127.0.0.1:9", **kwargs: Any
         ({"token": "/" + MARKER * 20}, "are JSON pointers"),
         ({"expires_in": f"{MARKER}"}, "are JSON pointers"),
         ({"body": {"a": f"${{{MARKER}}}"}}, "does not name a variable"),
-        ({"body": {"a": "${missing"[:0] + "${lower_case}"}}, "does not name a variable"),
+        ({"body": {"a": "${lower_case}"}}, "does not name a variable"),
     ],
 )
 def test_a_login_file_that_is_wrong_is_refused_without_quoting_it(
@@ -237,6 +237,10 @@ def test_the_file_must_be_a_small_utf8_json_object_not_nested_too_deep(
     assert "not UTF-8 JSON" in say(b"\xff\xfe{}")
     assert "not UTF-8 JSON" in say(b"[" * 15_000)  # too deep for the parser itself
     assert "not a JSON object" in say(b'["a"]')
+    assert "nests deeper than 16" in say(b'{"body": ' + b"[" * 600 + b"]" * 600 + b"}")
+    for levels in (5000, 8000):  # 8000 is about the most a 16 KiB file can nest
+        text = say(b'{"body": ' + b"[" * levels + b"]" * levels + b"}")
+        assert "nests deeper than 16" in text or "not UTF-8 JSON" in text  # by the parser's limit
     assert "nests deeper than 16" in say(
         json.dumps({**DEFAULT, "body": [[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]}).encode()
     )
@@ -280,6 +284,48 @@ def test_a_login_with_no_file_is_refused(server: str) -> None:
 def test_login_forms_that_are_not_this_one_stay_refused(server: str, tmp_path: Path) -> None:
     for value in ("login:x=FILE", "logins=FILE"):
         assert refused([value], server).endswith(FORMS)
+
+
+def test_an_unclosed_placeholder_is_not_one_and_is_sent_as_written(
+    server: str, tmp_path: Path
+) -> None:
+    file = write_login(tmp_path, request="POST /users/login-created", body={"a": "${missing"})
+    resolve([f"login={file}"], server)
+    assert LOGIN_CALLS[0]["body"] == {"a": "${missing"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"user": {"password": MARKER}},
+        {"PASSWORD": MARKER},
+        {"user": {"pwd": MARKER}},
+        {"client_secret": MARKER},
+        {"a": {"b": [{"accessToken": MARKER}]}},
+        {"credentials": {"inner": [MARKER]}},
+        {"api_key": MARKER},
+        {"apikey": MARKER},
+        {"Api-Key": MARKER},
+        {"password": 12345678},
+        {"password": f"${{CONDUIT_PASS}}{MARKER}"},
+    ],
+)
+def test_a_literal_under_a_credential_key_is_refused_naming_the_key_not_the_value(
+    server: str, tmp_path: Path, body: dict[str, Any]
+) -> None:
+    text = refused([f"login={write_login(tmp_path, body=body)}"], server)
+    assert "literal value under" in text and MARKER not in text and "12345678" not in text
+    assert LOGIN_CALLS == []
+
+
+def test_a_whole_placeholder_or_a_literal_under_another_key_is_allowed(
+    server: str, tmp_path: Path
+) -> None:
+    body = {"email": "someone@example.com", "username": "u", "password": "${CONDUIT_PASS}",
+            "flag": True, "token": None, "n": 1, "secret": ["${CONDUIT_USER}"]}  # fmt: skip
+    file = write_login(tmp_path, request="POST /users/login-created", body=body)
+    resolve([f"login={file}"], server)
+    assert LOGIN_CALLS[0]["body"]["email"] == "someone@example.com"
 
 
 # --- the environment ----------------------------------------------------------------------------
@@ -509,6 +555,37 @@ def test_the_token_and_the_header_are_hidden_in_a_failing_tests_exchange_and_rep
     )
     for secret in (FIRST, f"Token {FIRST}", GOOD_PASSWORD, GOOD_USER):
         assert secret not in shown
+
+
+@pytest.mark.parametrize("seconds", ["NaN", "-Infinity", "0"])
+def test_an_expires_in_of_nan_or_a_negative_infinity_is_refused(
+    server: str, tmp_path: Path, seconds: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        LOGIN_FIXED,
+        "/users/login-odd",
+        (200, b'{"user":{"token":"jwt-odd-1","e":' + seconds.encode() + b"}}"),
+    )
+    file = write_login(tmp_path, request="POST /users/login-odd", expires_in="/user/e")
+    assert "no positive number" in refused([f"login={file}"], server)
+
+
+def test_an_expires_in_of_infinity_is_capped_like_a_huge_lifetime(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        LOGIN_FIXED, "/users/login-odd", (200, b'{"user":{"token":"jwt-odd-1","e":Infinity}}')
+    )
+    now = [0.0]
+    monkeypatch.setattr("hermetic.execute.auth.time", SimpleNamespace(monotonic=lambda: now[0]))
+    file = write_login(tmp_path, request="POST /users/login-odd", expires_in="/user/e")
+    auth = resolve([f"login={file}"], server)
+    now[0] += 9_000_000
+    auth.ensure()
+    assert len(LOGIN_CALLS) == 1
+    now[0] += 1_000_000
+    auth.ensure()
+    assert len(LOGIN_CALLS) == 2
 
 
 def test_the_header_reaches_every_test_request(server: str, tmp_path: Path) -> None:

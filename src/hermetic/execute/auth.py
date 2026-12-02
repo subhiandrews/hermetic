@@ -179,7 +179,8 @@ class FileLogin(Login):
         lifetime = None
         if self._plan.expires_in is not None:
             seconds = _find(data, self._plan.expires_in)
-            if not isinstance(seconds, int | float) or isinstance(seconds, bool) or seconds <= 0:
+            # `not seconds > 0` also refuses NaN, which JSON parsers accept; infinity is capped.
+            if not isinstance(seconds, int | float) or isinstance(seconds, bool) or not seconds > 0:
                 raise AuthError(
                     "the login reply holds no positive number at the expires_in pointer"
                 )
@@ -317,9 +318,9 @@ def resolve_auth(
     `values` are the `--auth` ones: the default identity. `identities` are `--identity
     NAME=<an --auth value>`; a name given twice adds a credential to it. A spec with protected
     operations and no choice made is refused: a skipped or refused test must not pass as an
-    authenticated result, least of all in a pipeline nobody watches. An OAuth2 login is done
-    here, once for each identity, so a refused one stops the run before any test or any paid
-    step.
+    authenticated result, least of all in a pipeline nobody watches. A login (OAuth2 or a login
+    file) is done here, once for each identity, so a refused one stops the run before any test
+    or any paid step.
     """
     if no_auth and values:
         raise AuthError("--auth and --no-auth cannot be used together")
@@ -427,7 +428,10 @@ def _with_login(
     scopes: Sequence[str],
     token_origin: str | None,
 ) -> Auth:
-    """`fixed` plus the token an OAuth2 login gives, fetched now so a refusal stops the run."""
+    """`fixed` plus the token a login gives, fetched now so a refusal stops the run.
+
+    The login is an OAuth2 flow the spec declares, or `login=FILE`, which goes to
+    `_with_file_login`."""
     if len(logins) > 1:
         raise AuthError("--auth gives a login twice: a run carries one token")
     if _is_file_login(logins[0]):
@@ -547,6 +551,7 @@ def _load_login_file(path: str) -> _LoginFile:
     pointers = [strings["token"], *([strings["expires_in"]] if "expires_in" in strings else [])]
     if not all(_valid_pointer(p) for p in pointers):
         raise AuthError("the login file's token and expires_in are JSON pointers (RFC 6901)")
+    _check_no_literal_secret(data["body"])
     return _LoginFile(
         route, data["body"], strings["token"], name, template, strings.get("expires_in")
     )
@@ -575,11 +580,45 @@ def _login_file_json(path: str) -> dict[str, Any]:
 
 
 def _depth(value: Any) -> int:
+    """How deeply `value` nests, counted with a stack: a file of a few hundred levels fits the
+    size cap and the JSON parser, and must not overflow the interpreter's own stack here."""
+    deepest = 0
+    stack = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict | list):
+            depth += 1
+            deepest = max(deepest, depth)
+            stack.extend(
+                (child, depth) for child in (item.values() if isinstance(item, dict) else item)
+            )
+    return deepest
+
+
+_CREDENTIAL_KEY = re.compile(r"pass|pwd|secret|token|credential|api[_\- ]?key", re.IGNORECASE)
+_WHOLE_PLACEHOLDER = re.compile(r"\$\{[^}]{0,100}\}\Z")
+
+
+def _check_no_literal_secret(value: Any, under: str | None = None) -> None:
+    """Refuse a literal string or number under a key that names a credential: a secret belongs
+    in the environment, where it is masked, not in the file. A value that is wholly one
+    `${NAME}` is the way to give one. Only the key's name is ever shown."""
     if isinstance(value, dict):
-        return 1 + max((_depth(v) for v in value.values()), default=0)
-    if isinstance(value, list):
-        return 1 + max((_depth(v) for v in value), default=0)
-    return 0
+        for key, child in value.items():
+            _check_no_literal_secret(child, key if _CREDENTIAL_KEY.search(key) else under)
+    elif isinstance(value, list):
+        for child in value:
+            _check_no_literal_secret(child, under)
+    elif (
+        under is not None
+        and isinstance(value, str | int | float)
+        and not isinstance(value, bool)
+        and not (isinstance(value, str) and _WHOLE_PLACEHOLDER.match(value))
+    ):
+        raise AuthError(
+            f"the login file's body holds a literal value under {under!r}, which looks like "
+            "a credential: give it as ${VARIABLE} so it is read from the environment"
+        )
 
 
 def _fill(value: Any, environ: Mapping[str, str], used: dict[str, str]) -> Any:
