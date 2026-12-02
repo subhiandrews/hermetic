@@ -6,9 +6,11 @@ import base64
 import json
 import os
 import re
+import stat
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from typing import Any
 from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 import httpx
@@ -44,7 +46,8 @@ FORMS = (
     "--auth expects bearer=VAR, basic=USER_VAR:PASS_VAR, header:NAME=VAR, query:NAME=VAR, "
     "oauth2-password=USER_VAR:PASS_VAR or oauth2-client=ID_VAR:SECRET_VAR (add @SCHEME after "
     "oauth2-password or oauth2-client to name one of several schemes), where VAR names an "
-    "environment variable in capitals, for example HERMETIC_TOKEN"
+    "environment variable in capitals, for example HERMETIC_TOKEN; or login=FILE, where FILE is "
+    "a JSON file that describes a login to the service's own endpoint"
 )
 # What each part of an --auth value may hold, said when that part is the one refused. None of
 # these messages quotes the part itself: it may be a secret typed in the wrong place.
@@ -75,6 +78,8 @@ _LOGIN_FLOWS: dict[str, tuple[AuthScheme, str]] = {
     "oauth2-password": ("oauth2-password", "password"),
     "oauth2-client": ("oauth2-client", "clientCredentials"),
 }
+MAX_LOGIN_FILE_BYTES = 16 * 1024
+MAX_LOGIN_FILE_DEPTH = 16  # levels of JSON a login file may nest
 REFRESH_MARGIN = 30.0  # seconds before expiry at which a token is replaced
 MAX_EXPIRES = 10_000_000.0  # seconds; a longer lifetime is the same as one that never ends
 MAX_LOGIN_BYTES = 64 * 1024
@@ -128,20 +133,7 @@ class Login:
             self._login()
 
     def _login(self) -> None:
-        try:
-            with (
-                httpx.Client(
-                    timeout=self._timeout,
-                    follow_redirects=False,
-                    mounts=NO_PROXY,
-                    headers={"Accept": "application/json", "Accept-Encoding": "identity"},
-                ) as client,
-                client.stream("POST", self._url, data=self._form, auth=self._basic) as response,
-            ):
-                status = response.status_code
-                body = _read_capped(response)
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL is not an HTTPError
-            raise AuthError(f"the login request failed ({type(exc).__name__})") from exc
+        status, body = _post(self._url, self._timeout, data=self._form, auth=self._basic)
         if status != 200:
             raise AuthError(f"the login was refused with status {status}{_error_code(body)}")
         token, lifetime = _token_from(body)
@@ -149,6 +141,69 @@ class Login:
         self.granted = _granted_from(body, self._form.get("scope"))
         self.secrets.add(token)
         self._expires_at = None if lifetime is None else time.monotonic() + lifetime
+
+
+class FileLogin(Login):
+    """A token from the service's own login endpoint, as a login file describes it.
+
+    The request, the reply and the refresh are the OAuth2 login's: it goes through `_post`, so
+    there is no redirect, no proxy and a capped reply, and `ensure` replaces the token the same way.
+    """
+
+    def __init__(
+        self, url: str, body: Any, plan: _LoginFile, timeout: float, secrets: frozenset[str]
+    ) -> None:
+        super().__init__(url, {}, None, timeout, secrets)
+        self._body = body
+        self._plan = plan
+
+    def headers(self) -> dict[str, str]:
+        return {self._plan.header_name: self._header_value()} if self._token else {}
+
+    def _header_value(self) -> str:
+        return self._plan.template.replace("{token}", self._token)
+
+    def _login(self) -> None:
+        status, body = _post(self._url, self._timeout, json=self._body)
+        if not 200 <= status < 300:
+            raise AuthError(f"the login was refused with status {status}")
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError) as exc:
+            raise AuthError("the login reply is not JSON") from exc
+        token = _find(data, self._plan.token)
+        if not isinstance(token, str) or not token:
+            raise AuthError("the login reply holds no non-empty string at the token pointer")
+        if not is_header_token(token) or len(token) < MIN_MASKED_LENGTH:
+            raise AuthError("the token cannot be sent in a header or hidden in reports")
+        lifetime = None
+        if self._plan.expires_in is not None:
+            seconds = _find(data, self._plan.expires_in)
+            if not isinstance(seconds, int | float) or isinstance(seconds, bool) or seconds <= 0:
+                raise AuthError(
+                    "the login reply holds no positive number at the expires_in pointer"
+                )
+            lifetime = float(min(seconds, MAX_EXPIRES))
+        self._token = token
+        self.secrets |= {token, self._header_value()}
+        self._expires_at = None if lifetime is None else time.monotonic() + lifetime
+
+
+def _post(url: str, timeout: float, **request: Any) -> tuple[int, bytes]:
+    """(status, capped body) of a login request, sent the way a credentialed request is."""
+    try:
+        with (
+            httpx.Client(
+                timeout=timeout,
+                follow_redirects=False,
+                mounts=NO_PROXY,
+                headers={"Accept": "application/json", "Accept-Encoding": "identity"},
+            ) as client,
+            client.stream("POST", url, **request) as response,
+        ):
+            return response.status_code, _read_capped(response)
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL is not an HTTPError
+        raise AuthError(f"the login request failed ({type(exc).__name__})") from exc
 
 
 @dataclass(frozen=True)
@@ -276,7 +331,7 @@ def resolve_auth(
         return None
     env = os.environ if environ is None else environ
     asked = [*values, *(v for vs in named.values() for v in vs)]
-    if not any(_is_login(v) for v in asked):
+    if not any(_is_oauth(v) for v in asked):
         _refuse_login_options(scopes, token_origin)
     if not values:
         protected = protected_operations(model) if model is not None else []
@@ -332,8 +387,17 @@ def parse_identities(values: Sequence[str]) -> dict[str, list[str]]:
     return named
 
 
-def _is_login(value: str) -> bool:
+def _is_oauth(value: str) -> bool:
     return value.partition("=")[0].startswith("oauth2-")
+
+
+def _is_file_login(value: str) -> bool:
+    # What follows the first = is a path, which may hold = and : itself.
+    return value.partition("=")[0] == "login"
+
+
+def _is_login(value: str) -> bool:
+    return _is_oauth(value) or _is_file_login(value)
 
 
 def _credentials(
@@ -365,7 +429,9 @@ def _with_login(
 ) -> Auth:
     """`fixed` plus the token an OAuth2 login gives, fetched now so a refusal stops the run."""
     if len(logins) > 1:
-        raise AuthError("--auth gives an OAuth2 login twice: a run carries one token")
+        raise AuthError("--auth gives a login twice: a run carries one token")
+    if _is_file_login(logins[0]):
+        return _with_file_login(fixed, logins[0].partition("=")[2], environ, target, timeout)
     if any(name.lower() == "authorization" for name in fixed.headers):
         raise AuthError("--auth gives Authorization twice")
     if model is None or target is None:
@@ -404,6 +470,168 @@ def _with_login(
     login.ensure()
     use = AuthUse(scheme=kind, variables=variables, name=scheme, token_origin=named)
     return Auth(fixed.headers, fixed.params, fixed.secrets, (*fixed.uses, use), login)
+
+
+def _with_file_login(
+    fixed: Auth, path: str, environ: Mapping[str, str], target: str | None, timeout: float
+) -> Auth:
+    """`fixed` plus the token the service's own login endpoint gives, fetched now."""
+    if not path:
+        raise AuthError("--auth login= needs the path of a login file after its =")
+    plan = _load_login_file(path)
+    if any(name.lower() == plan.header_name.lower() for name in fixed.headers):
+        raise AuthError("the login file's header is also given by --auth")
+    if target is None:
+        raise AuthError("a login needs --target")
+    used: dict[str, str] = {}
+    body = _fill(plan.body, environ, used)
+    sent = {*used.values(), *(json.dumps(v)[1:-1] for v in used.values())}  # as JSON may echo it
+    # The target carries the base path the spec's servers give, as it does for every test.
+    login = FileLogin(target.rstrip("/") + plan.path, body, plan, timeout, frozenset(sent))
+    login.ensure()
+    use = AuthUse(scheme="login", variables=list(used))
+    return Auth(fixed.headers, fixed.params, fixed.secrets, (*fixed.uses, use), login)
+
+
+@dataclass(frozen=True)
+class _LoginFile:
+    """What a login file says, checked; the body still holds its `${NAME}` placeholders."""
+
+    path: str
+    body: Any
+    token: str
+    header_name: str
+    template: str
+    expires_in: str | None
+
+
+_LOGIN_KEYS = ("request", "body", "token", "header")  # required; `expires_in` may follow
+_LOGIN_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,500}\Z")  # RFC 3986 path characters
+_PLACEHOLDER = re.compile(r"\$\{([^}]{0,100})\}")
+_MISSING = object()
+
+
+def _load_login_file(path: str) -> _LoginFile:
+    """The login file at `path`: a regular file, small, a JSON object of the known keys only.
+
+    No message quotes the path or anything the file holds: it describes a credential's use.
+    """
+    data = _login_file_json(path)
+    for key in _LOGIN_KEYS:
+        if key not in data:
+            raise AuthError(f"the login file has no {key!r}")
+    if set(data) - {*_LOGIN_KEYS, "expires_in"}:
+        raise AuthError("the login file has a key it does not know")
+    strings = {k: v for k, v in data.items() if k != "body"}
+    if not all(isinstance(v, str) for v in strings.values()):
+        raise AuthError("the login file's request, token, header and expires_in are strings")
+    method, _, route = strings["request"].partition(" ")
+    if (
+        method != "POST"
+        or not _LOGIN_PATH.match(route)
+        or route.startswith("//")
+        or {".", ".."} & set(route.split("/"))
+    ):
+        raise AuthError(
+            "the login file's request is not POST and a path that starts with /: no scheme, "
+            "host, query or fragment"
+        )
+    name, _, template = strings["header"].partition(":")
+    template = template.lstrip(" ")
+    if not _HEADER.match(name) or name.lower() == "accept-encoding":
+        raise AuthError("the login file's header does not start with a header name and a colon")
+    if template.count("{token}") != 1 or not template.isascii() or not template.isprintable():
+        raise AuthError(
+            "the login file's header must hold {token} once and be printable ASCII on one line"
+        )
+    pointers = [strings["token"], *([strings["expires_in"]] if "expires_in" in strings else [])]
+    if not all(_valid_pointer(p) for p in pointers):
+        raise AuthError("the login file's token and expires_in are JSON pointers (RFC 6901)")
+    return _LoginFile(
+        route, data["body"], strings["token"], name, template, strings.get("expires_in")
+    )
+
+
+def _login_file_json(path: str) -> dict[str, Any]:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise AuthError("the login file is not a regular file")
+            raw = handle.read(MAX_LOGIN_FILE_BYTES + 1)
+    except (OSError, ValueError) as exc:  # missing, a symlink (O_NOFOLLOW), a NUL in the path
+        raise AuthError(f"the login file cannot be read ({type(exc).__name__})") from exc
+    if len(raw) > MAX_LOGIN_FILE_BYTES:
+        raise AuthError(f"the login file is larger than {MAX_LOGIN_FILE_BYTES // 1024} KiB")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:  # UnicodeDecodeError is a ValueError
+        raise AuthError("the login file is not UTF-8 JSON") from exc
+    if not isinstance(data, dict):
+        raise AuthError("the login file is not a JSON object")
+    if _depth(data) > MAX_LOGIN_FILE_DEPTH:
+        raise AuthError(f"the login file nests deeper than {MAX_LOGIN_FILE_DEPTH} levels")
+    return data
+
+
+def _depth(value: Any) -> int:
+    if isinstance(value, dict):
+        return 1 + max((_depth(v) for v in value.values()), default=0)
+    if isinstance(value, list):
+        return 1 + max((_depth(v) for v in value), default=0)
+    return 0
+
+
+def _fill(value: Any, environ: Mapping[str, str], used: dict[str, str]) -> Any:
+    """`value` with each `${NAME}` in a string replaced by the variable NAME, in one pass.
+
+    The replacement is done on the parsed value, never on the text, so what a variable holds
+    cannot change the structure, and is not looked at for placeholders again.
+    """
+    if isinstance(value, str):
+        return _PLACEHOLDER.sub(lambda match: _expand(match.group(1), environ, used), value)
+    if isinstance(value, list):
+        return [_fill(item, environ, used) for item in value]
+    if isinstance(value, dict):
+        return {_fill(k, environ, used): _fill(v, environ, used) for k, v in value.items()}
+    return value
+
+
+def _expand(name: str, environ: Mapping[str, str], used: dict[str, str]) -> str:
+    if not _VARIABLE.match(name):
+        raise AuthError("the login file's body holds a ${...} that does not name a variable")
+    used[name] = _read(name, environ)
+    return used[name]
+
+
+def _valid_pointer(pointer: str) -> bool:
+    """RFC 6901: empty, or segments after a `/`, where `~` only starts `~0` or `~1`."""
+    return (
+        len(pointer) <= 200
+        and pointer.isascii()
+        and pointer.isprintable()
+        and (pointer == "" or pointer.startswith("/"))
+        and not re.search(r"~(?![01])", pointer)
+    )
+
+
+def _find(data: Any, pointer: str) -> Any:
+    """What the JSON pointer names in `data`, or `_MISSING`."""
+    for part in pointer.split("/")[1:]:
+        key = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(data, dict) and key in data:
+            data = data[key]
+        elif (
+            isinstance(data, list)
+            and key.isascii()
+            and key.isdigit()
+            and (key == "0" or not key.startswith("0"))
+            and int(key) < len(data)
+        ):
+            data = data[int(key)]
+        else:
+            return _MISSING
+    return data
 
 
 def _refuse_login_options(scopes: Sequence[str], token_origin: str | None) -> None:

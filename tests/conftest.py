@@ -38,6 +38,24 @@ TOKEN_FIXED: dict[str, tuple[int, bytes]] = {
 }
 
 
+LOGIN_CALLS: list[dict[str, Any]] = []  # what each request to a login endpoint carried
+LOGIN_LIFETIMES = {"/users/login": 3600, "/users/login-short": 10}  # seconds; others give none
+LOGIN_FIXED: dict[str, tuple[int, bytes]] = {
+    "/users/login-refused": (422, b'{"errors": {"email or password": ["is invalid"]}, "x": "y"}'),
+    "/users/login-created": (201, b'{"user": {"token": "jwt-created-1"}}'),
+    "/users/login-text": (200, b"welcome"),
+    "/users/login-no-token": (200, b'{"user": {"name": "u"}}'),
+    "/users/login-empty-token": (200, b'{"user": {"token": ""}}'),
+    "/users/login-number-token": (200, b'{"user": {"token": 12345678}}'),
+    "/users/login-bad-token": (200, b'{"user": {"token": "has space"}}'),
+    "/users/login-short-token": (200, b'{"user": {"token": "abc"}}'),
+    "/users/login-bad-expiry": (200, b'{"user": {"token": "jwt-9999-abcd", "expires_in": "soon"}}'),
+    "/users/login-list": (200, b'[{"token": "jwt-list-1"}]'),
+    "/users/login-huge": (200, b" " * (70 * 1024)),
+    "/users/login-deep": (200, b"[" * 60_000),
+}
+
+
 class _Handler(BaseHTTPRequestHandler):
     def _reply(self, status: int, payload: object) -> None:
         body = json.dumps(payload).encode()
@@ -163,10 +181,39 @@ class _Handler(BaseHTTPRequestHandler):
             reply["scope"] = "read write" if user == ADMIN_USER else "read"
         self._reply(200, reply)
 
+    def _login(self, path: str) -> None:
+        """A service's own login endpoint: JSON in, `{"user": {"token": ...}}` out."""
+        length = int(self.headers.get("Content-Length", "0"))
+        sent = json.loads(self.rfile.read(length) or b"null")
+        LOGIN_CALLS.append(
+            {
+                "path": self.path,
+                "body": sent,
+                "content_type": self.headers.get("Content-Type"),
+                "encoding": self.headers.get("Accept-Encoding"),
+            }
+        )
+        user = sent.get("user", {}) if isinstance(sent, dict) else {}
+        if path == "/users/login-redirect":
+            self._raw(302, b"", {"Location": "http://elsewhere.invalid/login"})
+        elif path in LOGIN_FIXED:
+            self._raw(*LOGIN_FIXED[path])
+        elif user.get("email") != GOOD_USER or user.get("password") != GOOD_PASSWORD:
+            self._reply(422, {"errors": {"email or password": ["is invalid"]}})
+        else:
+            TOKEN_STATE["issued"] += 1
+            reply: dict[str, Any] = {"token": f"jwt-{TOKEN_STATE['issued']:04d}-abcd"}
+            if path in LOGIN_LIFETIMES:
+                reply["expires_in"] = LOGIN_LIFETIMES[path]
+            self._reply(200, {"user": reply})
+
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
         if path.startswith("/token"):
             self._token(path)
+            return
+        if path.removeprefix("/api").startswith("/users/login"):
+            self._login(path.removeprefix("/api"))
             return
         length = int(self.headers.get("Content-Length", "0"))
         self._reply(201, {"received": json.loads(self.rfile.read(length) or b"null")})
@@ -207,6 +254,7 @@ def idp(server: str) -> Iterator[str]:
 def server() -> Iterator[str]:
     """A tiny local HTTP service; yields its base URL."""
     TOKEN_CALLS.clear()
+    LOGIN_CALLS.clear()
     TOKEN_STATE["issued"] = 0
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)

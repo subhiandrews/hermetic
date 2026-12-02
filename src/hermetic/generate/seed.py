@@ -64,8 +64,8 @@ def _logins(auth: Auth | None) -> tuple[dict[str, tuple[str, frozenset[str]]], s
         scheme = next((u.name for u in own.uses if u.scheme.startswith("oauth2-")), None)
         if scopes is None or scheme is None:
             return {}, (
-                f"the scopes of identity {name} are not known: it does not log in, or its "
-                "token reply names no scope and none was asked for"
+                f"the scopes of identity {name} are not known: it does not log in with OAuth2, "
+                "or its token reply names no scope and none was asked for"
             )
         logins[name] = (scheme, scopes)
     return logins, None

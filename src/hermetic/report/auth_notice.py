@@ -49,4 +49,7 @@ def _describe(use: AuthUse) -> str:
     where = f" {use.name}" if use.name else ""
     via = f" via {use.token_origin}" if use.token_origin else ""
     who = f" (identity {use.identity})" if use.identity else ""
-    return f"{use.scheme}{where} from {', '.join(use.variables)}{via}{who}"
+    names = (
+        f" from {', '.join(use.variables)}" if use.variables else ""
+    )  # a login body may use none
+    return f"{use.scheme}{where}{names}{via}{who}"
