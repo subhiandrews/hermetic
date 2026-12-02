@@ -256,9 +256,9 @@ class _Recording:
         }
         with self._lock:  # the body of a streamed response may be recorded from another thread
             self.exchanges[index] = self.exchanges[index].model_copy(update=update)
-        # Register the operation now: a teed stream the test never closes still counts as a
-        # response that could not be read (skipped), not as no response at all.
-        self._check(response, content)
+        # A teed body is checked once its stream closes; registering the operation now means a
+        # stream the test never closes still leaves it reported (skipped), not unmentioned.
+        self._check(response, content, pending=tee)
         if tee:
             inner = cast(httpx.SyncByteStream, response.stream)  # the client here is sync
             response.stream = _Tee(inner, lambda raw: self._on_body(response, raw))
@@ -270,7 +270,8 @@ class _Recording:
         for a body with a Content-Length (read inside the hook). One cut short keeps the hook's
         time: its stream may be closed long after, when the test is done with it.
         """
-        if content is None:  # nothing kept; the hook already registered the operation
+        if content is None:  # nothing kept: a response that could not be read
+            self._check(response, None, registered=True)
             return
         known = self.known()
         update = {
@@ -282,19 +283,34 @@ class _Recording:
         index = response.request.extensions["hermetic_index"]
         with self._lock:
             self.exchanges[index] = self.exchanges[index].model_copy(update=update)
-        self._check(response, content)
+        self._check(response, content, registered=True)
 
-    def _check(self, response: httpx.Response, content: bytes | None) -> None:
-        """Hand a response to the field check, which reads the body before it is redacted."""
+    def _check(
+        self,
+        response: httpx.Response,
+        content: bytes | None,
+        *,
+        pending: bool = False,
+        registered: bool = False,
+    ) -> None:
+        """Hand a response to the field check, which reads the body before it is redacted.
+
+        A `pending` one (a body still to come) is only registered; once its stream closes it is
+        observed, `registered`, with what was read of it. So each response counts once.
+        """
         if self._responses is None:
             return
         request = response.request
         operation = self._responses.wants(
             request.method, urlsplit(str(request.url)).path, response.status_code
         )
-        if operation is not None:
+        if operation is not None and pending:
+            self._responses.register(operation)
+        elif operation is not None:
             content_type = response.headers.get("content-type", "")
-            self._responses.observe(operation, response.status_code, content_type, content)
+            self._responses.observe(
+                operation, response.status_code, content_type, content, registered=registered
+            )
 
 
 class _Client(httpx.Client):
