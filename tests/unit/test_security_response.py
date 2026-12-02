@@ -706,6 +706,111 @@ def test_a_body_with_no_content_type_is_otherwise_skipped(
     assert result.status == "skipped" and result.warnings == []
 
 
+# --- a body labelled JSON that does not parse -----------------------------------------------
+
+
+def test_a_body_labelled_json_that_does_not_parse_is_skipped_with_a_warning(
+    tmp_path: Path,
+) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(STRING))})
+    responses = ResponseCheck(model, "http://svc")
+    body = f"Logged in user session: {SECRET}".encode()
+    observed(responses, body, content_type="application/json; charset=utf-8")
+    observed(responses, body)  # the same status again: one warning
+    (result,) = responses.results()
+    assert result.status == "skipped"  # as before: nothing was checked, and nothing failed
+    assert result.warnings == [
+        "response labelled application/json did not parse as JSON (Expecting value at line 1 "
+        "column 1), so its fields were not checked (status 200)"
+    ]
+    assert SECRET not in result.model_dump_json() and "Logged" not in result.model_dump_json()
+
+
+def test_a_body_that_does_not_parse_beside_one_checked_leaves_the_result_passed(
+    tmp_path: Path,
+) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(obj({"a": STRING})))})
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, b'{"a": "x"}')
+    observed(responses, b'{"a": "x"} trailing', content_type="application/problem+json")
+    (result,) = responses.results()
+    assert result.status == "passed" and result.message is None
+    assert result.warnings == [
+        "response labelled application/problem+json did not parse as JSON (Extra data at line "
+        "1 column 12), so its fields were not checked (status 200)"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type", "says"),
+    [
+        (b"\xff\xfe\x00", "application/json", "(not UTF-8, UTF-16 or UTF-32 text)"),
+        # Valid JSON past Python's own limits is not said to have failed to parse.
+        (b"[" * 100_000, "application/json", "went past what Hermetic reads (nesting depth"),
+        (b"1" * 5000, "application/json", "went past what Hermetic reads (nesting depth"),
+        # A Content-Type that is not a plain media type is not repeated.
+        (b"x", "application/<b>+json", "response labelled JSON did not parse"),
+    ],
+)
+def test_the_warning_says_why_in_words_of_its_own(
+    tmp_path: Path, body: bytes, content_type: str, says: str
+) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(STRING))})
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, body, content_type=content_type)
+    (warning,) = responses.results()[0].warnings
+    assert says in warning and "<b>" not in warning
+    assert ("did not parse" in warning) != ("went past" in warning)
+
+
+def test_a_large_body_that_does_not_parse_makes_a_short_warning(tmp_path: Path) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(STRING))})
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, b"{" + SECRET.encode() * 50_000)
+    (warning,) = responses.results()[0].warnings
+    assert len(warning) < 200 and SECRET not in warning
+
+
+def test_bodies_that_do_not_parse_are_named_for_so_many_statuses(tmp_path: Path) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(STRING, status="default"))})
+    responses = ResponseCheck(model, "http://svc")
+    for status in range(400, 400 + MAX_FIELDS + 5):
+        observed(responses, b"nope", status=status)
+    assert len(responses.results()[0].warnings) == MAX_FIELDS
+
+
+@pytest.mark.parametrize("cut", ["read in part", "past the bound, chunked", "past the bound"])
+def test_a_body_hermetic_did_not_read_whole_is_not_called_invalid(tmp_path: Path, cut: str) -> None:
+    import httpx
+
+    from hermetic.execute.plugin import _Recording
+    from hermetic.net import origin_of
+    from hermetic.redact import MAX_BODY_CHARS
+
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(obj({"a": STRING})))})
+    responses = ResponseCheck(model, "http://svc")
+    recording = _Recording({origin_of("http://svc")}, responses=responses)
+    request = httpx.Request("GET", "http://svc/a")
+    recording.on_request(request)
+    big = b'{"a": "' + b"x" * MAX_BODY_CHARS + b'"}'  # valid JSON, longer than Hermetic reads
+    content: Any = {
+        "read in part": iter([b'{"a": ', b'"x"}']),
+        "past the bound, chunked": iter([big[:100], big[100:]]),
+        "past the bound": big,  # announced with a Content-Length
+    }[cut]
+    response = httpx.Response(
+        200, headers={"content-type": "application/json"}, content=content, request=request
+    )
+    recording.on_response(response)
+    if cut == "read in part":
+        next(response.iter_raw())  # the test reads the first chunk and stops
+        response.close()
+    else:
+        response.read()
+    (result,) = responses.results()
+    assert result.status == "skipped" and result.warnings == []
+
+
 # --- through a run --------------------------------------------------------------------------
 
 
@@ -719,6 +824,8 @@ class _Service(BaseHTTPRequestHandler):
             body = json.dumps({"access_token": LATE}).encode()
         elif self.path.endswith("/echo"):
             body = json.dumps({TOKEN: 1, LATE: 2}).encode()
+        elif self.path.endswith("/login"):  # labelled JSON, as Swagger Petstore's loginUser is
+            body = f"Logged in user session: {TOKEN}".encode()
         else:
             body = json.dumps({"id": "1", "password": SECRET, "nickname": "n"}).encode()
         self.send_response(200)
@@ -791,6 +898,42 @@ def test_a_run_without_the_spec_or_without_security_checks_nothing(
     assert [r.test_id.startswith(PREFIX) for r in record.results] == [False]
     assert "## Warnings" not in render_markdown(record)
     assert "<h2>Warnings</h2>" not in render_html(record)
+
+
+def test_a_run_reports_a_body_labelled_json_that_does_not_parse_without_failing(
+    tmp_path: Path, leaky: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec_path, _ = spec_of(tmp_path, {"/login": get("login", answering(STRING))})
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "test_login.py").write_text(
+        "import pytest\n\n"
+        "@pytest.mark.operation('login')\n"
+        "def test_login(hermetic_client):\n"
+        "    assert hermetic_client.get('login').status_code == 200\n"
+    )
+    monkeypatch.setenv("CHECK_TOKEN", TOKEN)
+    history = tmp_path / "history"
+    result = runner.invoke(
+        app,
+        [
+            "run", str(suite), "--target", leaky, "--service", "svc", "--spec", str(spec_path),
+            "--auth", "bearer=CHECK_TOKEN", "--history-dir", str(history),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output  # a warning changes no count and no exit code
+    store = FileRunStore(history)
+    (summary,) = store.list("svc")
+    assert (summary.passed, summary.failed, summary.errors, summary.skipped) == (1, 0, 0, 1)
+    record = store.get("svc", summary.run_id)
+    functional, check_result = record.results
+    assert (functional.status, functional.warnings) == ("passed", [])
+    assert check_result.status == "skipped"
+    (warning,) = check_result.warnings
+    assert warning.startswith("response labelled application/json did not parse as JSON")
+    assert TOKEN not in check_result.model_dump_json()
+    for report in (render_markdown(record), render_html(record)):
+        assert "did not parse as JSON" in report
 
 
 def test_a_result_written_before_warnings_still_loads() -> None:
