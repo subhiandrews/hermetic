@@ -557,6 +557,12 @@ def _load_login_file(path: str) -> _LoginFile:
     )
 
 
+def _refuse_constant(name: str) -> Any:
+    """`NaN` and `Infinity` parse as floats but are not JSON: httpx will not send them, and the
+    run would end in a traceback at the first request instead of this refusal."""
+    raise AuthError(f"the login file holds {name}, which is not JSON")
+
+
 def _login_file_json(path: str) -> dict[str, Any]:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -569,7 +575,7 @@ def _login_file_json(path: str) -> dict[str, Any]:
     if len(raw) > MAX_LOGIN_FILE_BYTES:
         raise AuthError(f"the login file is larger than {MAX_LOGIN_FILE_BYTES // 1024} KiB")
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"), parse_constant=_refuse_constant)
     except (ValueError, RecursionError) as exc:  # UnicodeDecodeError is a ValueError
         raise AuthError("the login file is not UTF-8 JSON") from exc
     if not isinstance(data, dict):
@@ -595,7 +601,11 @@ def _depth(value: Any) -> int:
     return deepest
 
 
-_CREDENTIAL_KEY = re.compile(r"pass|pwd|secret|token|credential|api[_\- ]?key", re.IGNORECASE)
+_CREDENTIAL_KEY = re.compile(
+    r"pass|pwd|(?<![a-z])(?:pw|pin)(?![a-z])|otp|secret|token|credential|jwt|assertion"
+    r"|(?:api|access|private)[_\- ]?key",
+    re.IGNORECASE,
+)
 _WHOLE_PLACEHOLDER = re.compile(r"\$\{[^}]{0,100}\}\Z")
 
 

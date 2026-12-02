@@ -237,6 +237,9 @@ def test_the_file_must_be_a_small_utf8_json_object_not_nested_too_deep(
     assert "not UTF-8 JSON" in say(b"\xff\xfe{}")
     assert "not UTF-8 JSON" in say(b"[" * 15_000)  # too deep for the parser itself
     assert "not a JSON object" in say(b'["a"]')
+    for constant in ("NaN", "Infinity", "-Infinity"):  # httpx cannot send them
+        text = say(b'{"remember": ' + constant.encode() + b"}")
+        assert "which is not JSON" in text and "Traceback" not in text
     assert "nests deeper than 16" in say(b'{"body": ' + b"[" * 600 + b"]" * 600 + b"}")
     for levels in (5000, 8000):  # 8000 is about the most a 16 KiB file can nest
         text = say(b'{"body": ' + b"[" * levels + b"]" * levels + b"}")
@@ -306,6 +309,14 @@ def test_an_unclosed_placeholder_is_not_one_and_is_sent_as_written(
         {"api_key": MARKER},
         {"apikey": MARKER},
         {"Api-Key": MARKER},
+        {"pw": MARKER},
+        {"user_pin": MARKER},
+        {"PIN": MARKER},
+        {"otp": MARKER},
+        {"id_jwt": MARKER},
+        {"private_key": MARKER},
+        {"accessKey": MARKER},
+        {"client_assertion": MARKER},
         {"password": 12345678},
         {"password": f"${{CONDUIT_PASS}}{MARKER}"},
     ],
