@@ -328,3 +328,17 @@ def test_a_test_id_is_masked_in_its_parametrize_part_only() -> None:
     assert mask_test_id("t.py::C::test_admin[xadminy-2]", {"admin"}) == (
         f"t.py::C::test_admin[x{REDACTED}y-2]"
     )
+
+
+def test_a_parametrize_part_masks_learned_values_too() -> None:
+    # A suite parametrized with a real password it sends only in a body field.
+    from hermetic.redact import mask_test_id
+
+    learned = Secrets(learned={"Pa55word-from-env", "wrong"})
+    assert mask_test_id("t.py::test_wrong_login[Pa55word-from-env]", learned) == (
+        f"t.py::test_wrong_login[{REDACTED}]"
+    )
+    # A short one only as a whole word, and never in the function name.
+    assert mask_test_id("t.py::test_wrong_login[wrong-wrongly]", learned) == (
+        f"t.py::test_wrong_login[{REDACTED}-wrongly]"
+    )

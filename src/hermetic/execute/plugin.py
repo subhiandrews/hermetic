@@ -617,8 +617,10 @@ class HermeticPlugin:
         exchanges = recording.final_exchanges()
         return TestResult(
             # pytest puts a parametrize value in the id verbatim, so one can carry a credential
-            # the test also sent (read from the environment, say).
-            test_id=mask_test_id(nodeid, recording.known().credentials | self.configured_secrets()),
+            # the test also sent (read from the environment, say), in a header or a body field.
+            test_id=mask_test_id(
+                nodeid, recording.known() | Secrets(credentials=set(self.configured_secrets()))
+            ),
             operation_id=self._operations.get(nodeid),
             status=status,
             duration_ms=self._durations.get(nodeid, 0.0),

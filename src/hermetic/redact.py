@@ -106,9 +106,9 @@ class Secrets:
     from `MIN_MASKED_LENGTH` on. `learned` are the values of credential-like fields of a JSON
     or form body and of a query string, which a test often makes up (`"password": "wrong"`):
     the field itself is always masked, but elsewhere such a value is masked only from
-    `MIN_LEARNED_LENGTH` on, or as a whole word in free text (`mask_prose`). In a test id
-    only credentials are masked, and only in its parametrize part (`mask_test_id`). A value in
-    both sets is a credential.
+    `MIN_LEARNED_LENGTH` on, or as a whole word in free text (`mask_prose`). A test id is
+    masked only in its parametrize part, as free text (`mask_test_id`). A value in both sets
+    is a credential.
     """
 
     credentials: set[str] = field(default_factory=set)
@@ -201,19 +201,19 @@ def mask_prose(text: str, secrets: MaskWith) -> str:
     return text
 
 
-def mask_test_id(nodeid: str, credentials: AbstractSet[str]) -> str:
-    """A pytest node id with `credentials` masked in its parametrize part only.
+def mask_test_id(nodeid: str, secrets: MaskWith) -> str:
+    """A pytest node id with `secrets` masked in its parametrize part only.
 
     The part before `[` (file, class and function names) is the suite's own source text: a
     value written there is in the committed file already, and masking it would only break the
-    id (the configured user name `admin` turned `test_admin_login` into
-    `test_[REDACTED]_login`). The part from `[` on is built at collection from parametrize
-    values, verbatim, which a suite can read from the environment, so a credential there is
-    masked as it is anywhere. A value a test sent or received in a body or a query (a password
-    it made up) is not a credential and is never masked in an id.
+    id (the made-up password `wrong` turned `test_login_wrong_credentials` into
+    `test_login_[REDACTED]_credentials`). The part from `[` on is built at collection from
+    parametrize values, verbatim, which a suite can read from the environment and then send
+    in a header or in a body field, so it is masked as free text is (`mask_prose`): learned
+    values included, a short one as a whole word.
     """
     name, bracket, parameters = nodeid.partition("[")
-    return name + bracket + mask_secrets(parameters, credentials)
+    return name + bracket + mask_prose(parameters, secrets)
 
 
 def mask_whole(text: str, secrets: AbstractSet[str]) -> str:
