@@ -18,7 +18,6 @@ from hermetic.history.models import Exchange, NoResponse, TestResult, TestStatus
 from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (
-    CASE_MARK,
     MAX_BODY_CHARS,
     MaskWith,
     Secrets,
@@ -659,14 +658,13 @@ class HermeticPlugin:
         position would. An unmasked id is never changed, so it is the masked one that gives way.
         """
         case = self._cases.get(nodeid)
-        masked = mask_test_id(nodeid, secrets, case)
-        if masked == nodeid:
+        unique = mask_test_id(nodeid, secrets, case)
+        if unique == nodeid:
             return nodeid
-        positioned = case is not None and masked.endswith(f"{CASE_MARK}{case}]")
-        unique, count = masked, 1
+        count = 1
         while unique in self._collected or unique in self._taken:
             count += 1
-            unique = f"{masked[:-1]}~{count}]" if positioned else f"{masked}~{count}"
+            unique = mask_test_id(nodeid, secrets, case, count)
         self._taken.add(unique)
         return unique
 

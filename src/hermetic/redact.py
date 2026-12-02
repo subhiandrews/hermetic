@@ -204,7 +204,7 @@ def mask_prose(text: str, secrets: MaskWith) -> str:
 CASE_MARK = "#"  # between a masked parametrize part and the case's position (`mask_test_id`)
 
 
-def mask_test_id(nodeid: str, secrets: MaskWith, case: str | None = None) -> str:
+def mask_test_id(nodeid: str, secrets: MaskWith, case: str | None = None, count: int = 1) -> str:
     """A pytest node id with `secrets` masked in its parametrize part only.
 
     The part before `[` (file, class and function names) is the suite's own source text: a
@@ -219,18 +219,22 @@ def mask_test_id(nodeid: str, secrets: MaskWith, case: str | None = None) -> str
     changed something and `case` (the case's position in its parametrization, see
     `case_position`) is given, the position goes inside the closing bracket:
     `test_x[[REDACTED]#3]`. It says nothing about the value, and an id masking left alone is
-    returned as it was, byte for byte.
+    returned as it was, byte for byte. A `count` above 1 is the last resort for a masked id
+    that still matches another (see `HermeticPlugin._test_id`): `~count` follows the position,
+    inside the brackets, or ends the id when there is no position. Positions are digits and
+    `-`, so a counted id never reads as another case's position.
     """
     name, bracket, parameters = nodeid.partition("[")
     masked = mask_prose(parameters, secrets)
     if masked == parameters:
         return nodeid
+    counter = f"~{count}" if count > 1 else ""
     inside = parameters.removesuffix("]")
     # Only where pytest's own closing bracket is still there: a value that took it with it
     # (`abc]`) leaves no place for the position.
     if case is not None and inside != parameters and mask_prose(inside, secrets) + "]" == masked:
-        masked = f"{masked[:-1]}{CASE_MARK}{case}]"
-    return name + bracket + masked
+        return f"{name}{bracket}{masked[:-1]}{CASE_MARK}{case}{counter}]"
+    return name + bracket + masked + counter
 
 
 def mask_whole(text: str, secrets: AbstractSet[str]) -> str:
