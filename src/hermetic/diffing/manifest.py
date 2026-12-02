@@ -45,6 +45,9 @@ class ManifestEntry(_Frozen):
     # diffing/docs.py; the hash of no documents when none were given). None only for an entry
     # written before this field existed: the documents are not compared until it is set.
     docs_hash: str | None = None
+    # A hash of the related operations the author was shown (see diffing/related.py). None only
+    # for an entry written before this field existed: they are not compared until it is set.
+    related_hash: str | None = None
 
 
 class Manifest(_Frozen):

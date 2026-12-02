@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from hermetic.diffing.docs import DocsIndex
 from hermetic.diffing.manifest import Manifest, ManifestEntry
+from hermetic.diffing.related import RelatedIndex
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
 
@@ -33,6 +34,7 @@ def plan_changes(
     force: bool = False,
     existing_files: frozenset[str] | None = None,
     docs: DocsIndex | None = None,
+    related: RelatedIndex | None = None,
 ) -> SuitePlan:
     """Classify every operation against the manifest, in spec order.
 
@@ -40,9 +42,11 @@ def plan_changes(
     schema it uses), when the prompt version changed, when its test file is not among
     `existing_files` (None skips that check), when the design documents that bear on it changed
     (see `DocsIndex`; nothing is compared when this run was given no documents, or the entry has
-    no record of them yet), or when `force` is set.
+    no record of them yet), when a related operation its author was shown changed (see
+    `RelatedIndex`; not compared for an entry with no record of them yet), or when `force` is set.
     """
     docs = docs if docs is not None else DocsIndex(model.operations, model.docs)
+    related = related if related is not None else RelatedIndex(model.operations)
     added: list[Operation] = []
     modified: list[Modification] = []
     unchanged: list[str] = []
@@ -63,6 +67,11 @@ def plan_changes(
             and entry.docs_hash != docs.hash_for(operation.operation_id)
         ):
             modified.append(Modification(operation, entry, "the design docs it relies on changed"))
+        elif entry.related_hash is not None and entry.related_hash != related.hash_for(
+            operation.operation_id
+        ):
+            reason = "an operation it relies on (a parent's creator or a sibling) changed"
+            modified.append(Modification(operation, entry, reason))
         elif existing_files is not None and entry.test_file not in existing_files:
             modified.append(Modification(operation, entry, "its test file was missing"))
         elif force:
