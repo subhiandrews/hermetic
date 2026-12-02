@@ -418,7 +418,7 @@ class HermeticPlugin:
             # taking another route could be refused by a proxy and not by the target. The rest
             # of what the environment sets (a CA bundle, netrc) stays, which trust_env=False
             # would drop. Without a credential, a proxy that reaches the target works as before.
-            mounts=NO_PROXY if self._auth.all_secrets() else None,
+            mounts=NO_PROXY if self.configured_secrets() else None,
             # Identity keeps bodies readable and bounded, so credentials in them can be
             # collected and masked; a compressed body is never decoded by the hook. The run's
             # credentials ride on every request, and the origin check above keeps them from

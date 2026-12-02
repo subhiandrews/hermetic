@@ -442,9 +442,11 @@ def test_echoed(hermetic_client):
     assert all(value not in everything for value in ("admin@example.com", "pa55word", blob))
 
 
+@pytest.mark.parametrize("from_target", [False, True])
 def test_proxy_variables_are_ignored_while_a_credential_is_in_use(
-    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_target: bool
 ) -> None:
+    # A secret in the --target URL is the run's credential as much as one from --auth.
     for name in (
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -462,7 +464,10 @@ def test_reaches_the_target(hermetic_client, hermetic_anonymous):
     assert hermetic_anonymous.get("/whoami").status_code == 200
 """,
     )
-    (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
+    if from_target:
+        (result,) = execute_suite(suite, f"{server}?api_token=Tq5zK")
+    else:
+        (result,) = execute_suite(suite, server, auth=parse_auth(["bearer=A_TOKEN"], ENV))
     assert result.status == "passed", result.message
 
 
