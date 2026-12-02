@@ -24,15 +24,25 @@ def build_curl(exchange: Exchange) -> str:
     """A curl command for the exchange's request.
 
     Redacted header values become `$NAME` placeholders (double-quoted so a shell expands
-    them), so a copied command works once the variable is set.
+    them), so a copied command works once the variable is set. The header name stays as sent,
+    single-quoted before the placeholder: `api_key` is a different header from `api-key`, and
+    a name may hold `$`, `'` or a backtick, which only single quotes keep literal.
     """
     parts = ["curl", "-sS", "-i", "-X", shlex.quote(exchange.method)]
+    # Names such as `api_key` and `api-key` read as the same variable: the second gets a number,
+    # so one variable never stands for two credentials.
+    taken: dict[str, str] = {}  # placeholder -> the header name (lower-cased) it stands for
     for name, value in exchange.request_headers.items():
         if name.lower() in _SKIPPED_HEADERS:
             continue
         if value == REDACTED:
-            safe_name = re.sub(r"[^A-Za-z0-9-]", "-", name)
-            parts += ["-H", f'"{safe_name}: ${_placeholder(name)}"']
+            base = variable = _placeholder(name)
+            count = 1
+            while taken.get(variable, name.lower()) != name.lower():
+                count += 1
+                variable = f"{base}_{count}"
+            taken[variable] = name.lower()
+            parts += ["-H", f'{shlex.quote(f"{name}: ")}"${variable}"']
         else:
             parts += ["-H", shlex.quote(f"{name}: {value}")]
     if exchange.request_body is not None and exchange.request_body_complete:

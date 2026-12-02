@@ -315,24 +315,32 @@ def test_two_logins_or_a_login_with_a_fixed_authorization_are_refused(
 
 
 @pytest.mark.parametrize(
-    "value",
+    ("value", "part"),
     [
-        "oauth2-password",
-        "oauth2-password=",
-        "oauth2-password=ONLY",
-        "oauth2-password=A:B:C",
-        "oauth2-password=A_USER:lower",
-        "oauth2-other=A_USER:A_PASS",
-        "oauth2-password@bad name=A_USER:A_PASS",
-        "oauth2-password:x=A_USER:A_PASS",
+        ("oauth2-password", f"no variable after its =. {FORMS}"),
+        ("oauth2-password=", f"no variable after its =. {FORMS}"),
+        ("oauth2-password=ONLY", "oauth2-password reads USER_VAR:PASS_VAR after its ="),
+        ("oauth2-client=A:B:C", "oauth2-client reads ID_VAR:SECRET_VAR after its ="),
+        ("oauth2-password=A_USER:lower", "an environment variable that is not one"),
+        (
+            "oauth2-other=A_USER:A_PASS",
+            f"kind of credential (the part before =) it does not know. {FORMS}",
+        ),
+        ("oauth2-password:x=A_USER:A_PASS", "kind of credential"),
+        (
+            "oauth2-password@bad name=A_USER:A_PASS",
+            "a scheme after @ that is not a security scheme",
+        ),
     ],
 )
-def test_a_malformed_login_value_is_refused_with_the_forms(
-    server: str, tmp_path: Path, value: str
+def test_a_malformed_login_value_names_the_bad_part(
+    server: str, tmp_path: Path, value: str, part: str
 ) -> None:
     with pytest.raises(AuthError) as caught:
         login([value], tmp_path, server)
-    assert str(caught.value) == FORMS
+    assert str(caught.value).startswith("--auth ") and part in str(caught.value)
+    assert "lower" not in str(caught.value) and "bad name" not in str(caught.value)
+    assert TOKEN_CALLS == []
 
 
 def test_a_client_id_with_a_colon_is_refused(server: str, tmp_path: Path) -> None:

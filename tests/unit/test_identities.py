@@ -108,7 +108,7 @@ def test_the_record_keeps_every_credential_by_variable_name_with_its_identity() 
 def test_a_bad_credential_of_an_identity_names_the_identity() -> None:
     with pytest.raises(AuthError, match="identity admin: environment variable NOPE is not set"):
         resolved(["bearer=D_TOKEN"], ["admin=bearer=NOPE"])
-    with pytest.raises(AuthError, match="identity admin: --auth expects"):
+    with pytest.raises(AuthError, match="identity admin: --auth names no variable after its ="):
         resolved(["bearer=D_TOKEN"], ["admin=nonsense"])
 
 
