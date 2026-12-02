@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from html import escape
 
-from hermetic.history.models import Exchange, LogExcerpt, Outage, RunRecord, summarize
+from hermetic.history.models import (
+    FIRST_CAUSE,
+    Exchange,
+    LogExcerpt,
+    Outage,
+    RunRecord,
+    first_causes_first,
+    summarize,
+)
 from hermetic.report.auth_notice import auth_notice
 from hermetic.report.markdown import (
     cause_line,
@@ -23,6 +31,7 @@ _STYLE = (
     "pre{background:#f4f4f4;padding:.5rem;overflow:auto;white-space:pre-wrap}"
     ".failed,.error{color:#b00020}.passed{color:#1b7f3b}"
     "mark{background:#fff3b0}mark.other{background:#e4e4e4}"
+    ".security{color:#b00020;font-weight:600}"
 )
 
 
@@ -107,8 +116,9 @@ def render_html(record: RunRecord) -> str:
         parts.append(f"<p><strong>Auth:</strong> {escape(notice)}</p>")
     if record.cause_groups:
         items = "".join(
-            f"<li>{escape(cause_line(group))}: {escape(cause_tests(group))}</li>"
-            for group in record.cause_groups
+            ("<li class='security'>" if group.cause == FIRST_CAUSE else "<li>")
+            + f"{escape(cause_line(group))}: {escape(cause_tests(group))}</li>"
+            for group in first_causes_first(record.cause_groups)
         )
         if record.cause_groups_omitted:
             items += f"<li>and {counted(record.cause_groups_omitted, 'more group')}</li>"

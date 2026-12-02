@@ -11,7 +11,10 @@ from hermetic.usage import GenerationUsage
 
 TestStatus = Literal["passed", "failed", "error", "skipped"]
 NoResponse = Literal["dropped", "unreachable", "timeout", "other"]
-Cause = Literal["test", "service", "undocumented", "expectation"]
+Cause = Literal["unprotected", "test", "service", "undocumented", "expectation"]
+# Listed before every other cause, whatever its size: a protected operation that served a request
+# without the run's credential is a security finding, not one more failure among many.
+FIRST_CAUSE: Cause = "unprotected"
 ChangeKind = Literal["added", "modified", "dropped"]
 RECENT_RUNS = 20  # how many of a service's newest runs its summary carries
 # How the id of a response field check's result starts; it is not a test, and sends nothing.
@@ -91,11 +94,12 @@ class TestResult(_Frozen):
     # what is not a test, and in older records.
     trace_id: str | None = None
     # Whose fault a failed, errored or skipped test most likely is, read from its requests against
-    # the spec (`execute/causes.py`): `test` (it could not set up), `service` (a 5xx or no
-    # answer), `undocumented` (a status the spec does not declare) or `expectation` (a declared
-    # status the test did not expect). None without a spec, when nothing tells, and in older
-    # records. `cause_operation` and `cause_status` are what the reports group by: the
-    # operation that answered and its status (None when no answer came).
+    # the spec (`execute/causes.py`): `unprotected` (an operation the spec protects answered 2xx
+    # to a request sent with no credential or a junk one), `test` (it could not set up),
+    # `service` (a 5xx or no answer), `undocumented` (a status the spec does not declare) or
+    # `expectation` (a declared status the test did not expect). None without a spec, when
+    # nothing tells, and in older records. `cause_operation` and `cause_status` are what the
+    # reports group by: the operation that answered and its status (None when no answer came).
     cause: Cause | None = None
     cause_detail: str | None = None  # one line naming the operation and status, never a body
     cause_operation: str | None = None
@@ -142,6 +146,14 @@ class CauseGroup(_Frozen):
     tests: int  # how many tests it covers
     test_ids: list[str]  # the first few of them
     signature: str | None = None  # see TestResult.cause_signature; older records have none
+
+
+def first_causes_first(groups: list[CauseGroup]) -> list[CauseGroup]:
+    """`groups` with those of `FIRST_CAUSE` moved to the front, the order otherwise kept.
+
+    A run records its groups in this order already; the reports apply it again so a record made
+    some other way (a store, a client) still leads with them."""
+    return sorted(groups, key=lambda group: group.cause != FIRST_CAUSE)
 
 
 class SuiteChange(_Frozen):

@@ -334,17 +334,21 @@ function outageView(outage) {
 
 // Why tests did not pass, in the words of `cause_line` and `CAUSE_SHORT` in report/markdown.py.
 const CAUSE_TITLES = {
+  unprotected: "Security: protected operation answered without the run's credential",
   service: "Service",
   test: "Test could not set up",
   undocumented: "Undocumented status",
   expectation: "Declared status the test did not expect",
 };
 const CAUSE_SHORT = {
+  unprotected: "security: served without the run's credential",
   service: "service",
   test: "test setup",
   undocumented: "undocumented status",
   expectation: "check the expectation",
 };
+// Listed first whatever its size, as `FIRST_CAUSE` in history/models.py: a security finding.
+const FIRST_CAUSE = "unprotected";
 const counted = (number, word) => `${number} ${word}${number === 1 ? "" : "s"}`;
 
 function causeLine(group) {
@@ -356,10 +360,13 @@ function causeLine(group) {
 }
 
 function causesView(groups, omitted) {
-  const items = groups.map((group) => {
+  // A stable sort: the security finding first, the rest in the order the run recorded them.
+  const ordered = [...groups].sort((a, b) => (b.cause === FIRST_CAUSE) - (a.cause === FIRST_CAUSE));
+  const items = ordered.map((group) => {
     const more = group.tests - group.test_ids.length;
     const named = group.test_ids.join(", ") + (more > 0 ? ` and ${more} more` : "");
-    return el("li", {}, `${causeLine(group)}: ${named}`);
+    const kind = group.cause === FIRST_CAUSE ? { class: "security" } : {};
+    return el("li", kind, `${causeLine(group)}: ${named}`);
   });
   if (omitted > 0) items.push(el("li", {}, `and ${counted(omitted, "more group")}`));
   return el("ul", { class: "causes" }, items);
@@ -371,7 +378,9 @@ function resultRow(result) {
     "summary",
     {},
     badge(result.status, result.status),
-    result.cause ? badge(CAUSE_SHORT[result.cause], "cause") : null,
+    result.cause
+      ? badge(CAUSE_SHORT[result.cause], result.cause === FIRST_CAUSE ? "cause security" : "cause")
+      : null,
     el("span", { class: "test-id" }, result.test_id),
     result.operation_id ? el("span", { class: "op" }, result.operation_id) : null,
     warnings.length > 0

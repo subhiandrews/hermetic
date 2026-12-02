@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import html
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hermetic.execute.causes import MAX_GROUP_TESTS, MAX_GROUPS, group_causes, label_causes
+from hermetic.execute.causes import (
+    MAX_GROUP_TESTS,
+    MAX_GROUPS,
+    group_causes,
+    label_causes,
+    requires_carried_credential,
+)
 from hermetic.history import Exchange, FileRunStore, TestResult
-from hermetic.history.models import LogExcerpt, NoResponse
+from hermetic.history.models import FIRST_CAUSE, LogExcerpt, NoResponse
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import CAUSE_SHORT, CAUSE_TITLES, render_markdown
@@ -428,3 +436,254 @@ def test_a_run_with_the_spec_labels_and_groups(server: str, tmp_path: Path) -> N
 def test_a_run_without_the_spec_labels_nothing(server: str, tmp_path: Path) -> None:
     record = run_suite(_suite(tmp_path), server, FileRunStore(tmp_path / "h"), [], service="svc")
     assert record.results[0].cause is None and record.cause_groups == []
+
+
+# --- a protected operation that answered a request without the run's credential ---
+
+
+def _secured(path: str, operation_id: str, security: Any, *codes: str) -> dict[str, Any]:
+    entry: dict[str, Any] = {"operationId": operation_id, "responses": _responses(*codes)}
+    if security is not None:
+        entry["security"] = security
+    return {path: {"get": entry}}
+
+
+def secured_spec(tmp_path: Path) -> ServiceModel:
+    paths: dict[str, Any] = {}
+    for item in (
+        _secured("/key", "byKey", [{"key": []}], "200", "401"),
+        _secured("/oauth", "byOauth", [{"oauth": ["read"]}], "201"),
+        _secured("/either", "eitherOne", [{"key": []}, {"bearer": []}], "200"),
+        _secured("/open", "open", None, "200"),
+        _secured("/optional", "optional", [{}], "200"),
+        _secured("/maybe", "maybe", [{"key": []}, {}], "200"),
+        _secured("/tls", "tlsOnly", [{"mtls": []}], "200"),
+        _secured("/tls-or-key", "tlsOrKey", [{"mtls": []}, {"key": []}], "200"),
+        _secured("/tls-and-key", "tlsAndKey", [{"mtls": [], "key": []}], "200"),
+        _secured("/whoami", "whoami", [{"key": []}], "200", "401"),
+    ):
+        paths.update(item)
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "svc", "version": "1"},
+        "components": {
+            "securitySchemes": {
+                "key": {"type": "apiKey", "name": "X-Key", "in": "header"},
+                "bearer": {"type": "http", "scheme": "bearer"},
+                "oauth": {
+                    "type": "oauth2",
+                    "flows": {"clientCredentials": {"tokenUrl": "/token", "scopes": {"read": "r"}}},
+                },
+                "mtls": {"type": "mutualTLS"},
+            }
+        },
+        "paths": paths,
+    }
+    path = tmp_path / "secured.json"
+    path.write_text(json.dumps(document))
+    return ingest(path)
+
+
+def secured_label(tmp_path: Path, one: TestResult) -> TestResult:
+    (labelled,) = label_causes([one], secured_spec(tmp_path), "http://svc")
+    return labelled
+
+
+@pytest.mark.parametrize(
+    ("exchange", "operation", "status"),
+    [
+        (ex("GET", "/key", 200, anonymous=True), "byKey", 200),
+        (ex("GET", "/oauth", 201, anonymous=True), "byOauth", 201),
+        (ex("GET", "/either", 200, anonymous=True), "eitherOne", 200),
+        (ex("GET", "/tls-and-key", 200, anonymous=True), "tlsAndKey", 200),
+        # A 2xx the spec does not declare is still served without a credential: this, not
+        # `undocumented`, is what matters about it.
+        (ex("GET", "/key", 204, anonymous=True), "byKey", 204),
+    ],
+)
+def test_a_protected_operation_that_served_an_anonymous_request_is_a_security_finding(
+    tmp_path: Path, exchange: Exchange, operation: str, status: int
+) -> None:
+    probe = result("failed", operation, exchange, test_id="test_security_auth_x.py::t")
+    assert cause_of(secured_label(tmp_path, probe)) == (
+        "unprotected",
+        f"{operation} answered {status} to a request sent without the run's credential, "
+        "though the spec requires one",
+        operation,
+        status,
+    )
+
+
+def test_a_security_finding_is_not_hidden_behind_a_refused_setup(tmp_path: Path) -> None:
+    # The test set up with its credential (refused: 409), then sent the request without one.
+    failed = result(
+        "failed", "byKey", ex("GET", "/either", 409), ex("GET", "/key", 200, anonymous=True)
+    )
+    assert secured_label(tmp_path, failed).cause == "unprotected"
+
+
+@pytest.mark.parametrize(
+    ("one", "expected"),
+    [
+        # Sent with the run's client: in a --no-auth run it carried no credential either, but
+        # the test checked something else, and a 2xx is what it was meant to get.
+        (result("failed", "byKey", ex("GET", "/key", 200)), "expectation"),
+        # Not protected: no security, an optional one, or one an alternative of which the
+        # anonymous client cannot show it went without (mutual TLS).
+        (result("failed", "open", ex("GET", "/open", 200, anonymous=True)), "expectation"),
+        (
+            result("failed", "optional", ex("GET", "/optional", 200, anonymous=True)),
+            "expectation",
+        ),
+        (result("failed", "maybe", ex("GET", "/maybe", 200, anonymous=True)), "expectation"),
+        (result("failed", "tlsOnly", ex("GET", "/tls", 200, anonymous=True)), "expectation"),
+        (
+            result("failed", "tlsOrKey", ex("GET", "/tls-or-key", 200, anonymous=True)),
+            "expectation",
+        ),
+        # Not a 2xx: the cause it had before.
+        (result("failed", "byKey", ex("GET", "/key", 401, anonymous=True)), "expectation"),
+        (result("failed", "byKey", ex("GET", "/key", 404, anonymous=True)), "undocumented"),
+        (result("failed", "byKey", ex("GET", "/key", 500, anonymous=True)), "service"),
+        # The anonymous request was answered 2xx, but it is not the last: the last one decides.
+        (
+            result(
+                "failed",
+                "byKey",
+                ex("GET", "/key", 200, anonymous=True),
+                ex("GET", "/key", 401),
+            ),
+            "expectation",
+        ),
+        # Not failed: a skip or an error says nothing about what was expected.
+        (result("skipped", "byKey", ex("GET", "/key", 200, anonymous=True)), None),
+        (result("error", "byKey", ex("GET", "/key", 200, anonymous=True)), None),
+        # An operation the spec does not list.
+        (result("failed", None, ex("GET", "/elsewhere", 200, anonymous=True)), None),
+    ],
+)
+def test_what_is_not_a_protected_operation_served_without_a_credential_keeps_its_cause(
+    tmp_path: Path, one: TestResult, expected: str | None
+) -> None:
+    assert secured_label(tmp_path, one).cause == expected
+
+
+def test_a_scheme_the_spec_does_not_define_does_not_count_as_protection(tmp_path: Path) -> None:
+    model = secured_spec(tmp_path)
+    (by_key,) = [op for op in model.operations if op.operation_id == "byKey"]
+    assert requires_carried_credential(by_key, model.security_schemes)
+    assert not requires_carried_credential(by_key, {})  # the scheme it names is not defined
+
+
+def test_security_findings_are_grouped_first_whatever_their_size() -> None:
+    results = [
+        *(_labelled("service", "boom", 500, f"s{n}") for n in range(5)),
+        *(_labelled("expectation", "getOwner", 200, f"e{n}") for n in range(4)),
+        _labelled("unprotected", "byKey", 200, "u1"),
+        _labelled("unprotected", "byOauth", 201, "u2"),
+        _labelled("unprotected", "eitherOne", 200, "u3"),
+    ]
+    groups, omitted = group_causes(results)
+    assert omitted == 0
+    assert [(g.cause, g.status, g.operations, g.tests) for g in groups] == [
+        ("unprotected", 200, 2, 2),
+        ("unprotected", 201, 1, 1),
+        ("service", 500, 1, 5),
+        ("expectation", 200, 1, 4),
+    ]
+
+
+def test_the_cap_never_leaves_out_a_security_finding() -> None:
+    many = [_labelled("undocumented", "op", status, f"t{status}") for status in range(400, 450)]
+    groups, omitted = group_causes([*many, _labelled("unprotected", "byKey", 200, "u")])
+    assert groups[0].cause == "unprotected"
+    assert (len(groups), omitted) == (MAX_GROUPS, 50 - MAX_GROUPS + 1)
+
+
+def _record_with_a_security_finding(*, recorded_first: bool) -> Any:
+    found = _labelled("unprotected", "byKey", 200, "test_security_auth_k.py::t").model_copy(
+        update={"cause_detail": "byKey answered 200 to a request sent without the run's credential"}
+    )
+    service = [_labelled("service", "boom", 500, f"test_b.py::t{n}") for n in range(4)]
+    groups = group_causes([found, *service])[0]
+    stored = groups if recorded_first else list(reversed(groups))
+    return make_record(results=[found, *service], cause_groups=stored)
+
+
+@pytest.mark.parametrize("recorded_first", [True, False])
+def test_the_reports_lead_with_a_security_finding(recorded_first: bool) -> None:
+    record = _record_with_a_security_finding(recorded_first=recorded_first)
+    title = "Security: protected operation answered without the run's credential"
+    text = render_markdown(record)
+    first = text.index("## Why tests did not pass")
+    assert text.index(f"- {title}: 200 from 1 operation \\(1 test\\)") > first
+    assert text.index(f"- {title}") < text.index("- Service: 500")
+    assert "(failed, security: served without the run's credential)" in text
+    page = render_html(record)
+    shown = html.escape(title)  # the apostrophe is escaped like any other text
+    assert page.index(f"<li class='security'>{shown}: 200 from 1 operation (1 test)") < (
+        page.index("<li>Service: 500")
+    )
+    assert ".security{" in page
+    assert f"failed, {html.escape(CAUSE_SHORT['unprotected'])}</span>" in page
+
+
+def test_a_record_with_a_security_finding_is_kept_and_read_back(tmp_path: Path) -> None:
+    record = _record_with_a_security_finding(recorded_first=True)
+    store = FileRunStore(tmp_path / "runs")
+    store.save(record)
+    again = store.get(record.service, record.run_id)
+    assert again == record
+    assert again.cause_groups[0].cause == "unprotected"
+    assert json.loads(record.model_dump_json())["cause_groups"][0]["cause"] == "unprotected"
+
+
+def test_the_page_names_and_orders_causes_as_the_reports_do() -> None:
+    script = (STATIC_DIR / "app.js").read_text()
+    for table, words in (("CAUSE_TITLES", CAUSE_TITLES), ("CAUSE_SHORT", CAUSE_SHORT)):
+        block = re.search(rf"const {table} = \{{(.*?)\}};", script, re.S)
+        assert block is not None
+        assert dict(re.findall(r'(\w+): "([^"]*)"', block.group(1))) == words
+    assert f'const FIRST_CAUSE = "{FIRST_CAUSE}";' in script
+    assert "(b.cause === FIRST_CAUSE) - (a.cause === FIRST_CAUSE)" in script
+    assert '{ class: "security" }' in script
+    style = (STATIC_DIR / "style.css").read_text()
+    assert ".causes li.security" in style and ".badge.security" in style
+
+
+def _anonymous_suite(tmp_path: Path) -> Path:
+    suite = tmp_path / "anon"
+    suite.mkdir()
+    (suite / "test_api.py").write_text(
+        "import pytest\n\n"
+        '@pytest.mark.operation("whoami")\n'
+        "def test_refused_without_a_credential(hermetic_anonymous):\n"
+        '    assert hermetic_anonymous.get("/whoami").status_code in (401, 403)\n\n'
+        '@pytest.mark.operation("whoami")\n'
+        "def test_a_missing_one_is_not_found(hermetic_client):\n"
+        '    assert hermetic_client.get("/whoami").status_code == 404\n'
+    )
+    return suite
+
+
+def test_a_run_without_credentials_labels_the_probe_and_not_the_functional_test(
+    server: str, tmp_path: Path
+) -> None:
+    # As `--no-auth` would: neither client sends a credential, but only the one that sends none
+    # on purpose is read as a security check.
+    record = run_suite(
+        _anonymous_suite(tmp_path),
+        server,
+        FileRunStore(tmp_path / "h"),
+        [],
+        service="svc",
+        model=secured_spec(tmp_path),
+        check_responses=False,
+        unauthenticated=True,
+    )
+    causes = {r.test_id.rsplit("::", 1)[1]: r.cause for r in record.results}
+    assert causes == {
+        "test_refused_without_a_credential": "unprotected",
+        "test_a_missing_one_is_not_found": "expectation",
+    }
+    assert [g.cause for g in record.cause_groups] == ["unprotected", "expectation"]
