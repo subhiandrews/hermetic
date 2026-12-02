@@ -166,7 +166,9 @@ class SuiteChange(_Frozen):
     after: str | None = None  # spec fragment after the change (modified only)
 
 
-AuthScheme = Literal["bearer", "basic", "header", "query", "oauth2-password", "oauth2-client"]
+AuthScheme = Literal[
+    "bearer", "basic", "header", "query", "oauth2-password", "oauth2-client", "login"
+]
 
 
 class AuthUse(_Frozen):

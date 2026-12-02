@@ -799,8 +799,10 @@ def run(
             "variables so no secret is typed on the command line or kept in a file: "
             "bearer=VAR, basic=USER_VAR:PASS_VAR, header:NAME=VAR or query:NAME=VAR; or a login "
             "to the token URL the --spec declares: oauth2-password=USER_VAR:PASS_VAR or "
-            "oauth2-client=ID_VAR:SECRET_VAR (add @SCHEME when the spec has several). Names of "
-            "variables are recorded with the run, never their values."
+            "oauth2-client=ID_VAR:SECRET_VAR (add @SCHEME when the spec has several); or a login "
+            "to the service's own endpoint that a JSON file describes: login=FILE (the request, "
+            "the body with ${VAR} placeholders, where the token is in the reply, and the header "
+            "that carries it). Names of variables are recorded with the run, never their values."
         ),
     ] = None,
     no_auth: Annotated[
@@ -815,7 +817,8 @@ def run(
         list[str] | None,
         typer.Option(
             help="Another identity the tests can act as (repeatable): NAME=<an --auth value>, "
-            "for example admin=bearer=ADMIN_TOKEN or user=oauth2-password=U_VAR:P_VAR. --auth "
+            "for example admin=bearer=ADMIN_TOKEN, user=oauth2-password=U_VAR:P_VAR or "
+            "user=login=FILE. --auth "
             "is the default identity, which `hermetic_client` sends; a test picks another with "
             '`hermetic_as("admin")`. A name given twice adds a credential to it.'
         ),
