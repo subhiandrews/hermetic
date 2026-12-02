@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import os
 import shlex
+import subprocess
+
+import pytest
 
 from hermetic.history.models import Exchange
 from hermetic.redact import REDACTED
@@ -37,18 +41,38 @@ def test_redacted_header_becomes_an_expandable_placeholder() -> None:
     command = build_curl(
         _exchange(request_headers={"Authorization": REDACTED}, request_body=None, method="GET")
     )
-    assert '-H "Authorization: $AUTHORIZATION"' in command
+    assert "-H 'Authorization: '\"$AUTHORIZATION\"" in command
     assert "--data-raw" not in command
 
 
-def test_placeholder_name_cannot_break_out_of_the_quotes() -> None:
-    command = build_curl(_exchange(request_headers={'X-A"b$(x)': REDACTED}, request_body=None))
-    assert '-H "X-A-b--x-: $X_A_B_X"' in command
+def _argv(command: str, **environ: str) -> list[str]:
+    """The arguments a POSIX shell gives curl for `command`, with `environ` set."""
+    show = 'for a in "$@"; do printf "%s\\0" "$a"; done'
+    result = subprocess.run(
+        ["sh", "-c", f"set -- {command}; {show}"],
+        env={"PATH": os.environ["PATH"], **environ},
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return result.stdout.split("\0")[:-1]
 
 
-def test_unnameable_header_falls_back_to_secret() -> None:
-    command = build_curl(_exchange(request_headers={"$$$": REDACTED}, request_body=None))
-    assert '-H "---: $SECRET"' in command
+@pytest.mark.parametrize(
+    ("name", "variable"),
+    [
+        ("api_key", "API_KEY"),  # Swagger Petstore's, which api-key would not reach
+        ('X-A"b$(x)', "X_A_B_X"),  # cannot break out of the quotes
+        ("x'`|$!#&*^~%+.", "X"),  # every RFC 9110 token character a shell reads
+        ("$$$", "SECRET"),  # unnameable: the placeholder falls back
+    ],
+)
+def test_a_redacted_header_keeps_its_name_and_reads_its_value_from_a_variable(
+    name: str, variable: str
+) -> None:
+    command = build_curl(_exchange(request_headers={name: REDACTED}, request_body=None))
+    argv = _argv(command, **{variable: "the-credential"})
+    assert argv[argv.index("-H") + 1] == f"{name}: the-credential"
 
 
 def test_an_incomplete_body_is_not_replayed() -> None:
@@ -61,4 +85,4 @@ def test_an_incomplete_body_is_not_replayed() -> None:
 
 def test_placeholders_never_start_with_a_digit() -> None:
     command = build_curl(_exchange(request_headers={"1-Token": REDACTED}, request_body=None))
-    assert '"1-Token: $H_1_TOKEN"' in command
+    assert "'1-Token: '\"$H_1_TOKEN\"" in command

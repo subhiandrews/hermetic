@@ -64,6 +64,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "query": urlsplit(self.path).query,
                 },
             )
+        elif self.path == "/headers":  # every header the request carried, by name as sent
+            self._reply(200, dict(self.headers.items()))
         elif self.path == "/echo-auth":
             self._reply(401, {"detail": f"bad credential {self.headers.get('Authorization')}"})
         elif self.path == "/echo-header":

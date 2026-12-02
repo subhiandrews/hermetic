@@ -23,8 +23,13 @@ from hermetic.redact import MIN_MASKED_LENGTH
 # Capitals only, so that a secret pasted by mistake in place of a variable name (a token with
 # lower-case letters, dots or dashes) is refused without being printed back.
 _VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]{0,63}\Z")
-_HEADER = re.compile(r"[A-Za-z0-9-]{1,100}\Z")
-_PARAMETER = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
+# A header name is an RFC 9110 token (section 5.1): any `tchar`, so `api_key` is one. Every one of
+# them is printable ASCII and none is a separator, so h11 sends the name as given.
+_HEADER = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}\Z")
+# A query parameter name is kept to the RFC 3986 `unreserved` characters: the ones a URL carries
+# unencoded, so the name in the request, the recorded URL and a curl line is the one given, and
+# none of them (`&`, `=`, `+`, `%`, `#`) can split or end the query string.
+_PARAMETER = re.compile(r"[A-Za-z0-9_.~-]{1,100}\Z")
 _SCHEME_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
 _SCOPE = re.compile(r"[A-Za-z0-9:._/-]{1,100}\Z")
 IDENTITY_FORM = (
@@ -40,6 +45,28 @@ FORMS = (
     "oauth2-password=USER_VAR:PASS_VAR or oauth2-client=ID_VAR:SECRET_VAR (add @SCHEME after "
     "oauth2-password or oauth2-client to name one of several schemes), where VAR names an "
     "environment variable in capitals, for example HERMETIC_TOKEN"
+)
+# What each part of an --auth value may hold, said when that part is the one refused. None of
+# these messages quotes the part itself: it may be a secret typed in the wrong place.
+_NO_VARIABLE = f"--auth names no variable after its =. {FORMS}"
+_BAD_KIND = f"--auth names a kind of credential (the part before =) it does not know. {FORMS}"
+_BAD_NAME = {
+    "header": (
+        "--auth header:NAME=VAR has a NAME that is not a header name: 1 to 100 letters, digits "
+        "and ! # $ % & ' * + - . ^ _ ` | ~ (an RFC 9110 token)"
+    ),
+    "query": (
+        "--auth query:NAME=VAR has a NAME that is not a query parameter name: 1 to 100 letters, "
+        "digits and - . _ ~ (the characters a URL carries unencoded)"
+    ),
+}
+_BAD_SCHEME_NAME = (
+    "--auth names a scheme after @ that is not a security scheme name: 1 to 100 letters, digits "
+    "and - . _"
+)
+_BAD_VARIABLE = (
+    "--auth names an environment variable that is not one: capitals, digits and _, at most 64, "
+    "not starting with a digit, for example HERMETIC_TOKEN"
 )
 
 # The OAuth2 flows a run can log in with, by the `--auth` form that asks for each: the two
@@ -422,14 +449,13 @@ def _parse_login(value: str) -> tuple[AuthScheme, str | None, list[str]]:
     """(form, scheme named after `@` if any, environment variables) of an OAuth2 `--auth`."""
     kind, separator, rest = value.partition("=")
     base, at, picked = kind.partition("@")
-    if (
-        not separator
-        or not rest
-        or base not in _LOGIN_FLOWS
-        or (at and not _SCHEME_NAME.match(picked))
-    ):
-        raise AuthError(FORMS)
-    return _LOGIN_FLOWS[base][0], picked or None, _checked_variables(rest.split(":"), count=2)
+    if not separator or not rest:
+        raise AuthError(_NO_VARIABLE)
+    if base not in _LOGIN_FLOWS:
+        raise AuthError(_BAD_KIND)
+    if at and not _SCHEME_NAME.match(picked):
+        raise AuthError(_BAD_SCHEME_NAME)
+    return _LOGIN_FLOWS[base][0], picked or None, _checked_variables(rest.split(":"), base)
 
 
 def _token_endpoint(model: ServiceModel, flow: str, picked: str | None) -> tuple[str, str]:
@@ -527,22 +553,43 @@ def _parse(value: str) -> tuple[AuthScheme, str | None, list[str]]:
     """(scheme, header or parameter name, environment variables) of one `--auth` value."""
     kind, separator, rest = value.partition("=")
     if not separator or not rest:
-        raise AuthError(FORMS)  # the value is not echoed: it may be the secret itself
-    scheme, colon, name = kind.partition(":")
-    if scheme == "bearer" and not colon:
-        return "bearer", None, _checked_variables([rest])
-    if scheme == "basic" and not colon:
-        return "basic", None, _checked_variables(rest.split(":"), count=2)
-    if scheme == "header" and _HEADER.match(name):
-        return "header", name, _checked_variables([rest])
-    if scheme == "query" and _PARAMETER.match(name):
-        return "query", name, _checked_variables([rest])
-    raise AuthError(FORMS)
+        raise AuthError(_NO_VARIABLE)  # the value is not echoed: it may be the secret itself
+    word, colon, name = kind.partition(":")
+    scheme = _FIXED.get(word)
+    if scheme is None or bool(colon) != (scheme in _NAMES):
+        raise AuthError(_BAD_KIND)
+    if scheme in _NAMES and not _NAMES[scheme].match(name):
+        raise AuthError(_BAD_NAME[scheme])
+    return scheme, name or None, _checked_variables(rest.split(":"), scheme)
 
 
-def _checked_variables(variables: list[str], *, count: int = 1) -> list[str]:
-    if len(variables) != count or not all(_VARIABLE.match(v) for v in variables):
-        raise AuthError(FORMS)
+# The forms `_parse` reads, and the pattern of the name the two named ones take.
+_FIXED: dict[str, AuthScheme] = {
+    "bearer": "bearer",
+    "basic": "basic",
+    "header": "header",
+    "query": "query",
+}
+_NAMES: dict[AuthScheme, re.Pattern[str]] = {"header": _HEADER, "query": _PARAMETER}
+
+
+# How many variables each form reads, and how they are written.
+_VARIABLES = {
+    "bearer": (1, "VAR"),
+    "basic": (2, "USER_VAR:PASS_VAR"),
+    "header": (1, "VAR"),
+    "query": (1, "VAR"),
+    "oauth2-password": (2, "USER_VAR:PASS_VAR"),
+    "oauth2-client": (2, "ID_VAR:SECRET_VAR"),
+}
+
+
+def _checked_variables(variables: list[str], form: str) -> list[str]:
+    count, written = _VARIABLES[form]
+    if len(variables) != count:
+        raise AuthError(f"--auth {form} reads {written} after its =, {count} variable(s)")
+    if not all(_VARIABLE.match(v) for v in variables):
+        raise AuthError(_BAD_VARIABLE)
     return variables
 
 
