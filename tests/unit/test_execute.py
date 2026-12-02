@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -318,7 +319,9 @@ def test_a_chunked_response_is_timed_through_its_body(monkeypatch: pytest.Monkey
     import hermetic.execute.plugin as plugin
 
     clock = iter([0.0, 1.0, 5.0])  # request sent, headers in, body read
-    monkeypatch.setattr("hermetic.execute.plugin.time.perf_counter", lambda: next(clock))
+    # Replace the plugin's own `time` (it calls only perf_counter), not the shared module.
+    fake = SimpleNamespace(perf_counter=lambda: next(clock))
+    monkeypatch.setattr("hermetic.execute.plugin.time", fake)
     from hermetic.net import origin_of
 
     recording = plugin._Recording({origin_of("http://svc")})
