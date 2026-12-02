@@ -656,6 +656,18 @@ def test_empty_bodies_alone_do_not_pass_an_operation_with_unreadable_ones(
     assert result.status == status
 
 
+def test_an_empty_body_beside_a_stream_never_closed_stays_skipped(tmp_path: Path) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(obj({"a": STRING})))})
+    responses = ResponseCheck(model, "http://svc")
+    operation = responses.wants("GET", "/a", 200)
+    assert operation is not None
+    responses.register(operation)  # a chunked reply whose stream is still open
+    observed(responses, b"")
+    assert responses.results()[0].status == "skipped"
+    responses.observe(operation, 200, "application/json", b"", registered=True)  # it closes
+    assert responses.results()[0].status == "passed"
+
+
 def test_a_body_with_no_content_type_is_read_as_json_when_the_spec_declares_only_json(
     tmp_path: Path,
 ) -> None:

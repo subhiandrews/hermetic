@@ -271,7 +271,7 @@ class _Recording:
         time: its stream may be closed long after, when the test is done with it.
         """
         if content is None:  # nothing kept: a response that could not be read
-            self._check(response, None)
+            self._check(response, None, registered=True)
             return
         known = self.known()
         update = {
@@ -283,15 +283,20 @@ class _Recording:
         index = response.request.extensions["hermetic_index"]
         with self._lock:
             self.exchanges[index] = self.exchanges[index].model_copy(update=update)
-        self._check(response, content)
+        self._check(response, content, registered=True)
 
     def _check(
-        self, response: httpx.Response, content: bytes | None, *, pending: bool = False
+        self,
+        response: httpx.Response,
+        content: bytes | None,
+        *,
+        pending: bool = False,
+        registered: bool = False,
     ) -> None:
         """Hand a response to the field check, which reads the body before it is redacted.
 
-        A `pending` one (a body still to come) only registers its operation: each response is
-        observed once, with what was read of it.
+        A `pending` one (a body still to come) is only registered; once its stream closes it is
+        observed, `registered`, with what was read of it. So each response counts once.
         """
         if self._responses is None:
             return
@@ -303,7 +308,9 @@ class _Recording:
             self._responses.register(operation)
         elif operation is not None:
             content_type = response.headers.get("content-type", "")
-            self._responses.observe(operation, response.status_code, content_type, content)
+            self._responses.observe(
+                operation, response.status_code, content_type, content, registered=registered
+            )
 
 
 class _Client(httpx.Client):

@@ -54,6 +54,7 @@ class _Found:
     checked: int = 0
     empty: int = 0  # of those checked, the ones with an empty body
     unread: int = 0  # responses that could not be read
+    pending: int = 0  # responses registered whose body has not been observed yet
     # Ordered set of the statuses whose unlabelled body was read as JSON.
     untyped: dict[int, None] = field(default_factory=dict)
     # Ordered sets of "field (status)" lines.
@@ -316,14 +317,25 @@ class ResponseCheck:
         return operation if _json_schemas(operation, status) else None
 
     def register(self, operation: Operation) -> None:
-        """Note that `operation` had a response whose body is still to be observed."""
+        """Note that `operation` had a response whose body is still to be observed.
+
+        Until `observe(..., registered=True)` settles it, the response counts as unread.
+        """
         with self._lock:
-            self._found.setdefault(operation.operation_id, _Found())
+            self._found.setdefault(operation.operation_id, _Found()).pending += 1
 
     def observe(
-        self, operation: Operation, status: int, content_type: str, body: bytes | None
+        self,
+        operation: Operation,
+        status: int,
+        content_type: str,
+        body: bytes | None,
+        *,
+        registered: bool = False,
     ) -> None:
         """Check one response `wants` accepted. `body` is None when it could not be read.
+
+        `registered` settles a response `register` noted earlier.
 
         An empty body holds no field, so it counts as checked whatever its type, though empty
         bodies alone do not make an operation with unreadable ones pass. A body with no
@@ -341,6 +353,8 @@ class ResponseCheck:
                 readable = False
         with self._lock:
             found = self._found.setdefault(operation.operation_id, _Found())
+            if registered:
+                found.pending -= 1
             if empty:
                 found.checked += 1
                 found.empty += 1
@@ -376,9 +390,9 @@ class ResponseCheck:
             message: str | None = None
             if problems:
                 status, message = "failed", "\n".join([where, *problems])
-            elif found.checked == found.empty and (found.unread or not found.checked):
-                # Empty bodies alone say nothing of the ones that could not be read, and an
-                # operation only registered (a stream never closed) had none read.
+            elif found.checked == found.empty and (found.unread or found.pending):
+                # Empty bodies alone say nothing of the ones that could not be read, nor of a
+                # stream a test never closed (still pending).
                 status = "skipped"
                 message = (
                     f"{where}: no response with a body could be checked. A body is read only "
