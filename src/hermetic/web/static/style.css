@@ -173,8 +173,15 @@ td.bad {
 
 .badge.failed,
 .badge.error,
-.badge.dropped {
+.badge.dropped,
+.badge.security {
   color: var(--bad);
+}
+
+/* A protected operation that answered without a valid credential: listed first, and marked. */
+.causes li.security {
+  color: var(--bad);
+  font-weight: 600;
 }
 
 .badge.modified,

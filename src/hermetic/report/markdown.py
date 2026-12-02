@@ -13,6 +13,7 @@ from hermetic.history.models import (
     Outage,
     RunRecord,
     TestResult,
+    first_causes_first,
     summarize,
 )
 from hermetic.report.auth_notice import auth_notice
@@ -92,12 +93,14 @@ def _logs(excerpt: LogExcerpt, window: str, owner: str) -> list[str]:
 
 
 CAUSE_TITLES: dict[Cause, str] = {
+    "unprotected": "Security: protected operation answered without a valid credential",
     "service": "Service",
     "test": "Test could not set up",
     "undocumented": "Undocumented status",
     "expectation": "Declared status the test did not expect",
 }
 CAUSE_SHORT: dict[Cause, str] = {  # beside a failure's status in its heading
+    "unprotected": "security: served without a valid credential",
     "service": "service",
     "test": "test setup",
     "undocumented": "undocumented status",
@@ -216,11 +219,12 @@ def render_markdown(record: RunRecord) -> str:
     if notice:
         lines += ["", f"**Auth:** {_escape(notice)}"]
     if record.cause_groups:
-        # First: a run of many failures is read by the few reasons behind them.
+        # First: a run of many failures is read by the few reasons behind them, a security
+        # finding before any of them.
         lines += ["", "## Why tests did not pass", ""]
         lines += [
             f"- {_escape(cause_line(group))}: {_escape(cause_tests(group))}"
-            for group in record.cause_groups
+            for group in first_causes_first(record.cause_groups)
         ]
         if record.cause_groups_omitted:
             lines.append(f"- and {counted(record.cause_groups_omitted, 'more group')}")
