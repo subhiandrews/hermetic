@@ -614,7 +614,7 @@ def run_args(server: str, tmp_path: Path, *extra: str) -> list[str]:
     spec = write_spec(tmp_path, {"pw": password()})
     return [
         "run", str(suite), "--target", server, "--service", "svc", "--spec", str(spec),
-        "--history-dir", str(tmp_path / "h"), *extra,
+        "--history-dir", str(tmp_path / "h"), "--report-dir", str(tmp_path / "reports"), *extra,
     ]  # fmt: skip
 
 
