@@ -3,7 +3,8 @@
 Every response a run's tests receive is matched to an operation by method and path, and its JSON
 body is walked beside the schema the spec declares for that status. A body with no
 `Content-Type` counts as JSON when that is all the spec declares for the status, and an empty
-body, which holds no field, counts as checked. A field marked `writeOnly`
+body, which holds no field, counts as checked. A body labelled JSON that does not parse is not
+checked, and the result says so in a warning that quotes none of it. A field marked `writeOnly`
 that comes back, and a field a closed schema (`additionalProperties: false`) does not allow, are
 failures. Any other field the schema does not list is a warning, because OpenAPI allows it. Each
 operation gets one result of its own, so a functional test's result means what it did before.
@@ -45,6 +46,9 @@ MAX_DEPTH = 32
 MAX_SCHEMA_DEPTH = 8  # compositions within compositions that are followed for one value
 MAX_FIELDS = 20  # fields of one kind named for an operation
 _NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$.-]{0,63}")
+# A media type of RFC 9110 token characters, less % ' * | ~ and the backtick, which could quote
+# or mark up the reports it is repeated in; any other `Content-Type` is shown as "JSON".
+_MEDIA_TYPE = re.compile(r"[a-z0-9!#$&^_.+-]{1,64}/[a-z0-9!#$&^_.+-]{1,64}")
 
 
 @dataclass
@@ -57,6 +61,8 @@ class _Found:
     pending: int = 0  # responses registered whose body has not been observed yet
     # Ordered set of the statuses whose unlabelled body was read as JSON.
     untyped: dict[int, None] = field(default_factory=dict)
+    # By status, the first body labelled JSON that did not parse: its media type, and why.
+    invalid: dict[int, tuple[str, str]] = field(default_factory=dict)
     # Ordered sets of "field (status)" lines.
     write_only: dict[str, None] = field(default_factory=dict)
     refused: dict[str, None] = field(default_factory=dict)
@@ -272,6 +278,20 @@ def _is_json(media_type: str) -> bool:
     return kind == "application/json" or kind.endswith("+json")
 
 
+def _why_not_json(error: ValueError | RecursionError) -> str:
+    """What became of a body that was not read as JSON, in words that quote none of it."""
+    if isinstance(error, json.JSONDecodeError):  # its `msg` is the parser's own fixed text
+        return f"did not parse as JSON ({error.msg} at line {error.lineno} column {error.colno})"
+    if isinstance(error, UnicodeDecodeError):
+        return "did not parse as JSON (not UTF-8, UTF-16 or UTF-32 text)"
+    # Python's own limits (nesting, or an integer of more than 4300 digits): the body may well
+    # be valid JSON, so it is not said to have failed to parse.
+    return (
+        "went past what Hermetic reads (nesting depth or integer size), "
+        "which does not make it invalid JSON"
+    )
+
+
 def _may_be_json(media_type: str) -> bool:
     """A declared media type that a JSON reply can fall under, a wildcard included."""
     return _is_json(media_type) or media_type.split(";")[0].strip() in ("*/*", "application/*")
@@ -341,16 +361,24 @@ class ResponseCheck:
         bodies alone do not make an operation with unreadable ones pass. A body with no
         `Content-Type` is read as JSON when JSON is all the spec declares for `status`, which
         HTTP leaves to the recipient; the result then says so in a warning.
+
+        A body is given only when it was read whole: one cut short, or past the bound Hermetic
+        reads, comes as None. So a body labelled JSON that does not parse is the service's own,
+        and it is unread with a warning; an unlabelled one never claimed to be JSON and is
+        unread without one.
         """
         value: Any = None
         empty = body is not None and not body.strip()
         untyped = not content_type.strip() and _only_json(operation, status)
         readable = body is not None and not empty and (untyped or _is_json(content_type))
+        invalid: str | None = None
         if body is not None and readable:
             try:
                 value = json.loads(body)
-            except (ValueError, RecursionError):
+            except (ValueError, RecursionError) as error:
                 readable = False
+                if not untyped:
+                    invalid = _why_not_json(error)
         with self._lock:
             found = self._found.setdefault(operation.operation_id, _Found())
             if registered:
@@ -367,6 +395,10 @@ class ResponseCheck:
                 _Walk(found, status).value(value, schema, "")
             else:
                 found.unread += 1
+                if invalid is not None and len(found.invalid) < MAX_FIELDS:
+                    kind = content_type.split(";")[0].strip().lower()
+                    shown = kind if _MEDIA_TYPE.fullmatch(kind) else "JSON"
+                    found.invalid.setdefault(status, (shown, invalid))
 
     def results(self) -> list[TestResult]:
         """One result for each operation that had a response to check, in spec order."""
@@ -397,7 +429,7 @@ class ResponseCheck:
                 message = (
                     f"{where}: no response with a body could be checked. A body is read only "
                     "when it is "
-                    "JSON (or has no Content-Type and the spec declares only JSON), "
+                    "JSON that parses (or has no Content-Type and the spec declares only JSON), "
                     "uncompressed, at most 64 KiB and, without a Content-Length, read to its "
                     "end by the test."
                 )
@@ -416,6 +448,11 @@ class ResponseCheck:
                         f"response with no Content-Type read as JSON, the only type the spec "
                         f"declares (status {code})"
                         for code in found.untyped
+                    ),
+                    *(
+                        f"response labelled {kind} {why}, so its fields were not checked "
+                        f"(status {code})"
+                        for code, (kind, why) in found.invalid.items()
                     ),
                     *(f"field the spec does not list: {line}" for line in found.unlisted),
                 ],
