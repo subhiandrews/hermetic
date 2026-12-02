@@ -43,6 +43,9 @@ from hermetic.security import plan as security_plan
 
 MANIFEST_NAME = Path(".hermetic") / "manifest.json"
 MAX_CONCURRENT_AUTHORS = 4
+# Said by `generate_suite` and by `pending_changes`, which must give the same answer.
+ADDED_REASON = "a new operation in the spec"
+DROPPED_REASON = "the operation was removed from the spec"
 
 
 class GenerateError(Exception):
@@ -87,7 +90,7 @@ def pending_changes(
         SuiteChange(
             kind="added",
             test_id=file_name_for(operation.operation_id),
-            reason="a new operation in the spec",
+            reason=ADDED_REASON,
         )
         for operation in plan.added
     ]
@@ -105,7 +108,7 @@ def pending_changes(
         SuiteChange(
             kind="dropped",
             test_id=entry.test_file,
-            reason="the operation was removed from the spec",
+            reason=DROPPED_REASON,
             before=entry.fragment,
         )
         for entry in plan.dropped
@@ -173,7 +176,7 @@ def generate_suite(
     )
 
     work: list[tuple[Operation, str, str | None]] = []  # operation, reason, previous source
-    work.extend((operation, "a new operation in the spec", None) for operation in plan.added)
+    work.extend((operation, ADDED_REASON, None) for operation in plan.added)
     for modification in plan.modified:
         previous = _read_previous(suite_dir, modification.previous)
         work.append((modification.operation, modification.reason, previous))
@@ -300,7 +303,7 @@ def generate_suite(
             SuiteChange(
                 kind="dropped",
                 test_id=entry.test_file,
-                reason="the operation was removed from the spec",
+                reason=DROPPED_REASON,
                 before=entry.fragment,
             )
         )

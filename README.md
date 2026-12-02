@@ -22,9 +22,9 @@ hermetic compose --service <service>             # writes the mock stack (compos
 hermetic stubs --service <service> --name <dep> --spec dep.yaml   # WireMock stubs for an HTTP dependency, from its OpenAPI file
 hermetic up --service <service>                   # starts it and prints NAME=URL lines; `hermetic down` removes it
 hermetic generate openapi.yaml --docs docs/      # writes tests/<service>/ from the spec
-hermetic generate openapi.yaml --docs docs/ --check   # CI: lists what is out of date, writes nothing, exits 1 if anything is
                                                   # ...including security tests: each protected operation must refuse
                                                   # a request with no credential or a junk one (--no-security leaves them out and removes earlier ones)
+hermetic generate openapi.yaml --docs docs/ --check   # CI: lists what is out of date, writes nothing, exits 1 if anything is
 hermetic run --target http://localhost:8080 --spec openapi.yaml --auth bearer=API_TOKEN   # runs it and records the run
 hermetic serve                                   # the web UI, at http://127.0.0.1:8000
 hermetic export --service <service>              # packs the tests into hermetic-tests-<service>.zip

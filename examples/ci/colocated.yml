@@ -31,7 +31,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
-      - run: uv tool install hermetic-agent
+      - run: uv tool install hermetic-agent==0.8.0 # yours: pin the version you tested, and bump it on purpose
 
       - name: The suite matches the spec and the documents
         run: hermetic generate --check # exits 1 and lists the tests that are out of date
@@ -69,7 +69,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
-      - run: uv tool install hermetic-agent
+      - run: uv tool install hermetic-agent==0.8.0 # yours: pin the version you tested, and bump it on purpose
 
       - name: Write the tests that are out of date, and propose them
         env:
