@@ -351,7 +351,8 @@ function causeLine(group) {
   const tests = counted(group.tests, "test");
   if (group.cause === "test") return `${CAUSE_TITLES.test}: ${group.operation} refused with ${group.status} (${tests})`;
   const answer = group.status === null ? "no answer" : String(group.status);
-  return `${CAUSE_TITLES[group.cause]}: ${answer} from ${counted(group.operations, "operation")} (${tests})`;
+  const logged = group.signature ? `, logged as ${group.signature}` : ""; // a record older than the page has none
+  return `${CAUSE_TITLES[group.cause]}: ${answer} from ${counted(group.operations, "operation")}${logged} (${tests})`;
 }
 
 function causesView(groups, omitted) {

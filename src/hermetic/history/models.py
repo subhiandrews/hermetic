@@ -100,6 +100,10 @@ class TestResult(_Frozen):
     cause_detail: str | None = None  # one line naming the operation and status, never a body
     cause_operation: str | None = None
     cause_status: int | None = None
+    # For a `service` cause with logs: the error the service logged, reduced so that failures
+    # that hit the same error read the same (`logs/signature.py`). None otherwise and in older
+    # records; the reports group by it too.
+    cause_signature: str | None = None
 
 
 class Outage(_Frozen):
@@ -128,6 +132,7 @@ class CauseGroup(_Frozen):
 
     For `test`, `operation` is the setup operation that refused and `status` its answer; for
     the others, `status` is the answer (None: no answer came) from `operations` operations.
+    A `service` group is split further by `signature`, the error the service logged.
     """
 
     cause: Cause
@@ -136,6 +141,7 @@ class CauseGroup(_Frozen):
     operations: int  # how many operations gave that answer
     tests: int  # how many tests it covers
     test_ids: list[str]  # the first few of them
+    signature: str | None = None  # see TestResult.cause_signature; older records have none
 
 
 class SuiteChange(_Frozen):

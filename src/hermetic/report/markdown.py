@@ -117,7 +117,8 @@ def cause_line(group: CauseGroup) -> str:
         return f"{CAUSE_TITLES['test']}: {group.operation} refused with {group.status} ({tests})"
     answer = "no answer" if group.status is None else str(group.status)
     operations = counted(group.operations, "operation")
-    return f"{CAUSE_TITLES[group.cause]}: {answer} from {operations} ({tests})"
+    logged = f", logged as {group.signature}" if group.signature else ""
+    return f"{CAUSE_TITLES[group.cause]}: {answer} from {operations}{logged} ({tests})"
 
 
 def heading_status(result: TestResult) -> str:
