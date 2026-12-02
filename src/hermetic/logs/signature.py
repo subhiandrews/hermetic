@@ -6,8 +6,9 @@ one request to the next (quoted values, paths, ids, numbers), so failures that h
 read the same. It knows no framework; it looks for three shapes, in this order, and the first
 line of the first shape found wins:
 
-1. an exception line: one that starts with a name ending in `Exception` or `Error`, dotted or not,
-   followed by `:` or the line's end (Java's `org.x.FooException: ...`, Python's last traceback
+1. an exception line: one that starts with a class name ending in `Exception` or `Error` (a
+   capitalized name, or exactly one of those two words), dotted or not, followed by `:` or the
+   line's end (Java's `org.x.FooException: ...`, Python's last traceback
    line `ValueError: ...`). The signature is the name alone, without its package or message.
 2. a line logged at error level or worse: a JSON object whose `level` (or `severity`) is one of
    them, read as its `msg` (or `message`) and its `error`; or a plain line with the level as a
