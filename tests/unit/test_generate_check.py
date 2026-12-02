@@ -67,7 +67,10 @@ def test_check_lists_what_a_changed_spec_would_change_and_writes_nothing(
     assert f"added: {file_name_for('getHealth')} (a new operation in the spec)" in result.output
     assert f"modified: {file_name_for('addPet')} (" in result.output
     assert f"dropped: {file_name_for('getInventory')} (" in result.output
-    assert f"{file_name_for('getPetById')}" not in result.output  # untouched, so not listed
+    # A test that relies on a changed operation is rewritten with it (getPetById needs addPet),
+    # so the one left out must not: loginUser has no parent and no sibling that changed.
+    assert f"modified: {file_name_for('getPetById')} (an operation it relies on" in result.output
+    assert f"{file_name_for('loginUser')}" not in result.output  # untouched, so not listed
     assert "suite is up to date" not in result.output
     assert author.requests == []
     assert snapshot(suite) == before  # not a file added, changed or removed
