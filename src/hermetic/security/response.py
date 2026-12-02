@@ -348,7 +348,8 @@ class ResponseCheck:
                 status = "skipped"
                 message = (
                     f"{where}: no response could be checked. A body is read only when it is "
-                    "JSON, uncompressed, and has a Content-Length of at most 64 KiB."
+                    "JSON, uncompressed, at most 64 KiB and, without a Content-Length, read "
+                    "to its end by the test."
                 )
             yield TestResult(
                 test_id=PREFIX + operation_id,

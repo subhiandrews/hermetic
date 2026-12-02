@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 
 from hermetic.execute import ExecuteError, execute_suite
@@ -272,7 +274,7 @@ def test_q(hermetic_client):
     assert result.status == "failed" and "tok-9f8e7d" not in (result.message or "")
 
 
-def test_a_response_without_content_length_is_not_read_by_the_hook(
+def test_a_response_without_content_length_is_recorded_as_the_test_reads_it(
     server: str, tmp_path: Path
 ) -> None:
     suite = write_suite(
@@ -286,7 +288,59 @@ def test_chunked(hermetic_client):
     (result,) = execute_suite(suite, server)
     assert result.status == "passed"
     chunked, ok = result.exchanges
-    assert chunked.response_body is None and ok.response_body is not None
+    assert chunked.response_body == "hello" and ok.response_body is not None
+
+
+def _streamed(chunks: list[bytes], *, path: str = "/x") -> tuple[Any, httpx.Response]:
+    """A recording that has seen a request, and a chunked response to it it has not read."""
+    from hermetic.execute.plugin import _Recording
+    from hermetic.net import origin_of
+
+    recording = _Recording({origin_of("http://svc")})
+    request = httpx.Request("GET", f"http://svc{path}")
+    recording.on_request(request)
+    response = httpx.Response(200, content=iter(chunks), request=request)
+    assert "content-length" not in response.headers
+    recording.on_response(response)
+    return recording, response
+
+
+def test_a_chunked_body_is_masked_like_any_other() -> None:
+    recording, response = _streamed([b'{"password": ', b'"pw-123", "name": "rex"}'])
+    assert recording.exchanges[0].response_body is None  # nothing is read by the hook
+    response.read()
+    body = json.loads(recording.exchanges[0].response_body or "")
+    assert body == {"password": REDACTED, "name": "rex"}
+    assert "pw-123" in recording.known()  # and masked in later text too
+
+
+def test_a_chunked_body_past_the_bound_is_not_kept_but_reaches_the_test() -> None:
+    from hermetic.redact import MAX_BODY_CHARS
+
+    chunk = b"a" * 1024
+    count = MAX_BODY_CHARS // len(chunk) + 2
+    recording, response = _streamed([chunk] * count)
+    assert len(response.read()) == len(chunk) * count
+    assert recording.exchanges[0].response_body is None
+
+
+def test_a_chunked_body_the_test_stops_reading_is_not_kept() -> None:
+    recording, response = _streamed([b'{"a": ', b"1}"])
+    for _ in response.iter_raw():
+        break
+    response.close()
+    assert recording.exchanges[0].response_body is None
+
+
+def test_a_teed_stream_reports_once_however_often_it_is_closed() -> None:
+    from hermetic.execute.plugin import _Tee
+
+    seen: list[bytes | None] = []
+    tee = _Tee(httpx.ByteStream(b"ok"), seen.append)
+    assert b"".join(tee) == b"ok"
+    tee.close()
+    tee.close()
+    assert seen == [b"ok"]
 
 
 @pytest.mark.parametrize(
