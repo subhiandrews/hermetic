@@ -57,9 +57,10 @@ def error_signature(excerpts: Iterable[LogExcerpt], test_id: str) -> str | None:
     lines = [line for excerpt in excerpts for line in _own_lines(excerpt, test_id)]
     for read in (_exception, _at_error_level, _at_warning_level):
         for line in lines:
-            found = read(line)
-            if found:
-                return normalize(found)
+            # A line that normalizes to nothing (`ERROR ...`) names no error: keep looking.
+            signature = normalize(found) if (found := read(line)) else ""
+            if signature:
+                return signature
     return None
 
 
@@ -119,7 +120,7 @@ def _json_line(line: str, levels: frozenset[str]) -> str | None:
     """`line` starts with `{`, so when it parses at all it is an object."""
     try:
         entry: dict[str, object] = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):  # the service writes the line: nesting is not bounded
         return None
     level = entry.get("level", entry.get("severity"))
     if not isinstance(level, str) or level.lower() not in levels:

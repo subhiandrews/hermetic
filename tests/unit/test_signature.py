@@ -115,6 +115,19 @@ def test_a_long_line_is_not_parsed_and_no_line_gives_none() -> None:
     assert sig("INFO all good", "") is None
 
 
+def test_a_line_that_normalizes_to_nothing_is_passed_over() -> None:
+    assert sig("ERROR ...") is None
+    assert sig("ERROR ...", "ERROR store failed") == "store failed"
+
+
+def test_a_json_line_too_deep_to_parse_gives_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def deep(_: str) -> object:
+        raise RecursionError
+
+    monkeypatch.setattr("hermetic.logs.signature.json.loads", deep)
+    assert sig(json.dumps({"level": "error", "msg": "x"})) is None
+
+
 def test_normalizing_strips_what_differs_between_requests() -> None:
     assert normalize("bad 'abc' and \"x\" and `y` at https://h/p?q=1 on /api/owners/7") == (
         'bad "…" and "…" and "…" at <url> on <path>'
