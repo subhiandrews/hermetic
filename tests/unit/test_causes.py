@@ -10,7 +10,7 @@ import pytest
 
 from hermetic.execute.causes import MAX_GROUP_TESTS, MAX_GROUPS, group_causes, label_causes
 from hermetic.history import Exchange, FileRunStore, TestResult
-from hermetic.history.models import NoResponse
+from hermetic.history.models import LogExcerpt, NoResponse
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import CAUSE_SHORT, CAUSE_TITLES, render_markdown
@@ -309,6 +309,37 @@ def test_groups_past_the_cap_are_counted_and_reported() -> None:
     assert "- and 1 more group\n" in render_markdown(one_more)
 
 
+def test_a_service_fault_carries_the_error_its_logs_name(tmp_path: Path) -> None:
+    logs = [LogExcerpt(source="docker:api", text="x.y.BadInputException: no 'a'")]
+    failed = result("failed", "boom", ex("GET", "/boom", 500)).model_copy(update={"logs": logs})
+    assert label(tmp_path, failed).cause_signature == "BadInputException"
+    silent = result("failed", "boom", ex("GET", "/boom", 500))
+    assert label(tmp_path, silent).cause_signature is None
+    refused = result("failed", "listPets", ex("GET", "/pets", 404)).model_copy(
+        update={"logs": logs}
+    )
+    assert label(tmp_path, refused).cause == "undocumented"
+    assert label(tmp_path, refused).cause_signature is None
+
+
+def _logged(test_id: str, signature: str | None) -> TestResult:
+    return _labelled("service", "boom", 500, test_id).model_copy(
+        update={"cause_signature": signature}
+    )
+
+
+def test_service_faults_are_split_by_the_error_logged() -> None:
+    results = [_logged(f"a{n}", "AError") for n in range(3)]
+    results += [_logged("b", "BError"), _logged("c", None)]
+    groups, _ = group_causes(results)
+    assert [(g.signature, g.tests) for g in groups] == [("AError", 3), ("BError", 1), (None, 1)]
+    record = make_record(results=results, cause_groups=groups)
+    line = "Service: 500 from 1 operation, logged as AError \\(3 tests\\)"
+    assert line in render_markdown(record)
+    assert "Service: 500 from 1 operation, logged as AError (3 tests)" in render_html(record)
+    assert "- Service: 500 from 1 operation \\(1 test\\): c" in render_markdown(record)
+
+
 def _record_with_causes() -> Any:
     one = _labelled("service", "getVisit", 500, "test_a.py::<b>one</b>").model_copy(
         update={"cause_detail": "getVisit answered 500"}
@@ -344,7 +375,7 @@ def test_a_record_without_causes_reads_and_reports_as_before() -> None:
         mode="json", exclude={"cause_groups", "cause_groups_omitted"}
     )
     for item in old["results"]:
-        for name in ("cause", "cause_detail", "cause_operation", "cause_status"):
+        for name in ("cause", "cause_detail", "cause_operation", "cause_status", "cause_signature"):
             del item[name]
     record = type(make_record()).model_validate(old)
     assert record.cause_groups == [] and record.cause_groups_omitted == 0
@@ -363,6 +394,7 @@ def test_the_page_uses_the_reports_words_and_inserts_them_as_text() -> None:
         "outages.map(outageView)"
     )
     assert 'and ${counted(omitted, "more group")}' in script
+    assert 'group.signature ? `, logged as ${group.signature}` : ""' in script
     assert "Likely cause: ${result.cause_detail}" in script
 
 

@@ -15,6 +15,9 @@ matches in the spec, and the statuses that operation declares. First match wins:
    allows it and the test expected something else: a person decides which is right.
 
 Anything else (a skip that tells nothing, a test that made no request) has no cause.
+
+A `service` fault also carries the error the service logged while the test ran, when the run
+read its logs (`logs/signature.py`): a hundred 500s are told apart by what the service hit.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from hermetic.history.models import (
 )
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
+from hermetic.logs.signature import error_signature
 from hermetic.routes import Routes, declared_response
 
 MAX_GROUP_TESTS = 3  # test ids named in a group; the rest are counted
@@ -47,14 +51,16 @@ def label_causes(results: list[TestResult], model: ServiceModel, target: str) ->
 
 def group_causes(results: Iterable[TestResult]) -> tuple[list[CauseGroup], int]:
     """The labelled tests grouped by cause and answer, the largest group first, and how many
-    smaller groups were left out past `MAX_GROUPS`."""
-    groups: dict[tuple[Cause, str | None, int | None], list[TestResult]] = {}
+    smaller groups were left out past `MAX_GROUPS`. Service faults are split by the error the
+    service logged, when there is one."""
+    groups: dict[tuple[Cause, str | None, int | None, str | None], list[TestResult]] = {}
     for result in results:
         if result.cause is None:
             continue
         # A setup failure is one fault per setup operation; the others are one per status.
         operation = result.cause_operation if result.cause == "test" else None
-        groups.setdefault((result.cause, operation, result.cause_status), []).append(result)
+        key = (result.cause, operation, result.cause_status, result.cause_signature)
+        groups.setdefault(key, []).append(result)
     ordered = sorted(
         groups.items(), key=lambda item: (-len(item[1]), _ORDER[item[0][0]], str(item[0]))
     )
@@ -66,8 +72,9 @@ def group_causes(results: Iterable[TestResult]) -> tuple[list[CauseGroup], int]:
             operations=len({r.cause_operation for r in members}),
             tests=len(members),
             test_ids=[r.test_id for r in members[:MAX_GROUP_TESTS]],
+            signature=signature,
         )
-        for (cause, operation, status), members in ordered[:MAX_GROUPS]
+        for (cause, operation, status, signature), members in ordered[:MAX_GROUPS]
     ]
     return kept, len(ordered) - len(kept)
 
@@ -83,12 +90,14 @@ def _labelled(result: TestResult, routes: Routes) -> TestResult:
     if found is None:
         return result
     cause, detail, operation, status = found
+    signature = error_signature(result.logs, result.test_id) if cause == "service" else None
     return result.model_copy(
         update={
             "cause": cause,
             "cause_detail": detail,
             "cause_operation": operation,
             "cause_status": status,
+            "cause_signature": signature,
         }
     )
 
