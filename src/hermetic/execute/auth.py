@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 import stat
@@ -563,6 +564,14 @@ def _refuse_constant(name: str) -> Any:
     raise AuthError(f"the login file holds {name}, which is not JSON")
 
 
+def _finite_float(text: str) -> float:
+    """A number such as `1e999` parses to infinity, which httpx will not send either."""
+    number = float(text)
+    if not math.isfinite(number):
+        raise AuthError("the login file holds a number too large for JSON")
+    return number
+
+
 def _login_file_json(path: str) -> dict[str, Any]:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -575,7 +584,9 @@ def _login_file_json(path: str) -> dict[str, Any]:
     if len(raw) > MAX_LOGIN_FILE_BYTES:
         raise AuthError(f"the login file is larger than {MAX_LOGIN_FILE_BYTES // 1024} KiB")
     try:
-        data = json.loads(raw.decode("utf-8"), parse_constant=_refuse_constant)
+        data = json.loads(
+            raw.decode("utf-8"), parse_constant=_refuse_constant, parse_float=_finite_float
+        )
     except (ValueError, RecursionError) as exc:  # UnicodeDecodeError is a ValueError
         raise AuthError("the login file is not UTF-8 JSON") from exc
     if not isinstance(data, dict):

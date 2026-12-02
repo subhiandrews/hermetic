@@ -240,6 +240,9 @@ def test_the_file_must_be_a_small_utf8_json_object_not_nested_too_deep(
     for constant in ("NaN", "Infinity", "-Infinity"):  # httpx cannot send them
         text = say(b'{"remember": ' + constant.encode() + b"}")
         assert "which is not JSON" in text and "Traceback" not in text
+    for number in ("1e999", "-1e999", "1.5E400"):  # parse to infinity, which cannot be sent
+        text = say(b'{"remember": ' + number.encode() + b"}")
+        assert "number too large for JSON" in text and "Traceback" not in text
     assert "nests deeper than 16" in say(b'{"body": ' + b"[" * 600 + b"]" * 600 + b"}")
     for levels in (5000, 8000):  # 8000 is about the most a 16 KiB file can nest
         text = say(b'{"body": ' + b"[" * levels + b"]" * levels + b"}")
@@ -333,7 +336,8 @@ def test_a_whole_placeholder_or_a_literal_under_another_key_is_allowed(
     server: str, tmp_path: Path
 ) -> None:
     body = {"email": "someone@example.com", "username": "u", "password": "${CONDUIT_PASS}",
-            "flag": True, "token": None, "n": 1, "secret": ["${CONDUIT_USER}"]}  # fmt: skip
+            "flag": True, "token": None, "n": 1, "ratio": 1.5, "big": 1e300,
+            "secret": ["${CONDUIT_USER}"]}  # fmt: skip
     file = write_login(tmp_path, request="POST /users/login-created", body=body)
     resolve([f"login={file}"], server)
     assert LOGIN_CALLS[0]["body"]["email"] == "someone@example.com"
