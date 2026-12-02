@@ -6,7 +6,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -56,6 +56,41 @@ def _mark_identity(name: str) -> Callable[[httpx.Request], None]:
 
 class OriginError(Exception):
     """A test tried to reach a host other than the target. Tests may only call the target."""
+
+
+class _Tee(httpx.SyncByteStream):
+    """A response stream that keeps a copy of what its reader takes, up to `MAX_BODY_CHARS`.
+
+    When the stream is closed, `done` gets the body if the reader took all of it and it fitted,
+    and None otherwise: a body cut short or past the bound is not kept, because a cut-off JSON
+    body could not be parsed to mask its secret fields. Past the bound the copy stops, and the
+    reader goes on reading as it would have.
+    """
+
+    def __init__(self, inner: httpx.SyncByteStream, done: Callable[[bytes | None], None]) -> None:
+        self._inner = inner
+        self._done: Callable[[bytes | None], None] | None = done
+        self._copy = bytearray()
+        self._over = False
+        self._ended = False
+
+    def __iter__(self) -> Iterator[bytes]:
+        for chunk in self._inner:
+            if not self._over:
+                self._copy += chunk
+                if len(self._copy) > MAX_BODY_CHARS:
+                    self._over = True
+                    self._copy = bytearray()
+            yield chunk
+        self._ended = True
+
+    def close(self) -> None:
+        try:
+            self._inner.close()
+        finally:
+            done, self._done = self._done, None  # httpx may close a stream more than once
+            if done is not None:
+                done(bytes(self._copy) if self._ended and not self._over else None)
 
 
 class _Recording:
@@ -185,15 +220,24 @@ class _Recording:
 
     def on_response(self, response: httpx.Response) -> None:
         self._learn(secret_values(response.headers))
-        # Read only a body that is announced and small: reading here would otherwise make
+        # Read here only a body that is announced and small: reading here would otherwise make
         # client.stream() block on an endless or huge response.
         # A compressed body is skipped: reading decodes it, so its size is not bounded.
-        length = response.headers.get("content-length", "")
+        length = response.headers.get("content-length")
         encoding = response.headers.get("content-encoding", "identity").lower()
         body = None
         content: bytes | None = None
-        if (
-            length.isascii()
+        tee = False
+        if encoding == "identity" and length is None:
+            # No length (chunked, or read to the close): copy the body as the reader takes it
+            # rather than read it here. httpx reads it right after this hook for a plain
+            # request; a client.stream() caller reads what it wants. Hermetic never reads more
+            # than the test does, so nothing blocks, and only a body that ended within the
+            # bound is kept (see `_Tee`).
+            tee = True
+        elif (
+            length is not None
+            and length.isascii()
             and length.isdigit()
             and int(length) <= MAX_BODY_CHARS
             and encoding == "identity"
@@ -202,18 +246,43 @@ class _Recording:
             known = self.known()
             body = redact_body(content, known)
             self._learn(known)
-        self._check(response, content)
         started = response.request.extensions["hermetic_started"]
         index = response.request.extensions["hermetic_index"]
-        pending = self.exchanges[index]
-        self.exchanges[index] = pending.model_copy(
-            update={
-                "status_code": response.status_code,
-                "response_headers": self._headers(response.headers),
-                "response_body": body,
-                "duration_ms": (time.perf_counter() - started) * 1000,
-            }
-        )
+        update = {
+            "status_code": response.status_code,
+            "response_headers": self._headers(response.headers),
+            "response_body": body,
+            "duration_ms": (time.perf_counter() - started) * 1000,
+        }
+        with self._lock:  # the body of a streamed response may be recorded from another thread
+            self.exchanges[index] = self.exchanges[index].model_copy(update=update)
+        # Register the operation now: a teed stream the test never closes still counts as a
+        # response that could not be read (skipped), not as no response at all.
+        self._check(response, content)
+        if tee:
+            inner = cast(httpx.SyncByteStream, response.stream)  # the client here is sync
+            response.stream = _Tee(inner, lambda raw: self._on_body(response, raw))
+
+    def _on_body(self, response: httpx.Response, content: bytes | None) -> None:
+        """Record a body `_Tee` copied, once its stream is closed; None if none was kept.
+
+        A body read to its end is timed again here, so its duration covers the read as it does
+        for a body with a Content-Length (read inside the hook). One cut short keeps the hook's
+        time: its stream may be closed long after, when the test is done with it.
+        """
+        if content is None:  # nothing kept; the hook already registered the operation
+            return
+        known = self.known()
+        update = {
+            "response_body": redact_body(content, known),
+            "duration_ms": (time.perf_counter() - response.request.extensions["hermetic_started"])
+            * 1000,
+        }
+        self._learn(known)
+        index = response.request.extensions["hermetic_index"]
+        with self._lock:
+            self.exchanges[index] = self.exchanges[index].model_copy(update=update)
+        self._check(response, content)
 
     def _check(self, response: httpx.Response, content: bytes | None) -> None:
         """Hand a response to the field check, which reads the body before it is redacted."""

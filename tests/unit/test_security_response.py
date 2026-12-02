@@ -579,6 +579,40 @@ def test_an_operation_whose_bodies_cannot_be_checked_is_reported_as_skipped(
     assert "no response could be checked" in (result.message or "")
 
 
+@pytest.mark.parametrize("end", ["read", "closed unread", "never closed"])
+def test_a_chunked_body_is_checked_once_the_test_has_read_it(tmp_path: Path, end: str) -> None:
+    import httpx
+
+    from hermetic.execute.plugin import _Recording
+    from hermetic.net import origin_of
+
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(obj({"a": STRING})))})
+    responses = ResponseCheck(model, "http://svc")
+    recording = _Recording({origin_of("http://svc")}, responses=responses)
+    request = httpx.Request("GET", "http://svc/a")
+    recording.on_request(request)
+    response = httpx.Response(
+        200,
+        headers={"content-type": "application/json"},
+        content=iter([b'{"a": "x", ', b'"b": 1}']),
+        request=request,
+    )
+    recording.on_response(response)
+    # Until the body is read the operation has only an unreadable response, so a stream the
+    # test never closes still leaves it reported as skipped.
+    (early,) = responses.results()
+    assert early.status == "skipped"
+    if end == "read":
+        response.read()
+    elif end == "closed unread":
+        response.close()
+    (result,) = responses.results()
+    if end == "read":
+        assert result.status == "passed" and unlisted(result) == ["b (status 200)"]
+    else:
+        assert result.status == "skipped"
+
+
 def test_a_json_suffix_media_type_is_json(tmp_path: Path) -> None:
     declared = answering(obj({"a": STRING}), media="application/problem+json; charset=utf-8")
     _, model = spec_of(tmp_path, {"/a": get("a", declared)})
