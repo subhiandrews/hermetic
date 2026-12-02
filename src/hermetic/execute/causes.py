@@ -72,7 +72,7 @@ def label_causes(results: list[TestResult], model: ServiceModel, target: str) ->
 
 def group_causes(results: Iterable[TestResult]) -> tuple[list[CauseGroup], int]:
     """The labelled tests grouped by cause and answer, and how many smaller groups were left out
-    past `MAX_GROUPS`. Groups of `FIRST_CAUSE` come first, so the cap never drops one; the rest
+    past `MAX_GROUPS`. Groups of `FIRST_CAUSE` come first, so the cap drops them last; the rest
     follow largest first. Service faults are split by the error the service logged, when there
     is one."""
     groups: dict[tuple[Cause, str | None, int | None, str | None], list[TestResult]] = {}
@@ -134,8 +134,11 @@ def _operation(routes: Routes, exchange: Exchange) -> Operation | None:
     return routes.operation_for(exchange.method, urlsplit(exchange.url).path)
 
 
-def protected(operation: Operation, schemes: dict[str, SecurityScheme]) -> bool:
+def requires_carried_credential(operation: Operation, schemes: dict[str, SecurityScheme]) -> bool:
     """Whether a request with no credential of its own cannot meet `operation`'s requirement.
+
+    Stricter than `execute.auth.protected_operations`, which counts any required security: this
+    is what a recorded request can show was not met.
 
     True when the spec requires a credential (no empty alternative) and every alternative names
     at least one scheme it defines whose credential travels in the request (`_CARRIED`). An
@@ -163,7 +166,7 @@ def _cause(
         and status is not None
         and status // 100 == 2
         and operation is not None
-        and protected(operation, schemes)
+        and requires_carried_credential(operation, schemes)
     ):
         detail = (
             f"{shown} answered {status} to a request with no valid credential, "

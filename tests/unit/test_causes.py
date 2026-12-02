@@ -14,7 +14,7 @@ from hermetic.execute.causes import (
     MAX_GROUPS,
     group_causes,
     label_causes,
-    protected,
+    requires_carried_credential,
 )
 from hermetic.history import Exchange, FileRunStore, TestResult
 from hermetic.history.models import FIRST_CAUSE, LogExcerpt, NoResponse
@@ -570,8 +570,8 @@ def test_what_is_not_a_protected_operation_served_without_a_credential_keeps_its
 def test_a_scheme_the_spec_does_not_define_does_not_count_as_protection(tmp_path: Path) -> None:
     model = secured_spec(tmp_path)
     (by_key,) = [op for op in model.operations if op.operation_id == "byKey"]
-    assert protected(by_key, model.security_schemes)
-    assert not protected(by_key, {})  # the scheme it names is not defined
+    assert requires_carried_credential(by_key, model.security_schemes)
+    assert not requires_carried_credential(by_key, {})  # the scheme it names is not defined
 
 
 def test_security_findings_are_grouped_first_whatever_their_size() -> None:
