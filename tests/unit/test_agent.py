@@ -98,7 +98,7 @@ def test_the_system_prompt_asks_for_tests_that_blame_the_service_only_when_it_is
     # The two rules about unique values agree (a counter alone never), and a missing id stays in
     # the id's schema range.
     assert "never a bare counter, which repeats on every" in SYSTEM_PROMPT
-    assert "inside its minimum and maximum if it has them" in SYSTEM_PROMPT
+    assert "that the id's schema allows (its range, length and" in SYSTEM_PROMPT
     assert "unique to the\n  test run" in SYSTEM_PROMPT
     assert "in tests that expect a refusal" in SYSTEM_PROMPT
     # Status and shape fail separately; no bare .json() on an error; setup accepts any 2xx.
@@ -112,7 +112,7 @@ def test_the_system_prompt_asks_for_tests_that_blame_the_service_only_when_it_is
 
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("9", "910071ab8028"), (
+    assert (PROMPT_VERSION, digest) == ("9", "86993a4a1aa4"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )

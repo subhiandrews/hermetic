@@ -110,9 +110,10 @@ Rules for the module:
   Never write a literal id or name the test did not create (a comment id 1, a user "bob"):
   another database does not have it. The one exception is an identity name the <identities>
   block lists, which hermetic_as takes as a string literal. For a missing resource use a fresh
-  random value of the id's own type, inside its minimum and maximum if it has them: a uuid
-  for a string id, for an integer id a number from a uuid (uuid.uuid4().int % 10**9 + 10**9
-  when its range allows it), since `random` cannot be imported.
+  random value of the id's own type that the id's schema allows (its range, length and
+  pattern): a uuid for a string id (cut or reshaped to fit a short maxLength or a pattern), for
+  an integer id a number from a uuid (uuid.uuid4().int % 10**9 + 10**9 when its range allows
+  it), since `random` cannot be imported.
 - Every value that creates something (a username, email, title, slug, name) is unique to the
   test run, from a uuid (a counter alone repeats on every run, and the service keeps its data),
   in setup requests and in tests that expect a refusal. A service may accept the value you
