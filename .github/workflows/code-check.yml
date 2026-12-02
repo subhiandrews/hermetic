@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: subhiandrews/code-check-action@c7ea220d8033092d50d1ff10306d84dd24d64aac # v1 (v0.1.3)
         with:
-          code-check-ref: d59a9d5e8408b5b1f3b92bb95ce566a678a32acc # v1.9.0
+          code-check-ref: 6a9ca6c88ca548f4508aa7ca2821b73d9da921e0 # v1.9.3
           # Token from `claude setup-token`, stored as a repository secret.
           # To bill API credits instead, pass `anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}`.
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
