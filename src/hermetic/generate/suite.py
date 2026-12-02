@@ -66,26 +66,75 @@ def fragment_text(operation: Operation) -> str:
     return json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=False)
 
 
+def _refuse_unknown_operations(model: ServiceModel, access: AccessFile | None) -> None:
+    """Stop when the access file names an operation the spec does not have."""
+    unknown = (
+        sorted(set(access.operations) - {op.operation_id for op in model.operations})
+        if access
+        else []
+    )
+    if unknown:  # a typo here would silently record nothing for the operation it meant
+        names = ", ".join(ascii(name) for name in unknown[:10])
+        raise GenerateError(f"the access file names operations the spec does not have: {names}")
+
+
+def _refuse_oversize_manifest(
+    manifest: Manifest,
+    plan: SuitePlan,
+    prompt_version: str,
+    docs: DocsIndex,
+    related: RelatedIndex,
+) -> None:
+    """Stop when the manifest this plan would write is over its size limit.
+
+    The manifest stores every fragment and cannot be read back above the limit. Measure the one
+    a run would write, with the longest note `_reason` allows, so a spec that cannot fit fails
+    here, before the paid authoring step, and not after the files are written.
+    """
+    worst = {op.operation_id: _reason(ADDED_REASON, _WORST_NOTE) for op in plan.added}
+    worst.update({m.operation.operation_id: _reason(m.reason, _WORST_NOTE) for m in plan.modified})
+    probe = Manifest(entries=_next_entries(manifest, plan, prompt_version, worst, docs, related))
+    needed = len(manifest_text(probe).encode("utf-8"))
+    if needed > MAX_MANIFEST_BYTES:
+        raise GenerateError(
+            f"the manifest would need up to {needed} bytes, over its {MAX_MANIFEST_BYTES} byte "
+            "limit; split the spec"
+        )
+
+
 def pending_changes(
-    model: ServiceModel, prompt_version: str, suite_dir: Path, *, security: bool = False
+    model: ServiceModel,
+    prompt_version: str,
+    suite_dir: Path,
+    *,
+    access: AccessFile | None = None,
+    security: bool = False,
 ) -> list[SuiteChange]:
     """What `generate_suite` would add, rewrite or drop now, without asking an author or writing.
 
     The same plan, read from the same manifest, so an empty answer means the committed suite is
     the one the spec and the documents call for. It costs no model call. A test's reason is the
-    plan's own: the note an author adds to it exists only once the test is written.
+    plan's own: the note an author adds to it exists only once the test is written. It refuses
+    what `generate_suite` refuses before its first paid call: an `access` file that names an
+    operation the spec lacks, and a manifest over its size limit.
     """
+    _refuse_unknown_operations(model, access)
     try:
         probes = security_plan(model, suite_dir, enabled=security)
     except SecurityTestError as exc:
         raise GenerateError(str(exc)) from exc
+    manifest = load_manifest(suite_dir / MANIFEST_NAME)
+    docs = DocsIndex(model.operations, model.docs)
+    related = RelatedIndex(model.operations)
     plan = plan_changes(
         model,
-        load_manifest(suite_dir / MANIFEST_NAME),
+        manifest,
         prompt_version,
         existing_files=_existing_files(suite_dir),
-        docs=DocsIndex(model.operations, model.docs),
+        docs=docs,
+        related=related,
     )
+    _refuse_oversize_manifest(manifest, plan, prompt_version, docs, related)
     changes = [
         SuiteChange(
             kind="added",
@@ -147,14 +196,7 @@ def generate_suite(
     (a full disk, say) can leave some files ahead of the manifest; the next run notices and
     rewrites them. The manifest lives in `<suite_dir>/.hermetic/manifest.json`.
     """
-    unknown = (
-        sorted(set(access.operations) - {op.operation_id for op in model.operations})
-        if access
-        else []
-    )
-    if unknown:  # a typo here would silently record nothing for the operation it meant
-        names = ", ".join(ascii(name) for name in unknown[:10])
-        raise GenerateError(f"the access file names operations the spec does not have: {names}")
+    _refuse_unknown_operations(model, access)
     # Decided now, so a conflict stops the run before any paid call. With security off this only
     # lists the probes an earlier run wrote, to drop them: none is left to run.
     try:
@@ -181,19 +223,7 @@ def generate_suite(
         previous = _read_previous(suite_dir, modification.previous)
         work.append((modification.operation, modification.reason, previous))
 
-    # The manifest stores every fragment and cannot be read back above a size limit. Measure the
-    # one this run would write, with the longest note `_reason` allows, so a spec that cannot fit
-    # fails here, before the paid authoring step, and not after the files are written.
-    worst = {op.operation_id: _reason(reason, _WORST_NOTE) for op, reason, _ in work}
-    probe = Manifest(
-        entries=_next_entries(manifest, plan, author.prompt_version, worst, docs, related)
-    )
-    needed = len(manifest_text(probe).encode("utf-8"))
-    if needed > MAX_MANIFEST_BYTES:
-        raise GenerateError(
-            f"the manifest would need up to {needed} bytes, over its {MAX_MANIFEST_BYTES} byte "
-            "limit; split the spec"
-        )
+    _refuse_oversize_manifest(manifest, plan, author.prompt_version, docs, related)
 
     def author_one(item: tuple[Operation, str, str | None]) -> tuple[AuthoredTest, str]:
         operation, reason, previous = item

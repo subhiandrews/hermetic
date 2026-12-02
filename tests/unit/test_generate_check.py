@@ -93,6 +93,34 @@ def test_check_refuses_the_options_generate_refuses_even_though_they_do_not_chan
     assert snapshot(suite) == before
 
 
+def test_check_refuses_an_access_file_that_names_an_operation_the_spec_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec, suite, author = generated(tmp_path, monkeypatch)
+    (suite / ".hermetic" / "access.json").write_text(
+        json.dumps({"version": 1, "operations": {"getPetByID": {"allow": ["admin"]}}})
+    )
+    before = snapshot(suite)
+    result = runner.invoke(
+        app, ["generate", str(spec), "--suite", str(suite), "--check", "--identity", "admin"]
+    )
+    assert result.exit_code == 2, result.output
+    assert "does not have: 'getPetByID'" in result.output
+    assert author.requests == [] and snapshot(suite) == before
+
+
+def test_check_refuses_a_spec_whose_manifest_would_be_over_its_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec, suite, author = generated(tmp_path, monkeypatch)
+    monkeypatch.setattr("hermetic.generate.suite.MAX_MANIFEST_BYTES", 100)
+    before = snapshot(suite)
+    result = runner.invoke(app, ["generate", str(spec), "--suite", str(suite), "--check"])
+    assert result.exit_code == 2, result.output
+    assert "split the spec" in result.output
+    assert author.requests == [] and snapshot(suite) == before
+
+
 def test_check_on_a_spec_with_no_suite_lists_every_test_and_creates_no_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

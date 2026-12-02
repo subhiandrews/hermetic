@@ -538,7 +538,7 @@ def generate(
         if check:
             # Building the author asks nothing of the model: only its prompt version is read.
             version = make_author(model_id).prompt_version
-            stale = pending_changes(model, version, suite_dir, security=security)
+            stale = pending_changes(model, version, suite_dir, access=access, security=security)
             _echo_changes(stale)
             raise typer.Exit(code=1 if stale else 0)
         failures: list[OperationFailure] = []
