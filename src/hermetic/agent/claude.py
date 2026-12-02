@@ -113,10 +113,12 @@ Rules for the module:
   service may accept the value you expected it to refuse, and a leftover would then collide
   with a later test.
 - When an operation's success response has a body shape to check, put the status in its own
-  test function, asserting it with a message that includes resp.text[:200], and the shape
-  checks in another that makes its own request (still with values it created) and asserts the
-  status it needs with its own message. A wrong status then does not hide the shape checks.
-  This is for the success response, not for every error case.
+  test function, asserting the exact declared success status with a message that includes
+  resp.text[:200]. The shape checks go in other test functions that make their own request
+  (still with values they created), assert only that the status is 2xx (any 2xx, message with
+  resp.text[:200]) and then check the body against the declared success schema. A shape test
+  never repeats the status check beyond "is 2xx", so a wrong success status fails once and
+  does not hide the shape checks. This is for the success response, not for every error case.
 - Never call .json() on a response whose body you have not checked is JSON: a service may
   answer an error with plain text. Check the content type first, for example
   assert resp.headers.get("content-type", "").startswith("application/json"), resp.text[:200]

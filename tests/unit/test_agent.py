@@ -93,6 +93,8 @@ def test_the_system_prompt_asks_for_tests_that_blame_the_service_only_when_it_is
     assert "in tests that expect a refusal" in SYSTEM_PROMPT
     # Status and shape fail separately; no bare .json() on an error; setup accepts any 2xx.
     assert "put the status in its own\n  test function" in SYSTEM_PROMPT
+    assert "assert only that the status is 2xx (any 2xx" in SYSTEM_PROMPT
+    assert 'never repeats the status check beyond "is 2xx"' in SYSTEM_PROMPT
     assert "resp.text[:200]" in SYSTEM_PROMPT
     assert "Never call .json() on a response whose body you have not checked" in SYSTEM_PROMPT
     assert "accepts any 2xx status the spec declares for\n  it" in SYSTEM_PROMPT
@@ -100,7 +102,7 @@ def test_the_system_prompt_asks_for_tests_that_blame_the_service_only_when_it_is
 
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("9", "fca2809e1497"), (
+    assert (PROMPT_VERSION, digest) == ("9", "a938105dcfce"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )
