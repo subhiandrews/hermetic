@@ -1,7 +1,9 @@
 """Response field checks: what a service sends back, held against what its spec declares.
 
 Every response a run's tests receive is matched to an operation by method and path, and its JSON
-body is walked beside the schema the spec declares for that status. A field marked `writeOnly`
+body is walked beside the schema the spec declares for that status. A body with no
+`Content-Type` counts as JSON when that is all the spec declares for the status, and an empty
+body, which holds no field, counts as checked. A field marked `writeOnly`
 that comes back, and a field a closed schema (`additionalProperties: false`) does not allow, are
 failures. Any other field the schema does not list is a warning, because OpenAPI allows it. Each
 operation gets one result of its own, so a functional test's result means what it did before.
@@ -50,6 +52,10 @@ class _Found:
     """What the responses of one operation have shown so far."""
 
     checked: int = 0
+    empty: int = 0  # of those checked, the ones with an empty body
+    unread: int = 0  # responses that could not be read
+    # Ordered set of the statuses whose unlabelled body was read as JSON.
+    untyped: dict[int, None] = field(default_factory=dict)
     # Ordered sets of "field (status)" lines.
     write_only: dict[str, None] = field(default_factory=dict)
     refused: dict[str, None] = field(default_factory=dict)
@@ -281,6 +287,12 @@ def _json_schemas(operation: Operation, status: int) -> list[dict[str, Any]]:
     ]
 
 
+def _only_json(operation: Operation, status: int) -> bool:
+    """Whether every media type the spec declares for `status` is JSON (wildcards are not)."""
+    declared = declared_response(operation, status)
+    return declared is not None and all(_is_json(kind) for kind in declared.content)
+
+
 class ResponseCheck:
     """Collects, over one run, what each operation's responses showed.
 
@@ -306,9 +318,17 @@ class ResponseCheck:
     def observe(
         self, operation: Operation, status: int, content_type: str, body: bytes | None
     ) -> None:
-        """Check one response `wants` accepted. `body` is None when it could not be read."""
+        """Check one response `wants` accepted. `body` is None when it could not be read.
+
+        An empty body holds no field, so it counts as checked whatever its type, though empty
+        bodies alone do not make an operation with unreadable ones pass. A body with no
+        `Content-Type` is read as JSON when JSON is all the spec declares for `status`, which
+        HTTP leaves to the recipient; the result then says so in a warning.
+        """
         value: Any = None
-        readable = body is not None and _is_json(content_type)
+        empty = body is not None and not body.strip()
+        untyped = not content_type.strip() and _only_json(operation, status)
+        readable = body is not None and not empty and (untyped or _is_json(content_type))
         if body is not None and readable:
             try:
                 value = json.loads(body)
@@ -316,11 +336,18 @@ class ResponseCheck:
                 readable = False
         with self._lock:
             found = self._found.setdefault(operation.operation_id, _Found())
-            if readable:
+            if empty:
                 found.checked += 1
+                found.empty += 1
+            elif readable:
+                found.checked += 1
+                if untyped:
+                    found.untyped[status] = None
                 schemas = _json_schemas(operation, status)
                 schema = schemas[0] if len(schemas) == 1 else {"anyOf": schemas}
                 _Walk(found, status).value(value, schema, "")
+            else:
+                found.unread += 1
 
     def results(self) -> list[TestResult]:
         """One result for each operation that had a response to check, in spec order."""
@@ -344,13 +371,17 @@ class ResponseCheck:
             message: str | None = None
             if problems:
                 status, message = "failed", "\n".join([where, *problems])
-            elif not found.checked:
+            elif found.checked == found.empty and (found.unread or not found.checked):
+                # Empty bodies alone say nothing of the ones that could not be read.
                 status = "skipped"
                 message = (
                     f"{where}: no response could be checked. A body is read only when it is "
-                    "JSON, uncompressed, at most 64 KiB and, without a Content-Length, read "
-                    "to its end by the test."
+                    "JSON (or has no Content-Type and the spec declares only JSON), "
+                    "uncompressed, at most 64 KiB and, without a Content-Length, read to its "
+                    "end by the test."
                 )
+            elif found.empty == found.checked:
+                message = f"{where}: every response checked had an empty body: no field seen."
             yield TestResult(
                 test_id=PREFIX + operation_id,
                 operation_id=operation_id,
@@ -359,5 +390,12 @@ class ResponseCheck:
                 message=message,
                 exchanges=[],  # a body would put the values this check keeps out
                 curl=None,
-                warnings=[f"field the spec does not list: {line}" for line in found.unlisted],
+                warnings=[
+                    *(
+                        f"response with no Content-Type read as JSON, the only type the spec "
+                        f"declares (status {code})"
+                        for code in found.untyped
+                    ),
+                    *(f"field the spec does not list: {line}" for line in found.unlisted),
+                ],
             )

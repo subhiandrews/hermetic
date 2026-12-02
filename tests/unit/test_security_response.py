@@ -621,6 +621,77 @@ def test_a_json_suffix_media_type_is_json(tmp_path: Path) -> None:
     assert unlisted(responses.results()[0]) == ["b (status 200)"]
 
 
+@pytest.mark.parametrize(("content_type", "body"), [("", b""), ("application/json", b" \r\n")])
+def test_an_empty_body_holds_no_field_and_passes_saying_so(
+    tmp_path: Path, content_type: str, body: bytes
+) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering({"type": "string"}))})
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, body, content_type=content_type)
+    (result,) = responses.results()
+    assert result.status == "passed"
+    assert result.message == "GET /a: every response checked had an empty body: no field seen."
+
+
+def test_an_empty_body_beside_a_checked_one_adds_no_message(tmp_path: Path) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(obj({"a": STRING})))})
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, b"")
+    observed(responses, b'{"a": "x"}')
+    (result,) = responses.results()
+    assert result.status == "passed" and result.message is None
+
+
+@pytest.mark.parametrize(("read", "status"), [(b"", "skipped"), (b'{"a": "x"}', "passed")])
+def test_empty_bodies_alone_do_not_pass_an_operation_with_unreadable_ones(
+    tmp_path: Path, read: bytes, status: str
+) -> None:
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(obj({"a": STRING})))})
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, read)
+    observed(responses, b"raw bytes", content_type="application/octet-stream")
+    (result,) = responses.results()
+    assert result.status == status
+
+
+def test_a_body_with_no_content_type_is_read_as_json_when_the_spec_declares_only_json(
+    tmp_path: Path,
+) -> None:
+    schema = obj({"secret": {"type": "string", "writeOnly": True}})
+    _, model = spec_of(tmp_path, {"/a": get("a", answering(schema))})
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, b'{"secret": "s", "b": 1}', content_type="")
+    observed(responses, b'{"b": 2}', content_type=" ")
+    (result,) = responses.results()
+    assert result.status == "failed"
+    assert failures(result) == ["writeOnly field returned: secret (status 200)"]
+    assert result.warnings == [
+        "response with no Content-Type read as JSON, the only type the spec declares (status 200)",
+        "field the spec does not list: b (status 200)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("content", "body"),
+    [
+        # The spec allows something other than JSON, so the body is not guessed at.
+        ({"application/json": {"schema": obj({"a": STRING})}, "text/plain": {}}, b"{}"),
+        ({"*/*": {"schema": obj({"a": STRING})}}, b"{}"),
+        # Guessed at, but it is not JSON.
+        ({"application/json": {"schema": obj({"a": STRING})}}, b"plain"),
+    ],
+)
+def test_a_body_with_no_content_type_is_otherwise_skipped(
+    tmp_path: Path, content: dict[str, Any], body: bytes
+) -> None:
+    declared = {"200": {"description": "d", "content": content}}
+    _, model = spec_of(tmp_path, {"/a": get("a", declared)})
+    responses = ResponseCheck(model, "http://svc")
+    observed(responses, body, content_type="")
+    (result,) = responses.results()
+    assert result.status == "skipped" and result.warnings == []
+
+
 # --- through a run --------------------------------------------------------------------------
 
 
