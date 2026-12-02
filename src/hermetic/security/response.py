@@ -46,7 +46,8 @@ MAX_DEPTH = 32
 MAX_SCHEMA_DEPTH = 8  # compositions within compositions that are followed for one value
 MAX_FIELDS = 20  # fields of one kind named for an operation
 _NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$.-]{0,63}")
-# A media type as RFC 9110 writes one; any other `Content-Type` is not repeated in a warning.
+# A media type of RFC 9110 token characters, less % ' * | ~ and the backtick, which could quote
+# or mark up the reports it is repeated in; any other `Content-Type` is shown as "JSON".
 _MEDIA_TYPE = re.compile(r"[a-z0-9!#$&^_.+-]{1,64}/[a-z0-9!#$&^_.+-]{1,64}")
 
 
@@ -278,14 +279,17 @@ def _is_json(media_type: str) -> bool:
 
 
 def _why_not_json(error: ValueError | RecursionError) -> str:
-    """Why a body did not parse, in words that quote none of it."""
+    """What became of a body that was not read as JSON, in words that quote none of it."""
     if isinstance(error, json.JSONDecodeError):  # its `msg` is the parser's own fixed text
-        return f"{error.msg} at line {error.lineno} column {error.colno}"
+        return f"did not parse as JSON ({error.msg} at line {error.lineno} column {error.colno})"
     if isinstance(error, UnicodeDecodeError):
-        return "not UTF-8, UTF-16 or UTF-32 text"
+        return "did not parse as JSON (not UTF-8, UTF-16 or UTF-32 text)"
     # Python's own limits (nesting, or an integer of more than 4300 digits): the body may well
-    # be valid JSON, so it is not called invalid.
-    return "beyond what Hermetic reads, which does not make it invalid"
+    # be valid JSON, so it is not said to have failed to parse.
+    return (
+        "went past what Hermetic reads (nesting depth or integer size), "
+        "which does not make it invalid JSON"
+    )
 
 
 def _may_be_json(media_type: str) -> bool:
@@ -446,8 +450,8 @@ class ResponseCheck:
                         for code in found.untyped
                     ),
                     *(
-                        f"response labelled {kind} did not parse as JSON ({why}), so its fields "
-                        f"were not checked (status {code})"
+                        f"response labelled {kind} {why}, so its fields were not checked "
+                        f"(status {code})"
                         for code, (kind, why) in found.invalid.items()
                     ),
                     *(f"field the spec does not list: {line}" for line in found.unlisted),

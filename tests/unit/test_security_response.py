@@ -745,9 +745,9 @@ def test_a_body_that_does_not_parse_beside_one_checked_leaves_the_result_passed(
     ("body", "content_type", "says"),
     [
         (b"\xff\xfe\x00", "application/json", "(not UTF-8, UTF-16 or UTF-32 text)"),
-        # Valid JSON past Python's own limits is not called invalid.
-        (b"[" * 100_000, "application/json", "(beyond what Hermetic reads, which does not"),
-        (b"1" * 5000, "application/json", "(beyond what Hermetic reads, which does not"),
+        # Valid JSON past Python's own limits is not said to have failed to parse.
+        (b"[" * 100_000, "application/json", "went past what Hermetic reads (nesting depth"),
+        (b"1" * 5000, "application/json", "went past what Hermetic reads (nesting depth"),
         # A Content-Type that is not a plain media type is not repeated.
         (b"x", "application/<b>+json", "response labelled JSON did not parse"),
     ],
@@ -760,6 +760,7 @@ def test_the_warning_says_why_in_words_of_its_own(
     observed(responses, body, content_type=content_type)
     (warning,) = responses.results()[0].warnings
     assert says in warning and "<b>" not in warning
+    assert ("did not parse" in warning) != ("went past" in warning)
 
 
 def test_a_large_body_that_does_not_parse_makes_a_short_warning(tmp_path: Path) -> None:
