@@ -120,6 +120,14 @@ suite = "hermetic/orders"    # default: tests/<service>
 - **No credential and no publisher setting is kept in it.** Those stay in the environment (see Publishing to GitHub). When a suite is published to the repository it is kept in, set `HERMETIC_GITHUB_PATH` to the same folder as `suite`.
 - **With a `spec` in the file, `hermetic run` reads it without `--spec`**, so it also checks response fields and asks for `--auth` or `--no-auth` when the spec declares security (see Execute and report).
 
+## Running in CI
+
+Two jobs, because they differ in what they cost and what they may touch. `examples/ci/` has a GitHub Actions workflow for each of the two places a suite can live.
+
+- **The run job, on every pull request,** asks no model and writes nothing, so it needs no API key and is safe for a pull request from a fork. It checks the suite against the spec (`hermetic generate --check`), starts the dependencies (`hermetic compose`, `hermetic up`) and the service, and runs the suite (`hermetic run`). `hermetic run --generate` does not belong here: it would write tests on every run that nobody read and nothing kept.
+- **The regenerate job, when the spec or the documents changed,** runs `hermetic generate` and hands the result to `hermetic publish --publisher github-pr`, so the tests come back as a pull request for a person to read and never as a push to a branch people work on. With the suite in the service's repository, `HERMETIC_GITHUB_BASE` is the branch of the pull request that changed the spec, so the tests merge with the change that called for them. With the suite in a repository kept for tests, the service's CI starts that repository's workflow, which checks the service out for its spec.
+- **`hermetic generate --check` is what tells the two apart.** It computes the plan `generate` would act on, from the same manifest and with the security tests included, prints the tests that would be added, rewritten or dropped, and exits 1 when there are any (0 when the suite is up to date, 2 for an error). It asks no model and writes nothing, the manifest included. It reads the same spec and documents as `generate`, so give it the same ones (or let `hermetic.toml` do it): without the documents, a change to them goes unnoticed. `--force` is refused with it, and the options that rewrite nothing by themselves (`--mock-spec`, `--identity`, `--model`) do not change its answer.
+
 ## Export and publish
 
 `hermetic export --service S` packs the suite (`tests/<service>/`, or `--suite DIR`) into `hermetic-tests-<service>.zip`, or `--output`. The archive holds the `test_*.py` modules and, from `.hermetic/`, the files that are committed beside them (`manifest.json`, and `access.json` and `dependencies.json` when the suite has them, since people write or correct those two) under `<service>/`, so unpacking cannot scatter files into the current directory, and it is the same bytes for the same suite (sorted entries, fixed timestamps and modes). Symlinks and anything else in the directory are left out, and a suite with no generated tests, or a file larger than its own reader accepts, is refused. The archive is always a zip.
@@ -174,7 +182,7 @@ A run record holds metadata (target, spec/doc hashes, prompt and tool versions),
 - **`petclinic`**: one service with one database and no other services (the REST backend of Spring PetClinic, OpenAPI 3).
 - **`sockshop`**: the Sock Shop orders service, which keeps its orders in MongoDB and calls three other services (carts, user, payment). All four APIs are Swagger 2.0, so it also exercises the conversion in Ingest. Each called service gets a WireMock container whose stubs come from its own spec.
 
-Each folder's README says where its files came from, at which commit, and under which licence.
+Each folder's README says where its files came from, at which commit, and under which licence. `examples/ci/` is different: two workflow templates for running Hermetic in CI (see Running in CI), which nothing here runs.
 
 ## Known limits
 

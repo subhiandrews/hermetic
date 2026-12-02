@@ -341,20 +341,28 @@ def plan(model: ServiceModel, suite_dir: Path, *, enabled: bool = True) -> Secur
     return SecurityPlan(writes, drops)
 
 
-def apply(decided: SecurityPlan, suite_dir: Path) -> list[SuiteChange]:
-    """Write and delete what `plan` decided, and say what changed."""
+def pending(decided: SecurityPlan) -> list[SuiteChange]:
+    """What `apply` would change, touching nothing."""
     changes: list[SuiteChange] = []
-    suite_dir.mkdir(parents=True, exist_ok=True)
-    for name, (source, current) in decided.writes.items():
-        _write(suite_dir / name, source)
+    for name, (_, current) in decided.writes.items():
         kind: Literal["added", "modified"] = "added" if current is None else "modified"
         changes.append(
             SuiteChange(kind=kind, test_id=name, reason=_ADDED if current is None else _MODIFIED)
         )
+    changes.extend(
+        SuiteChange(kind="dropped", test_id=name, reason=_DROPPED) for name in decided.drops
+    )
+    return changes
+
+
+def apply(decided: SecurityPlan, suite_dir: Path) -> list[SuiteChange]:
+    """Write and delete what `plan` decided, and say what changed."""
+    suite_dir.mkdir(parents=True, exist_ok=True)
+    for name, (source, _) in decided.writes.items():
+        _write(suite_dir / name, source)
     for name in decided.drops:
         (suite_dir / name).unlink(missing_ok=True)
-        changes.append(SuiteChange(kind="dropped", test_id=name, reason=_DROPPED))
-    return changes
+    return pending(decided)
 
 
 def sync(model: ServiceModel, suite_dir: Path) -> list[SuiteChange]:

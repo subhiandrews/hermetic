@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from hermetic.security.auth import SecurityPlan, SecurityTestError, apply, plan, sync
+from hermetic.security.auth import SecurityPlan, SecurityTestError, apply, pending, plan, sync
 
-__all__ = ["SecurityPlan", "SecurityTestError", "apply", "plan", "sync"]
+__all__ = ["SecurityPlan", "SecurityTestError", "apply", "pending", "plan", "sync"]

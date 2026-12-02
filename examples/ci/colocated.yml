@@ -1,0 +1,86 @@
+# The suite lives in the service's own repository (see "Where a suite lives" in
+# docs/architecture.md). Copy this to .github/workflows/hermetic.yml in that repository and
+# adjust the lines marked "yours". It expects a hermetic.toml at the repository root, such as:
+#
+#   version = 1
+#   [services.orders]
+#   spec  = "api/openapi.yaml"
+#   docs  = "docs"
+#   suite = "hermetic/orders"
+#
+# This is a template. Hermetic's own CI does not run it.
+
+name: hermetic
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  # Every pull request: is the committed suite the one the spec calls for, and does it pass?
+  # No model is asked and nothing is written, so this job needs no API key.
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv tool install hermetic-agent==0.8.0 # yours: pin the version you tested, and bump it on purpose
+
+      - name: The suite matches the spec and the documents
+        run: hermetic generate --check # exits 1 and lists the tests that are out of date
+
+      - name: Start what the service depends on
+        run: |
+          hermetic compose
+          hermetic up > dependencies.env   # one HERMETIC_DEP_<NAME>_URL=... line each
+
+      - name: Start the service
+        run: ./scripts/start-for-tests.sh dependencies.env # yours: listens on localhost:8080
+
+      - name: Run the suite
+        env:
+          API_TOKEN: ${{ secrets.SERVICE_TEST_TOKEN }} # yours; --auth names the variable
+        run: hermetic run --target http://localhost:8080 --auth bearer=API_TOKEN
+
+      - name: Stop the dependencies
+        if: always()
+        run: hermetic down
+
+  # When the spec or the documents changed: write the tests and propose them as a pull request
+  # into this one's branch, so a person reads them and they merge with the API change. A pull
+  # request from a fork gets no secrets, so it gets only the job above.
+  regenerate:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # a branch named hermetic/<service>-<hash>; never the base branch
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv tool install hermetic-agent==0.8.0 # yours: pin the version you tested, and bump it on purpose
+
+      - name: Write the tests that are out of date, and propose them
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }} # used by github-pr inside Actions
+          HERMETIC_GITHUB_REPO: ${{ github.repository }}
+          HERMETIC_GITHUB_BASE: ${{ github.head_ref }} # into this pull request's branch
+          HERMETIC_GITHUB_PATH: hermetic/orders # the same folder as `suite` in hermetic.toml
+        run: |
+          rc=0; hermetic generate --check || rc=$?
+          [ "$rc" -eq 0 ] && exit 0 # up to date
+          [ "$rc" -eq 1 ] || exit "$rc" # 1 is out of date; anything else is an error
+          hermetic generate
+          hermetic publish --publisher github-pr

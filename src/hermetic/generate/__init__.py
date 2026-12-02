@@ -12,7 +12,12 @@ from hermetic.generate.author import (
     UnreadableReply,
 )
 from hermetic.generate.mocks import mock_surface
-from hermetic.generate.suite import GenerateError, OperationFailure, generate_suite
+from hermetic.generate.suite import (
+    GenerateError,
+    OperationFailure,
+    generate_suite,
+    pending_changes,
+)
 
 __all__ = [
     "AuthorRequest",
@@ -28,4 +33,5 @@ __all__ = [
     "UnreadableReply",
     "generate_suite",
     "mock_surface",
+    "pending_changes",
 ]
