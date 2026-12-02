@@ -239,11 +239,40 @@ function exchangeView(exchange) {
   return view;
 }
 
-function logsView(excerpt) {
+// The excerpt's lines, those that carry a trace id of the run highlighted. Every line is a text
+// node, as everywhere on the page.
+function markedLines(excerpt, owner) {
+  const byLine = new Map((excerpt.marks ?? []).map((mark) => [mark.line, mark.test_id]));
+  const lines = excerpt.text.split("\n");
+  return el(
+    "pre",
+    {},
+    lines.map((line, index) => {
+      const text = index < lines.length - 1 ? `${line}\n` : line;
+      const test = byLine.get(index);
+      if (test === undefined) return text;
+      if (test === owner) return el("mark", {}, text);
+      return el("mark", { class: "other", title: `Trace id of ${test}` }, text);
+    }),
+  );
+}
+
+function logsView(excerpt, owner) {
   const view = el("div", {}, el("h3", {}, `Service logs (${excerpt.source})`));
   if (excerpt.error) view.append(el("p", { class: "empty" }, `Not read: ${excerpt.error}`));
-  else if (excerpt.text) view.append(pre(excerpt.text));
-  else view.append(el("p", { class: "empty" }, "Nothing was printed in that time."));
+  else if (excerpt.text) {
+    view.append(markedLines(excerpt, owner));
+    const marks = excerpt.marks ?? []; // a server older than the page sends none
+    if (marks.some((mark) => mark.test_id === owner)) {
+      view.append(el("p", { class: "empty" }, "Highlighted lines carry this test's trace id."));
+    }
+    const others = [...new Set(marks.filter((mark) => mark.test_id !== owner).map((mark) => mark.test_id))];
+    if (others.length > 0) {
+      view.append(
+        el("p", { class: "empty" }, `Lines in grey carry the trace id of another test: ${others.join(", ")}.`),
+      );
+    }
+  } else view.append(el("p", { class: "empty" }, "Nothing was printed in that time."));
   if (excerpt.truncated) view.append(el("p", { class: "empty" }, "Earlier lines were left out."));
   return view;
 }
@@ -298,7 +327,8 @@ function outageView(outage) {
     const names = more > 0 ? [...outage.failed_tests, `and ${more} more`] : outage.failed_tests;
     view.append(el("h3", {}, "Tests that failed on a request left unanswered"), pre(names.join("\n")));
   }
-  view.append(...outage.logs.map(logsView));
+  if (outage.trace_id) view.append(el("p", { class: "empty" }, `Trace id: ${outage.trace_id}`));
+  view.append(...outage.logs.map((excerpt) => logsView(excerpt, outage.test_id)));
   return view;
 }
 
@@ -327,7 +357,9 @@ function resultRow(result) {
     const shown = `Ran from ${formatTime(result.started_at)} to ${formatTime(result.finished_at)}.`;
     detail.append(el("p", { class: "empty", title: exact }, shown));
   }
-  detail.append(...(result.logs ?? []).map(logsView)); // a server older than the page sends none
+  if (result.trace_id) detail.append(el("p", { class: "empty" }, `Trace id: ${result.trace_id}`));
+  // a server older than the page sends no logs
+  detail.append(...(result.logs ?? []).map((excerpt) => logsView(excerpt, result.test_id)));
   return el("details", { class: "test" }, summary, detail);
 }
 

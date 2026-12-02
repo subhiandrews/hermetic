@@ -269,6 +269,16 @@ pre {
   overflow-wrap: anywhere;
 }
 
+/* a log line that carries this test's trace id, and one that carries another test's */
+pre mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--warn) 28%, transparent);
+}
+
+pre mark.other {
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
+}
+
 .actions {
   margin: 0.5rem 0 0;
 }

@@ -35,12 +35,47 @@ def _window(result: TestResult) -> str:
     return f"{result.started_at} to {result.finished_at}"
 
 
-def _logs(excerpt: LogExcerpt, window: str) -> list[str]:
+OWN_MARK = ">"  # in the gutter of a line that carries this test's trace id
+OTHER_MARK = "~"  # ... and of one that carries another test's
+
+
+def _gutter(excerpt: LogExcerpt, owner: str) -> str:
+    """The excerpt's text, with a mark before each line that carries a trace id of the run.
+
+    Only an excerpt with marks gets the gutter, so an unmarked one copies as it was printed.
+    """
+    if not excerpt.marks:
+        return excerpt.text
+    by_line = {mark.line: mark.test_id for mark in excerpt.marks}
+    shown = []
+    for index, line in enumerate(excerpt.text.split("\n")):
+        test = by_line.get(index)
+        sign = " " if test is None else OWN_MARK if test == owner else OTHER_MARK
+        shown.append(f"{sign} {line}")
+    return "\n".join(shown)
+
+
+def marked(excerpt: LogExcerpt, owner: str) -> tuple[bool, list[str]]:
+    """Whether a line carries `owner`'s trace id, and the other tests whose ids lines carry."""
+    others = list(dict.fromkeys(m.test_id for m in excerpt.marks if m.test_id != owner))
+    return any(mark.test_id == owner for mark in excerpt.marks), others
+
+
+def _logs(excerpt: LogExcerpt, window: str, owner: str) -> list[str]:
     lines = ["", f"Service logs ({_escape(excerpt.source)}, {window}):"]
     if excerpt.error:
         lines += ["", f"Not read: {_escape(excerpt.error)}"]
     elif excerpt.text:
-        lines += ["", _fence(excerpt.text)]
+        lines += ["", _fence(_gutter(excerpt, owner))]
+        own, others = marked(excerpt, owner)
+        if own:
+            lines += ["", f"Lines marked `{OWN_MARK}` carry this test's trace id."]
+        if others:
+            named = _escape(", ".join(others))
+            lines += [
+                "",
+                f"Lines marked `{OTHER_MARK}` carry the trace id of another test: {named}.",
+            ]
     else:
         lines += ["", "Nothing was printed in that time."]
     if excerpt.truncated:
@@ -95,6 +130,8 @@ def _outage(outage: Outage) -> list[str]:
     lines = ["", f"### During {_escape(outage.test_id)}"]
     if outage.operation_id:
         lines.append(f"Operation: {_escape(outage.operation_id)}")
+    if outage.trace_id:
+        lines.append(f"Trace id: {_escape(outage.trace_id)}")
     lines += ["", _escape(outage_summary(outage))]
     lines += ["", "The request:", "", _fence(outage.curl)]
     if outage.failed_tests and not single_request(outage):  # one test: the one named above
@@ -105,7 +142,7 @@ def _outage(outage: Outage) -> list[str]:
             lines.append(f"- and {more} more")
     window = f"{outage.started_at} to {outage.answered_again_at or 'the end of the run'}"
     for excerpt in outage.logs:
-        lines += _logs(excerpt, window)
+        lines += _logs(excerpt, window, outage.test_id)
     return lines
 
 
@@ -139,12 +176,14 @@ def render_markdown(record: RunRecord) -> str:
             lines += ["", f"### {_escape(result.test_id)} ({result.status})"]
             if result.operation_id:
                 lines.append(f"Operation: {_escape(result.operation_id)}")
+            if result.trace_id:
+                lines.append(f"Trace id: {_escape(result.trace_id)}")
             if result.message:
                 lines += ["", _fence(result.message)]
             if result.curl:
                 lines += ["", "Repro:", "", _fence(result.curl)]
             for excerpt in result.logs:
-                lines += _logs(excerpt, _window(result))
+                lines += _logs(excerpt, _window(result), result.test_id)
     warned = [r for r in record.results if r.warnings]
     if warned:
         lines += ["", "## Warnings"]
