@@ -31,7 +31,7 @@ from hermetic.usage import GenerationUsage
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
 # pins its hash and fails until someone decides whether to bump this.
-PROMPT_VERSION = "8"
+PROMPT_VERSION = "9"
 
 # A test the validator refuses costs a second paid call (or the operation goes without a test),
 # so the names validation refuses are listed.
@@ -98,6 +98,31 @@ Rules for the module:
 - Cover the documented success response, each documented error response you can trigger,
   and a request that breaks a documented constraint. Assert on status code and on the
   response shape the spec describes. Do not assert on values the spec does not promise.
+- A constraint in a schema (minimum, maximum, format, pattern, length, type, enum) describes
+  valid values; it does not promise that the service rejects the others. Assert that a
+  violation is rejected (a 4xx) only when the spec or docs say so: the operation declares a
+  4xx or 422 whose description says validation failed, or the text states it. Otherwise a
+  violation test asserts only that the status is not 5xx and is one the operation declares
+  (or a 2xx), and its failure message says the spec does not promise rejection.
+- Use only ids, names, slugs and other values the test created itself (through the operations
+  it needs) or read from a list response. Never write a literal id or name the test did not
+  create (a comment id 1, a user "admin"): another database does not have it. For a missing
+  resource use a fresh random value, such as a uuid.
+- Every value that creates something (a username, email, title, slug, name) is unique to the
+  test run, from a uuid or counter, in setup requests and in tests that expect a refusal. A
+  service may accept the value you expected it to refuse, and a leftover would then collide
+  with a later test.
+- When an operation's success response has a body shape to check, put the status in its own
+  test function, asserting it with a message that includes resp.text[:200], and the shape
+  checks in another that makes its own request (still with values it created) and asserts the
+  status it needs with its own message. A wrong status then does not hide the shape checks.
+  This is for the success response, not for every error case.
+- Never call .json() on a response whose body you have not checked is JSON: a service may
+  answer an error with plain text. Check the content type first, for example
+  assert resp.headers.get("content-type", "").startswith("application/json"), resp.text[:200]
+  or use a small helper in the module that fails with the status and resp.text[:200].
+- A setup request (a create that prepares state) accepts any 2xx status the spec declares for
+  it, not one exact status, and fails with the status and resp.text[:200] for anything else.
 - Never read files, spawn processes or use the network except through the fixtures named here.
 - The tests run against a live service, as the identities the run was given, and the run cannot
   go on without them. Never delete, deactivate, lock out or change the password, email or role

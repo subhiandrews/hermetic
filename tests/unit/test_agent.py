@@ -83,9 +83,24 @@ def test_the_system_prompt_keeps_the_service_up_and_failures_explained() -> None
     assert "{key!r} is {value!r}" in SYSTEM_PROMPT  # the f-string's braces survive
 
 
+def test_the_system_prompt_asks_for_tests_that_blame_the_service_only_when_it_is_at_fault() -> None:
+    # A schema constraint is an annotation: rejection is asserted only where it is promised.
+    assert "does not promise that the service rejects the others" in SYSTEM_PROMPT
+    assert "asserts only that the status is not 5xx" in SYSTEM_PROMPT
+    # Only values the test created, unique per run, so tests do not depend on or break each other.
+    assert "Never write a literal id or name the test did not" in SYSTEM_PROMPT
+    assert "unique to the\n  test run" in SYSTEM_PROMPT
+    assert "in tests that expect a refusal" in SYSTEM_PROMPT
+    # Status and shape fail separately; no bare .json() on an error; setup accepts any 2xx.
+    assert "put the status in its own\n  test function" in SYSTEM_PROMPT
+    assert "resp.text[:200]" in SYSTEM_PROMPT
+    assert "Never call .json() on a response whose body you have not checked" in SYSTEM_PROMPT
+    assert "accepts any 2xx status the spec declares for\n  it" in SYSTEM_PROMPT
+
+
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("8", "1c5bfa7f853a"), (
+    assert (PROMPT_VERSION, digest) == ("9", "fca2809e1497"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )
