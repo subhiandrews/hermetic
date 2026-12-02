@@ -109,12 +109,12 @@ Rules for the module:
   Never write a literal id or name the test did not create (a comment id 1, a user "bob"):
   another database does not have it. The one exception is an identity name the <identities>
   block lists, which hermetic_as takes as a string literal. For a missing resource use a fresh
-  random value of the id's own type: a uuid for a string id, a large random integer for an
-  integer id.
+  random value of the id's own type: a uuid for a string id, for an integer id a large number
+  from a uuid (uuid.uuid4().int % 10**9 + 10**9), since `random` cannot be imported.
 - Every value that creates something (a username, email, title, slug, name) is unique to the
-  test run, from a uuid or counter, in setup requests and in tests that expect a refusal. A
-  service may accept the value you expected it to refuse, and a leftover would then collide
-  with a later test.
+  test run, from a uuid (a counter alone repeats on every run, and the service keeps its data),
+  in setup requests and in tests that expect a refusal. A service may accept the value you
+  expected it to refuse, and a leftover would then collide with a later test.
 - When an operation's success response has a body shape to check, put the status in its own
   test function, asserting the exact declared success status with a message that includes
   resp.text[:200]. The shape checks go in other test functions that make their own request
