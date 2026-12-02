@@ -69,6 +69,7 @@ def run_suite(
     finished = datetime.now(UTC)
     if model is not None:  # which tests went wrong for which reason, read against the spec
         results = label_causes(results, model, target)
+    cause_groups, cause_groups_omitted = group_causes(results)
     record = RunRecord(
         service=service,
         run_id=new_run_id(started),
@@ -85,7 +86,8 @@ def run_suite(
         unauthenticated=unauthenticated,
         generation=generation,
         outages=outages,
-        cause_groups=group_causes(results),
+        cause_groups=cause_groups,
+        cause_groups_omitted=cause_groups_omitted,
     )
     try:
         store.save(record)

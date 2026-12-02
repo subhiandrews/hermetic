@@ -4,11 +4,12 @@ A run of a hundred failures is read by the few reasons behind them, not one by o
 heuristic, in code, over what was recorded: the requests a test made, the operation each one
 matches in the spec, and the statuses that operation declares. First match wins:
 
-1. `test`: a request to another operation, made before the test's own operation was called,
+1. `service`: the last request got a 5xx, or no answer (the connection was dropped, or nothing
+   accepted it). First, so a fault of the service is never hidden behind a refused setup the
+   test went on past.
+2. `test`: a request to another operation, made before the test's own operation was called,
    was refused (4xx): the test could not set up what it needed. A skipped test counts too,
    since such tests often skip when their setup fails.
-2. `service`: the last request got a 5xx, or no answer (the connection was dropped, or nothing
-   accepted it).
 3. `undocumented`: the last answer has a status the spec does not declare for its operation.
 4. `expectation`: a failed test whose last answer has a status the spec declares, so the spec
    allows it and the test expected something else: a person decides which is right.
@@ -44,8 +45,9 @@ def label_causes(results: list[TestResult], model: ServiceModel, target: str) ->
     return [_labelled(result, routes) for result in results]
 
 
-def group_causes(results: Iterable[TestResult]) -> list[CauseGroup]:
-    """The labelled tests grouped by cause and answer, the largest group first."""
+def group_causes(results: Iterable[TestResult]) -> tuple[list[CauseGroup], int]:
+    """The labelled tests grouped by cause and answer, the largest group first, and how many
+    smaller groups were left out past `MAX_GROUPS`."""
     groups: dict[tuple[Cause, str | None, int | None], list[TestResult]] = {}
     for result in results:
         if result.cause is None:
@@ -56,7 +58,7 @@ def group_causes(results: Iterable[TestResult]) -> list[CauseGroup]:
     ordered = sorted(
         groups.items(), key=lambda item: (-len(item[1]), _ORDER[item[0][0]], str(item[0]))
     )
-    return [
+    kept = [
         CauseGroup(
             cause=cause,
             status=status,
@@ -67,6 +69,7 @@ def group_causes(results: Iterable[TestResult]) -> list[CauseGroup]:
         )
         for (cause, operation, status), members in ordered[:MAX_GROUPS]
     ]
+    return kept, len(ordered) - len(kept)
 
 
 def _labelled(result: TestResult, routes: Routes) -> TestResult:
@@ -95,6 +98,33 @@ def _operation(routes: Routes, exchange: Exchange) -> Operation | None:
 
 
 def _cause(result: TestResult, routes: Routes) -> tuple[Cause, str, str | None, int | None] | None:
+    last = result.exchanges[-1]
+    operation = _operation(routes, last)
+    name = operation.operation_id if operation is not None else None
+    shown = name or _UNLISTED
+    status = last.status_code
+    if status is not None and status >= 500:
+        return "service", f"{shown} answered {status}", name, status
+    if status is None and last.no_response in ("dropped", "unreachable"):
+        return "service", f"{shown} got no answer ({last.no_response})", name, None
+    setup = _refused_setup(result, routes)
+    if setup is not None:
+        return setup
+    if operation is None or status is None:
+        return None
+    if declared_response(operation, status) is None:
+        detail = f"{shown} answered {status}, a status the spec does not declare for it"
+        return "undocumented", detail, name, status
+    if result.status == "failed":
+        detail = f"{shown} answered {status}, which the spec declares: check what the test expected"
+        return "expectation", detail, name, status
+    return None
+
+
+def _refused_setup(
+    result: TestResult, routes: Routes
+) -> tuple[Cause, str, str | None, int | None] | None:
+    """The first request to another operation, before the test called its own, refused with 4xx."""
     if result.operation_id is not None:
         for exchange in result.exchanges:
             operation = _operation(routes, exchange)
@@ -107,21 +137,4 @@ def _cause(result: TestResult, routes: Routes) -> tuple[Cause, str, str | None, 
                 continue
             setup = operation.operation_id
             return "test", f"setup request to {setup} was refused with {status}", setup, status
-    last = result.exchanges[-1]
-    operation = _operation(routes, last)
-    name = operation.operation_id if operation is not None else None
-    shown = name or _UNLISTED
-    status = last.status_code
-    if status is not None and status >= 500:
-        return "service", f"{shown} answered {status}", name, status
-    if status is None and last.no_response in ("dropped", "unreachable"):
-        return "service", f"{shown} got no answer ({last.no_response})", name, None
-    if operation is None or status is None:
-        return None
-    if declared_response(operation, status) is None:
-        detail = f"{shown} answered {status}, a status the spec does not declare for it"
-        return "undocumented", detail, name, status
-    if result.status == "failed":
-        detail = f"{shown} answered {status}, which the spec declares: check what the test expected"
-        return "expectation", detail, name, status
     return None

@@ -105,17 +105,18 @@ CAUSE_SHORT: dict[Cause, str] = {  # beside a failure's status in its heading
 }
 
 
-def _counted(number: int, word: str) -> str:
+def counted(number: int, word: str) -> str:
+    """`1 test`, `2 tests`: a count and its noun."""
     return f"{number} {word}{'' if number == 1 else 's'}"
 
 
 def cause_line(group: CauseGroup) -> str:
     """One line for a group of tests that went wrong for one reason. `app.js` writes the same."""
-    tests = _counted(group.tests, "test")
+    tests = counted(group.tests, "test")
     if group.cause == "test":
         return f"{CAUSE_TITLES['test']}: {group.operation} refused with {group.status} ({tests})"
     answer = "no answer" if group.status is None else str(group.status)
-    operations = _counted(group.operations, "operation")
+    operations = counted(group.operations, "operation")
     return f"{CAUSE_TITLES[group.cause]}: {answer} from {operations} ({tests})"
 
 
@@ -220,6 +221,8 @@ def render_markdown(record: RunRecord) -> str:
             f"- {_escape(cause_line(group))}: {_escape(cause_tests(group))}"
             for group in record.cause_groups
         ]
+        if record.cause_groups_omitted:
+            lines.append(f"- and {counted(record.cause_groups_omitted, 'more group')}")
     if record.outages:
         # Before the failures: it explains a run of them that no single one explains.
         lines += ["", f"## {outages_heading(record.outages)}"]

@@ -196,7 +196,15 @@ def test_without_its_own_operation_no_request_is_setup(tmp_path: Path) -> None:
                 200,
             ),
         ),
-        (ex("POST", "/owners/1/visits", 418), ("expectation", None, "addVisit", 418)),  # by 4XX
+        (  # declared by its range, 4XX
+            ex("POST", "/owners/1/visits", 418),
+            (
+                "expectation",
+                "addVisit answered 418, which the spec declares: check what the test expected",
+                "addVisit",
+                418,
+            ),
+        ),
         (ex("GET", "/pets", None, no_response="timeout"), (None, None, None, None)),
         (ex("GET", "/elsewhere", 404), (None, None, None, None)),
     ],
@@ -205,11 +213,27 @@ def test_the_last_answer_decides_the_rest(
     tmp_path: Path, exchange: Exchange, expected: tuple[object, ...]
 ) -> None:
     # No operation mark, so no request of these is setup: only the last answer is read.
-    found = cause_of(label(tmp_path, result("failed", None, exchange)))
-    if expected[0] == "expectation" and expected[1] is None:
-        assert (found[0], found[2], found[3]) == (expected[0], expected[2], expected[3])
-    else:
-        assert found == expected
+    assert cause_of(label(tmp_path, result("failed", None, exchange))) == expected
+
+
+@pytest.mark.parametrize(
+    ("last", "detail"),
+    [
+        (ex("POST", "/owners/1/visits", 500), "addVisit answered 500"),
+        (
+            ex("POST", "/owners/1/visits", None, no_response="dropped"),
+            "addVisit got no answer (dropped)",
+        ),
+    ],
+)
+def test_a_service_fault_is_not_hidden_behind_a_refused_setup(
+    tmp_path: Path, last: Exchange, detail: str
+) -> None:
+    # The test went on past a refused setup (409: the owner was there already), and then its
+    # own operation failed on the service's side.
+    failed = result("failed", "addVisit", ex("POST", "/owners", 409), last)
+    labelled = label(tmp_path, failed)
+    assert (labelled.cause, labelled.cause_detail) == ("service", detail)
 
 
 @pytest.mark.parametrize("status", ["error", "skipped"])
@@ -264,7 +288,8 @@ def test_groups_are_by_cause_and_answer_largest_first() -> None:
         _labelled("service", "listPets", None, "d"),
         result("failed", None, test_id="unlabelled"),
     ]
-    groups = group_causes(results)
+    groups, omitted = group_causes(results)
+    assert omitted == 0
     assert [(g.cause, g.operation, g.status, g.operations, g.tests) for g in groups] == [
         ("test", "addOwner", 400, 1, 5),
         ("service", None, 500, 2, 3),
@@ -273,9 +298,15 @@ def test_groups_are_by_cause_and_answer_largest_first() -> None:
     assert groups[0].test_ids == [f"s{n}" for n in range(MAX_GROUP_TESTS)]
 
 
-def test_groups_are_capped() -> None:
+def test_groups_past_the_cap_are_counted_and_reported() -> None:
     many = [_labelled("undocumented", "op", status, f"t{status}") for status in range(400, 450)]
-    assert len(group_causes(many)) == MAX_GROUPS
+    groups, omitted = group_causes(many)
+    assert (len(groups), omitted) == (MAX_GROUPS, 50 - MAX_GROUPS)
+    record = make_record(results=many, cause_groups=groups, cause_groups_omitted=omitted)
+    assert "- and 30 more groups" in render_markdown(record)
+    assert "<li>and 30 more groups</li>" in render_html(record)
+    one_more = make_record(results=many, cause_groups=groups, cause_groups_omitted=1)
+    assert "- and 1 more group\n" in render_markdown(one_more)
 
 
 def _record_with_causes() -> Any:
@@ -283,7 +314,7 @@ def _record_with_causes() -> Any:
         update={"cause_detail": "getVisit answered 500"}
     )
     setups = [_labelled("test", "addOwner", 400, f"test_b.py::t{n}") for n in range(4)]
-    return make_record(results=[one, *setups], cause_groups=group_causes([one, *setups]))
+    return make_record(results=[one, *setups], cause_groups=group_causes([one, *setups])[0])
 
 
 def test_the_markdown_report_opens_with_why_tests_did_not_pass() -> None:
@@ -310,13 +341,14 @@ def test_the_html_report_opens_with_why_tests_did_not_pass_escaped() -> None:
 
 def test_a_record_without_causes_reads_and_reports_as_before() -> None:
     old = make_record(results=[result("failed", None)]).model_dump(
-        mode="json", exclude={"cause_groups"}
+        mode="json", exclude={"cause_groups", "cause_groups_omitted"}
     )
     for item in old["results"]:
         for name in ("cause", "cause_detail", "cause_operation", "cause_status"):
             del item[name]
     record = type(make_record()).model_validate(old)
-    assert record.cause_groups == [] and record.results[0].cause is None
+    assert record.cause_groups == [] and record.cause_groups_omitted == 0
+    assert record.results[0].cause is None
     assert "Why tests did not pass" not in render_markdown(record)
     assert "Why tests did not pass" not in render_html(record)
     assert "(failed)" in render_markdown(record)
@@ -327,7 +359,10 @@ def test_the_page_uses_the_reports_words_and_inserts_them_as_text() -> None:
     for title in [*CAUSE_TITLES.values(), *CAUSE_SHORT.values()]:
         assert f'"{title}"' in script
     assert "const causes = run.cause_groups ?? [];" in script
-    assert script.index("causesView(causes)") < script.index("outages.map(outageView)")
+    assert script.index("causesView(causes, run.cause_groups_omitted ?? 0)") < script.index(
+        "outages.map(outageView)"
+    )
+    assert 'and ${counted(omitted, "more group")}' in script
     assert "Likely cause: ${result.cause_detail}" in script
 
 

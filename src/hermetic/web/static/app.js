@@ -354,16 +354,14 @@ function causeLine(group) {
   return `${CAUSE_TITLES[group.cause]}: ${answer} from ${counted(group.operations, "operation")} (${tests})`;
 }
 
-function causesView(groups) {
-  return el(
-    "ul",
-    { class: "causes" },
-    groups.map((group) => {
-      const more = group.tests - group.test_ids.length;
-      const named = group.test_ids.join(", ") + (more > 0 ? ` and ${more} more` : "");
-      return el("li", {}, `${causeLine(group)}: ${named}`);
-    }),
-  );
+function causesView(groups, omitted) {
+  const items = groups.map((group) => {
+    const more = group.tests - group.test_ids.length;
+    const named = group.test_ids.join(", ") + (more > 0 ? ` and ${more} more` : "");
+    return el("li", {}, `${causeLine(group)}: ${named}`);
+  });
+  if (omitted > 0) items.push(el("li", {}, `and ${counted(omitted, "more group")}`));
+  return el("ul", { class: "causes" }, items);
 }
 
 function resultRow(result) {
@@ -478,7 +476,7 @@ function renderRun(run) {
     meta,
     // First: a run of many failures is read by the few reasons behind them.
     causes.length > 0 ? el("h2", {}, "Why tests did not pass") : null,
-    causes.length > 0 ? causesView(causes) : null,
+    causes.length > 0 ? causesView(causes, run.cause_groups_omitted ?? 0) : null,
     // Before the tabs: it explains a run of failures that no single one explains. A server
     // older than the page sends none.
     outages.length > 0 ? el("h2", {}, outagesHeading(outages)) : null,

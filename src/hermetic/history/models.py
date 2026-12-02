@@ -191,6 +191,7 @@ class RunRecord(_Frozen):
     # The labelled tests (see TestResult.cause) grouped, largest first. Empty without a spec, and
     # in older records.
     cause_groups: list[CauseGroup] = Field(default_factory=list)
+    cause_groups_omitted: int = 0  # smaller groups past the cap; older records read as none
 
 
 class RunSummary(_Frozen):

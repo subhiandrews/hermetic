@@ -9,6 +9,7 @@ from hermetic.report.auth_notice import auth_notice
 from hermetic.report.markdown import (
     cause_line,
     cause_tests,
+    counted,
     heading_status,
     marked,
     outage_summary,
@@ -109,6 +110,8 @@ def render_html(record: RunRecord) -> str:
             f"<li>{escape(cause_line(group))}: {escape(cause_tests(group))}</li>"
             for group in record.cause_groups
         )
+        if record.cause_groups_omitted:
+            items += f"<li>and {counted(record.cause_groups_omitted, 'more group')}</li>"
         parts.append(f"<h2>Why tests did not pass</h2><ul>{items}</ul>")
     if record.outages:
         parts.append(f"<h2>{escape(outages_heading(record.outages))}</h2>")
