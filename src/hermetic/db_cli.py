@@ -75,3 +75,5 @@ def import_command(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
     typer.echo(f"imported {result.runs} runs from {result.services} services")
+    if result.skipped:
+        typer.echo(f"skipped {result.skipped} runs that could not be read", err=True)
