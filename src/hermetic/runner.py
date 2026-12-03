@@ -9,7 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from hermetic import __version__
-from hermetic.coverage.models import SpecCoverage
+from hermetic.coverage.models import CodeCoverage, SpecCoverage
+from hermetic.coverage.sources import CoverageSource, bounded, failed
 from hermetic.coverage.spec import spec_coverage
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth
@@ -25,7 +26,7 @@ from hermetic.history import (
 from hermetic.history.models import Outage
 from hermetic.ingest import ServiceModel
 from hermetic.logs import LogSource
-from hermetic.redact import redact_url
+from hermetic.redact import mask_prose, redact_url, url_secrets
 from hermetic.report import ReportSink, SinkError
 from hermetic.security.response import ResponseCheck
 
@@ -49,6 +50,38 @@ def _coverage_or_none(
         return None
 
 
+class _CodeCoverage:
+    """Runs the run's coverage source, which is informational: nothing it does may lose the run.
+
+    A source is third-party code that runs in this process. Whatever it raises is logged, masked
+    like any text a source could quote, and recorded on the run as the reason there are no numbers.
+    """
+
+    def __init__(self, label: str, source: CoverageSource, secrets: set[str]) -> None:
+        self._label = label
+        self._source = source
+        self._secrets = secrets
+
+    def _failure(self, what: str, exc: Exception) -> CodeCoverage:
+        record = failed(self._label, mask_prose(str(exc), self._secrets) or type(exc).__name__)
+        _logger.warning("code coverage source %s failed at %s: %s", self._label, what, record.error)
+        return record
+
+    def begin(self) -> CodeCoverage | None:
+        """None when the source began; else the failure to record, and `collect` is not asked."""
+        try:
+            self._source.begin()
+        except Exception as exc:  # a third-party source can fail in any way
+            return self._failure("begin", exc)
+        return None
+
+    def collect(self) -> CodeCoverage:
+        try:
+            return bounded(self._label, self._source.collect())
+        except Exception as exc:  # a third-party source can fail in any way
+            return self._failure("collect", exc)
+
+
 def run_suite(
     suite: Path,
     target: str,
@@ -66,12 +99,15 @@ def run_suite(
     generation: GenerationUsage | None = None,
     check_responses: bool = True,
     logs: Mapping[str, LogSource] | None = None,
+    coverage: tuple[str, CoverageSource] | None = None,
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
 
     With `logs`, each failing test carries what those sources printed while it ran. With a
     `model`, each test that did not pass carries its likely cause (`execute/causes.py`), and
-    the record groups them.
+    the record groups them. With `coverage` (a label and a source), the source is told when the
+    tests begin and asked for the service's code coverage when they end; whatever it does, the run
+    is recorded, with the reason when it failed.
 
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
@@ -80,6 +116,12 @@ def run_suite(
     started = datetime.now(UTC)
     responses = ResponseCheck(model, target) if model and check_responses else None
     outages: list[Outage] = []
+    code = None
+    code_failed: CodeCoverage | None = None
+    if coverage is not None:
+        secrets = url_secrets(target).everything() | (auth.all_secrets() if auth else set())
+        code = _CodeCoverage(coverage[0], coverage[1], secrets)
+        code_failed = code.begin()
     results = execute_suite(
         suite,
         target,
@@ -91,6 +133,7 @@ def run_suite(
         outages=outages,
     )
     finished = datetime.now(UTC)
+    code_coverage = code_failed or (code.collect() if code else None)
     if model is not None:  # which tests went wrong for which reason, read against the spec
         results = label_causes(results, model, target)
     cause_groups, cause_groups_omitted = group_causes(results)
@@ -114,6 +157,7 @@ def run_suite(
         cause_groups=cause_groups,
         cause_groups_omitted=cause_groups_omitted,
         spec_coverage=_coverage_or_none(model, results, target) if model else None,
+        code_coverage=code_coverage,
     )
     try:
         store.save(record)

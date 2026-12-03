@@ -15,6 +15,7 @@ import typer
 from hermetic import __version__
 from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer, choose_model
 from hermetic.config import CONFIG_NAME, ConfigError, load_config
+from hermetic.coverage.sources import CoverageSourceError, load_coverage_source
 from hermetic.db_cli import DATABASE_URL_ENV, db_app
 from hermetic.discover import (
     DependenciesError,
@@ -796,6 +797,16 @@ def run(
             "every report."
         ),
     ] = None,
+    coverage: Annotated[
+        str | None,
+        typer.Option(
+            help="Where the service under test writes a report of the code it ran, as "
+            "KIND=PATH: lcov, cobertura (coverage.py, c8) or jacoco, read once the tests are "
+            "over. The service must write the report itself, before the run ends. A report "
+            "that cannot be read is noted on the run and never fails it. It shows that code "
+            "ran, not that a test checked what it did."
+        ),
+    ] = None,
     mock_spec: Annotated[
         list[str] | None,
         typer.Option(
@@ -951,6 +962,7 @@ def run(
                 )
         sinks = load_sinks(report or ["stdout"], SinkContext(output_dir=report_dir))
         log_sources = load_log_sources(logs or [])
+        coverage_source = load_coverage_source(coverage)
         store = open_store(history_dir)
         if model is not None and author is not None:
             names = list(parse_identities(identity or []))
@@ -995,6 +1007,7 @@ def run(
             unauthenticated=no_auth,
             check_responses=security,
             logs=log_sources,
+            coverage=coverage_source,
         )
     except (
         IngestError,
@@ -1007,6 +1020,7 @@ def run(
         RunStoreError,
         SinkError,
         LogSourceError,
+        CoverageSourceError,
         OSError,
     ) as exc:
         typer.echo(f"error: {exc}", err=True)
