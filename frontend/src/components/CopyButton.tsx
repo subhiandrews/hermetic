@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { copyText } from "../lib/clipboard";
+import { copyPending, copyText } from "../lib/clipboard";
 import { CopyIcon } from "./Icons";
 
 export interface CopyPayload {
@@ -33,21 +33,42 @@ export function CopyButton({ label, payload, variant = "outline", icon = true }:
     timer.current = setTimeout(() => setState("idle"), RESET_MS);
   };
 
-  const onClick = async () => {
+  const onClick = () => {
     setState("busy");
-    let found: CopyPayload | null;
+    // Everything up to the clipboard call must stay synchronous, or Safari drops the click's
+    // user activation (see copyPending).
+    let result: ReturnType<Props["payload"]>;
     try {
-      found = await payload();
+      result = payload();
     } catch {
       finish("failed");
       return;
     }
-    if (found === null) {
-      finish("empty");
+    if (!(result instanceof Promise)) {
+      if (result === null) {
+        finish("empty");
+        return;
+      }
+      setDone(result.done);
+      void copyText(result.text).then((ok) => finish(ok ? "copied" : "failed"));
       return;
     }
-    setDone(found.done);
-    finish((await copyText(found.text)) ? "copied" : "failed");
+    let found: CopyPayload | null = null;
+    const text = result.then((payloadResult) => {
+      found = payloadResult;
+      return payloadResult?.text ?? null;
+    });
+    copyPending(text).then(
+      (outcome) => {
+        if (outcome === null) {
+          finish("empty");
+          return;
+        }
+        if (found) setDone((found as CopyPayload).done);
+        finish(outcome ? "copied" : "failed");
+      },
+      () => finish("failed"),
+    );
   };
 
   const shown =
