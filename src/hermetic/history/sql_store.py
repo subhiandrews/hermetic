@@ -16,6 +16,7 @@ from sqlalchemy.exc import ArgumentError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.pool import StaticPool
 
+from hermetic.coverage.models import RunCoverage
 from hermetic.history.models import (
     MAX_CURLS,
     RECENT_RUNS,
@@ -351,6 +352,16 @@ class SqlRunStore:
         except ValidationError:
             raise RunStoreError(f"run {run_id} is corrupt") from None
         return capped_curls(found, total or 0)
+
+    def coverage(self, service: str, run_id: str) -> RunCoverage:
+        with _database(f"read coverage of run {run_id}"), Session(self._engine) as session:
+            run_pk = self._run_pk(session, service, run_id)
+            # Only this column: the run's results are not loaded.
+            spec = session.scalar(select(RunRow.spec_coverage).where(RunRow.id == run_pk))
+        try:
+            return RunCoverage.model_validate({"spec": spec})
+        except ValidationError:  # its text quotes the data
+            raise RunStoreError(f"run {run_id} is corrupt") from None
 
     def _run_pk(self, session: Session, service: str, run_id: str) -> int:
         """The row id of the run, or RunNotFoundError (also for an id no run can have)."""

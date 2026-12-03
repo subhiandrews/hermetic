@@ -12,6 +12,7 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
+from hermetic.coverage.models import RunCoverage
 from hermetic.history import (
     Cause,
     FailedCurls,
@@ -85,6 +86,9 @@ class MemoryStore:
     def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
         return failed_curls(self.get(service, run_id).results, cause)
 
+    def coverage(self, service: str, run_id: str) -> RunCoverage:
+        return RunCoverage(spec=self.get(service, run_id).spec_coverage)
+
     def list(self, service: str | None = None) -> Summaries:
         summaries = [
             summarize(record)
@@ -128,6 +132,9 @@ class BrokenStore:
         raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
 
     def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
+        raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
+
+    def coverage(self, service: str, run_id: str) -> RunCoverage:
         raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
 
     def list(self, service: str | None = None) -> Summaries:
@@ -699,6 +706,9 @@ def test_the_routes_do_not_shadow_each_other() -> None:
         ("/api/services/default/runs/r1/results/missing", "result not found"),
         ("/api/services/default/runs/r1/results/%3Cscript%3E", "result not found"),
         ("/api/services/default/runs/nope/curls", "run not found"),
+        ("/api/services/default/runs/nope/coverage", "run not found"),
+        ("/api/services/nope/runs/r1/coverage", "run not found"),
+        ("/api/services/default/runs/index/coverage", "run not found"),
     ],
 )
 def test_a_missing_run_or_result_is_a_404_that_quotes_nothing(
@@ -735,6 +745,7 @@ def test_the_curls_of_failed_tests_come_with_their_cause() -> None:
         "/api/services/default/runs/r1/results",
         "/api/services/default/runs/r1/results/t%3A%3Aerr",
         "/api/services/default/runs/r1/curls",
+        "/api/services/default/runs/r1/coverage",
     ],
 )
 def test_a_broken_store_is_a_500_that_leaks_nothing_on_the_new_routes(path: str) -> None:
@@ -752,6 +763,8 @@ def test_a_broken_store_is_a_500_that_leaks_nothing_on_the_new_routes(path: str)
         "/api/services/default/runs/r1/results/t%3A%3Aerr",
         "/api/services/default/runs/r1/curls",
         "/api/services/default/runs/nope/curls",
+        "/api/services/default/runs/r1/coverage",
+        "/api/services/default/runs/nope/coverage",
     ],
 )
 def test_the_new_routes_carry_the_headers_and_are_not_cached(path: str) -> None:
@@ -772,6 +785,7 @@ def test_the_new_routes_are_in_the_schema() -> None:
     assert "/api/services/{service}/runs/{run_id}/results" in paths
     assert "/api/services/{service}/runs/{run_id}/results/{test_id}" in paths
     assert "/api/services/{service}/runs/{run_id}/curls" in paths
+    assert "/api/services/{service}/runs/{run_id}/coverage" in paths
 
 
 def test_the_file_store_serves_the_new_routes(tmp_path: Path) -> None:
@@ -782,6 +796,25 @@ def test_the_file_store_serves_the_new_routes(tmp_path: Path) -> None:
     assert client.get("/api/services/default/runs/r1/results/a%2Fb.py%3A%3At").status_code == 200
     assert client.get("/api/services/default/runs/r1/results/a/b.py::t").status_code == 200
     assert client.get("/api/services/default/runs/r1/curls").json()["items"][0]["curl"] == "c"
+
+
+def test_the_coverage_of_a_run_is_its_spec_coverage_alone() -> None:
+    spec = {
+        "operations": {"covered": 1, "total": 2, "uncovered": ["GET /b"]},
+        "responses": {"covered": 1, "total": 1},
+        "parameters": {"covered": 0, "total": 0},
+        "body_fields": {"covered": 0, "total": 0},
+        "security": {"covered": 0, "total": 0},
+    }
+    store = MemoryStore(
+        make_record("with", spec_coverage=spec, results=[make_result("passed")]),
+        make_record("without"),
+    )
+    client = TestClient(create_app(store), base_url="http://localhost")
+    body = client.get("/api/services/default/runs/with/coverage").json()
+    assert set(body) == {"spec"}  # never the results
+    assert body["spec"]["operations"]["uncovered"] == ["GET /b"]
+    assert client.get("/api/services/default/runs/without/coverage").json() == {"spec": None}
 
 
 def test_healthz_is_liveness_only() -> None:

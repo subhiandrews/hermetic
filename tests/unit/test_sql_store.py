@@ -187,6 +187,7 @@ def test_an_uninitialised_database_says_how_to_initialise_it(tmp_path: Path) -> 
         lambda: store.results("default", "r1", limit=10),
         lambda: store.result("default", "r1", "t"),
         lambda: store.curls("default", "r1"),
+        lambda: store.coverage("default", "r1"),
         lambda: store.save(make_record()),
     ):
         with pytest.raises(RunStoreError, match="hermetic db upgrade"):
@@ -239,6 +240,33 @@ def test_paging_and_counting_results_never_read_the_payload_table(url: str) -> N
     assert page.total == 1 and page.counts.passed == 1
     with pytest.raises(RunStoreError):  # the single result and the curls do need it
         store.result("default", "r1", "t::failed")
+
+
+def test_coverage_reads_neither_the_results_nor_their_payloads(url: str) -> None:
+    store = SqlRunStore(url)
+    spec = {
+        "operations": {"covered": 1, "total": 1},
+        "responses": {"covered": 1, "total": 1},
+        "parameters": {"covered": 0, "total": 0},
+        "body_fields": {"covered": 0, "total": 0},
+        "security": {"covered": 0, "total": 0},
+    }
+    store.save(make_record("r1", spec_coverage=spec, results=[make_result("failed", curl="c")]))
+    with make_engine(url).begin() as connection:
+        connection.execute(text("DROP TABLE test_result_payloads"))
+        connection.execute(text("DROP TABLE test_results"))
+    coverage = store.coverage("default", "r1")
+    assert coverage.spec is not None and coverage.spec.operations.covered == 1
+
+
+def test_a_coverage_column_that_is_not_valid_is_reported_corrupt(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(make_record("r1"))
+    with make_engine(url).begin() as connection:
+        connection.execute(text('UPDATE runs SET spec_coverage = \'{"operations": "bogus"}\''))
+    with pytest.raises(RunStoreError, match="corrupt") as raised:
+        store.coverage("default", "r1")
+    assert "bogus" not in str(raised.value)
 
 
 def test_an_in_memory_database_is_shared_by_every_connection() -> None:

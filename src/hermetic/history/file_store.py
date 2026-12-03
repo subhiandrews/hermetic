@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
+from hermetic.coverage.models import RunCoverage
 from hermetic.history.models import (
     RECENT_RUNS,
     Cause,
@@ -194,6 +195,9 @@ class FileRunStore:
 
     def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
         return failed_curls(self.get(service, run_id).results, cause)
+
+    def coverage(self, service: str, run_id: str) -> RunCoverage:
+        return RunCoverage(spec=self.get(service, run_id).spec_coverage)
 
     def list(self, service: str | None = None) -> Summaries:
         self._migrate_flat_history()
