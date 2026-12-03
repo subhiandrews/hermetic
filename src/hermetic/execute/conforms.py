@@ -9,10 +9,16 @@ A violation is one of: an object's `required` property that is missing (one the 
 `writeOnly` is not required of an answer); a value whose JSON type cannot satisfy the schema's
 `type` (a string or a list, `nullable` honoured); a string or number that is none of the plain
 string and number members of an `enum`; an array item or an object property that breaks its own
-schema. A node that holds `allOf`, `oneOf`, `anyOf` or `not`, a schema that is not an object
-(`true`, `false`), a `type` it does not know, a reference that was not expanded, and anything
-beyond the depth and size bounds, say nothing. `additionalProperties` and `patternProperties`
-are not evaluated, so a property the schema does not list is never a violation.
+schema. A node that holds `allOf`, `oneOf`, `anyOf`, `not`, `if`, `then`, `else`, `contains`,
+`unevaluatedItems`, `unevaluatedProperties`, `dependentRequired`, `dependentSchemas`,
+`dependencies`, or a reference that was not expanded (`$ref`, `$dynamicRef`), a schema that is
+not an object (`true`, `false`), a node whose `type` it does not understand, and anything beyond
+the depth and size bounds, say nothing. A required property whose own schema holds one of those
+keywords is not said to be missing, since it may be `writeOnly` through it. A node with
+`prefixItems` says nothing of its array items. A status with more than one media type that may
+be JSON (one without a schema counts) is not judged. `additionalProperties` and
+`patternProperties` are not evaluated, so a property the schema does not list is never a
+violation.
 
 No value is ever put in the result: it holds the names of fields the schema lists, shown the way
 the response check shows them (`security.response.shown`), and fixed words.
@@ -35,12 +41,33 @@ from hermetic.security.response import (
     MAX_DEPTH,
     MAX_NODES,
     is_json,
+    json_media_types,
     json_schemas,
     only_json,
     shown,
 )
 
-_UNCLEAR = ("allOf", "oneOf", "anyOf", "not")
+# Keywords whose effect on a node this check does not follow: a node holding one is not judged,
+# and a property whose own schema holds one is not said to be missing (it may be writeOnly
+# through it).
+_UNCLEAR = (
+    "allOf",
+    "oneOf",
+    "anyOf",
+    "not",
+    "if",
+    "then",
+    "else",
+    "contains",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+    "dependentRequired",
+    "dependentSchemas",
+    "dependencies",
+    "$ref",
+    "$dynamicRef",
+)
+_BOM = chr(0xFEFF)  # a byte order mark; written so that no editor can lose it
 _KINDS = frozenset({"object", "array", "string", "number", "integer", "boolean", "null"})
 _NOT_WHOLE = re.compile(r"(<\d+ bytes of binary data>|\.\.\. \[truncated, \d+ characters\])\Z")
 _WORDS = {
@@ -94,7 +121,11 @@ def _types(schema: dict[str, Any]) -> list[str] | None:
     """The types the schema allows: None when it says nothing or something not understood."""
     declared = schema.get("type")
     names = [declared] if isinstance(declared, str) else declared
-    if not isinstance(names, list) or not names or not all(n in _KINDS for n in names):
+    if (
+        not isinstance(names, list)
+        or not names
+        or not all(isinstance(n, str) and n in _KINDS for n in names)
+    ):
         return None
     if schema.get("nullable") is True and "null" not in names:
         names = [*names, "null"]
@@ -123,6 +154,8 @@ def _walk(value: Any, schema: Any, path: str, depth: int, budget: _Budget) -> st
         return None
     where = f'"{path}"' if path else "the body"
     types = _types(schema)
+    if types is None and "type" in schema:
+        return None  # a type that is not understood: nothing of the node is judged
     if types is not None:
         kind = _kind_of(value)
         if not any(_fits(kind, t) or _fits_float(value, t) for t in types):
@@ -131,7 +164,12 @@ def _walk(value: Any, schema: Any, path: str, depth: int, budget: _Budget) -> st
         return f"{where} is not one of the values the spec lists"
     if isinstance(value, dict):
         return _object(value, schema, path, depth, budget)
-    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+    # With `prefixItems` (3.1), `items` covers only the positions past those it lists.
+    if (
+        isinstance(value, list)
+        and "prefixItems" not in schema
+        and isinstance(schema.get("items"), dict)
+    ):
         for item in value:
             found = _walk(item, schema["items"], f"{path}[]", depth + 1, budget)
             if found is not None:
@@ -149,8 +187,10 @@ def _object(
         if not isinstance(name, str) or name in value:
             continue
         own = properties.get(name)
-        if isinstance(own, dict) and own.get("writeOnly") is True:
-            continue  # a writeOnly property is never in an answer
+        if isinstance(own, dict) and (
+            own.get("writeOnly") is True or any(key in own for key in _UNCLEAR)
+        ):
+            continue  # a writeOnly property is never in an answer, and may be so through allOf
         return f'"{shown(path, name)}" is missing'
     for name, own in properties.items():
         if name in value:
@@ -172,7 +212,7 @@ def body_violation(
     """
     if body is None or body == NESTED_BODY or _NOT_WHOLE.search(body):
         return None
-    text = body.removeprefix("﻿")  # RFC 8259 section 8.1: a parser may ignore a BOM
+    text = body.removeprefix(_BOM)  # RFC 8259 section 8.1: a parser may ignore a BOM
     if not text.strip():
         return None  # blank: no body to judge, as the response field check reads it
     schemas = json_schemas(operation, status)
@@ -191,6 +231,8 @@ def body_violation(
         return None
     if not labelled and content_type.strip():
         return None  # JSON under another label: not read as the declared kind
-    if len(schemas) != 1:
+    # Several media types that may be JSON (counted with those that carry no schema): which one
+    # the answer is cannot be told from its label alone.
+    if len(schemas) != 1 or len(json_media_types(operation, status)) != 1:
         return None
     return _walk(value, schemas[0], "", 0, _Budget())

@@ -297,15 +297,21 @@ def _may_be_json(media_type: str) -> bool:
     return is_json(media_type) or media_type.split(";")[0].strip() in ("*/*", "application/*")
 
 
+def json_media_types(operation: Operation, status: int) -> list[str]:
+    """The media types the spec declares for `status` that a JSON reply can fall under, with or
+    without a schema."""
+    declared = declared_response(operation, status)
+    if declared is None:
+        return []
+    return [media_type for media_type in declared.content if _may_be_json(media_type)]
+
+
 def json_schemas(operation: Operation, status: int) -> list[dict[str, Any]]:
     declared = declared_response(operation, status)
     if declared is None:
         return []
-    return [
-        schema
-        for media_type, schema in declared.content.items()
-        if _may_be_json(media_type) and isinstance(schema, dict) and schema
-    ]
+    schemas = (declared.content[media_type] for media_type in json_media_types(operation, status))
+    return [schema for schema in schemas if isinstance(schema, dict) and schema]
 
 
 def only_json(operation: Operation, status: int) -> bool:

@@ -13,7 +13,7 @@ from hermetic.execute.conforms import body_violation
 from hermetic.ingest import ingest
 from hermetic.ingest.models import Operation
 from hermetic.redact import NESTED_BODY, REDACTED
-from hermetic.security.response import MAX_DEPTH, MAX_NODES
+from hermetic.security.response import MAX_DEPTH, MAX_NODES, json_media_types
 
 
 def first(schema: Any, value: Any) -> str | None:
@@ -191,11 +191,12 @@ def test_a_body_that_is_not_json_where_only_json_is_declared(tmp_path: Path) -> 
     said = "the body is not JSON, though the spec declares only JSON for it"
     assert body_violation(op, 404, "text/plain", "not found") == said
     assert body_violation(op, 404, JSON, "<html>") == said
-    for blank in ("", "   ", "\n\t", "﻿", "﻿ "):  # nothing to judge, not "not JSON"
+    bom = chr(0xFEFF)
+    for blank in ("", "   ", "\n\t", bom, bom + " "):  # nothing to judge, not "not JSON"
         assert body_violation(op, 404, JSON, blank) is None
     # A leading byte order mark is ignored, as RFC 8259 section 8.1 lets a parser do.
-    assert body_violation(op, 404, JSON, "﻿<html>") == said
-    assert body_violation(op, 404, JSON, "﻿{}") == body_violation(op, 404, JSON, "{}")
+    assert body_violation(op, 404, JSON, bom + "<html>") == said
+    assert body_violation(op, 404, JSON, bom + "{}") == body_violation(op, 404, JSON, "{}")
     both = operation(tmp_path, declared(JSON, "text/plain"))
     assert body_violation(both, 404, "text/plain", "not found") is None
     wild = operation(tmp_path, declared("*/*"))
@@ -240,6 +241,83 @@ def test_a_body_nested_past_what_python_parses_is_not_called_invalid(tmp_path: P
     op = operation(tmp_path, declared(JSON))
     deep = "[" * 100_000 + "]" * 100_000
     assert body_violation(op, 404, JSON, deep) is None
+
+
+@pytest.mark.parametrize("kind", [{}, [], [{}], [[]], [{}, "object"]])
+def test_an_unhashable_or_unknown_type_is_not_understood_and_does_not_crash(kind: Any) -> None:
+    assert conforms._types({"type": kind}) is None
+    assert first({"type": kind, "required": ["a"]}, {}) is None
+
+
+def test_a_node_with_a_type_it_does_not_understand_says_nothing_of_its_required() -> None:
+    assert first({"type": "foo", "required": ["a"]}, {}) is None
+    assert first({"required": ["a"]}, {}) == '"a" is missing'  # no type at all: as before
+
+
+def test_items_past_prefix_items_are_not_judged() -> None:
+    schema = {"type": "array", "prefixItems": [{"type": "integer"}], "items": {"type": "string"}}
+    assert first(schema, [1, "a"]) is None
+    assert first(schema, [1, 2]) is None
+    plain = {"type": "array", "items": {"type": "string"}}
+    assert first(plain, ["a", 1]) == '"[]" is not a string'
+
+
+def test_a_required_property_that_may_be_write_only_through_a_keyword_is_not_missing() -> None:
+    password = {"allOf": [{"writeOnly": True, "type": "string"}]}
+    schema = {"required": ["password"], "properties": {"password": password}}
+    assert first(schema, {}) is None
+    assert first({"required": ["p"], "properties": {"p": {"type": "string"}}}, {}) == (
+        '"p" is missing'
+    )
+
+
+@pytest.mark.parametrize(
+    "keyword",
+    [
+        {"if": {}},
+        {"then": {}},
+        {"else": {}},
+        {"contains": {"type": "string"}},
+        {"unevaluatedItems": False},
+        {"unevaluatedProperties": False},
+        {"dependentRequired": {"a": ["b"]}},
+        {"dependentSchemas": {"a": {}}},
+        {"dependencies": {"a": ["b"]}},
+        {"$ref": "#/components/schemas/Loop"},
+        {"$dynamicRef": "#node"},
+    ],
+)
+def test_a_node_with_a_keyword_that_is_not_followed_says_nothing(keyword: Any) -> None:
+    schema = {"type": "object", "required": ["a"], **keyword}
+    assert first(schema, {}) is None
+    assert first({"properties": {"p": {"type": "string", **keyword}}}, {"p": 1}) is None
+
+
+def test_two_media_types_that_may_be_json_are_not_judged_even_if_one_has_no_schema(
+    tmp_path: Path,
+) -> None:
+    both = operation(
+        tmp_path,
+        {
+            "404": {
+                "description": "d",
+                "content": {JSON: {"schema": OBJECT}, "application/problem+json": {}},
+            }
+        },
+    )
+    assert body_violation(both, 404, "application/problem+json", "{}") is None
+    assert body_violation(both, 404, JSON, "{}") is None
+    one = operation(tmp_path, declared(JSON))
+    assert body_violation(one, 404, JSON, "{}") == '"a" is missing'
+    assert json_media_types(one, 500) == []
+    assert json_media_types(one, 404) == [JSON]
+
+
+def test_no_raw_byte_order_mark_is_left_in_the_source() -> None:
+    root = Path(__file__).parents[2]
+    for folder in ("src", "tests"):
+        for path in (root / folder).rglob("*.py"):
+            assert chr(0xFEFF) not in path.read_text(encoding="utf-8"), path
 
 
 def test_an_integer_past_pythons_limit_is_valid_json_and_not_called_invalid(
