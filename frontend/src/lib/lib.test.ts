@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { copyText } from "./clipboard";
 import { formatMs, formatStarted, formatWhen, passRate, timeAgo } from "./format";
-import { groupByCause } from "./causes";
+import { causeTag, causeWords, groupByCause } from "./causes";
 import { chooseTheme, currentTheme, savedTheme } from "./theme";
 import { result, run } from "../test/helpers";
 
@@ -116,6 +116,35 @@ describe("groupByCause", () => {
       result({ test_id: "e", cause: "unprotected" }),
     ]);
     expect(groups.map((g) => g.cause)).toEqual(["unprotected", "service", "schema", null]);
+  });
+});
+
+describe("causeWords", () => {
+  it("keeps the words of a known cause", () => {
+    expect(causeWords("schema").title).toBe("Schema mismatches");
+    expect(causeWords(null).title).toBe("Other failures");
+  });
+
+  it("humanises a cause the UI does not list", () => {
+    expect(causeWords("rate_limited").title).toBe("Rate limited");
+    expect(causeWords("timeout-error").title).toBe("Timeout error");
+  });
+
+  it("is safe for empty, odd and prototype-named strings", () => {
+    expect(causeWords("").title).toBe("Other failures");
+    expect(causeWords("___").title).toBe("Other failures");
+    expect(causeWords("<img src=x onerror=alert(1)>").title).toBe("Img src x onerror alert 1");
+    expect(causeWords("constructor").title).toBe("Constructor");
+    expect(causeWords("__proto__").title).toBe("Proto");
+    expect(causeTag("constructor")).toBe("constructor");
+    expect(causeTag("")).toBe("other");
+    expect(causeTag("rate_limited")).toBe("rate limited");
+    expect(causeTag("schema")).toBe("schema");
+  });
+
+  it("groups an unlisted cause without throwing", () => {
+    const groups = groupByCause([result({ test_id: "a", cause: "brand_new" as never })]);
+    expect(groups[0]?.words.title).toBe("Brand new");
   });
 });
 

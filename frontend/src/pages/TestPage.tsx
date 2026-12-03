@@ -5,7 +5,7 @@ import { CauseTag, StatePill, statusLabel } from "../components/Badges";
 import { CopyButton } from "../components/CopyButton";
 import { ChevronLeft } from "../components/Icons";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
-import { CAUSES } from "../lib/causes";
+import { causeWords } from "../lib/causes";
 import { formatMs, formatStarted, formatWhen, plural } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
 import { runPath } from "./HistoryPage";
@@ -112,7 +112,7 @@ function Details({ result, runLink, runLabel }: { result: TestResult; runLink: s
       <h2>Details</h2>
       <dl>
         {result.operation_id ? <Detail label="Operation">{result.operation_id}</Detail> : null}
-        {result.cause ? <Detail label="Cause">{CAUSES[result.cause].title}</Detail> : null}
+        {result.cause ? <Detail label="Cause">{causeWords(result.cause).title}</Detail> : null}
         {result.cause_status !== null && result.cause_status !== undefined ? (
           <Detail label="Status code">{result.cause_status}</Detail>
         ) : null}
