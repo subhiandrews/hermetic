@@ -22,6 +22,9 @@ export interface RunSummary {
   operations_percent?: number | null;
   /** The same for the spec's documented (operation, status) pairs. */
   responses_percent?: number | null;
+  /** Share of the service's code lines the run executed, 0 to 100, from the report the run was
+   * given; null or absent without one (older runs, no --coverage, an unreadable report). */
+  lines_percent?: number | null;
 }
 
 export interface ServiceSummary {
@@ -140,7 +143,31 @@ export interface SpecCoverage {
   undocumented_omitted?: number;
 }
 
+/** The lines of one source file the run executed, as the service's own report counts them. */
+export interface FileCoverage {
+  path: string;
+  lines_covered: number;
+  lines_total: number;
+}
+
+/** How much of the service's own code ran, read from a report the service wrote. It shows that
+ * code ran, not that a test checked what it did. `error` is why the report could not be read; the
+ * counts are then zero. */
+export interface CodeCoverage {
+  source: string;
+  tool?: string | null;
+  lines_covered: number;
+  lines_total: number;
+  branches_covered?: number | null;
+  branches_total?: number | null;
+  files?: FileCoverage[];
+  files_omitted?: number;
+  error?: string | null;
+}
+
 /** What a run covered, one field per kind; a field is null when the run recorded none of it. */
 export interface RunCoverage {
   spec: SpecCoverage | null;
+  /** Absent from an older server's reply. */
+  code?: CodeCoverage | null;
 }

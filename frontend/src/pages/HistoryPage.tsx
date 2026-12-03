@@ -33,6 +33,7 @@ function RunRow({ run }: { run: RunSummary }) {
       <td className="tabular c-skip">{run.skipped}</td>
       <td className="tabular muted-2">{headlinePercent(run.operations_percent)}</td>
       <td className="tabular muted-2">{headlinePercent(run.responses_percent)}</td>
+      <td className="tabular muted-2">{headlinePercent(run.lines_percent)}</td>
       <td className="action">
         {failing ? "View failures" : "View results"}
         <ChevronRight size={14} />
@@ -92,6 +93,13 @@ export function HistoryPage() {
                 of operations · {headlinePercent(latest.responses_percent)} of documented responses
               </span>
             </section>
+            {typeof latest.lines_percent === "number" ? (
+              <section aria-label="Latest code coverage" className="card tile">
+                <span className="tile-label">Code lines run in latest run</span>
+                <span className="tile-value tabular">{headlinePercent(latest.lines_percent)}</span>
+                <span className="muted small">of the service's lines, from its own report</span>
+              </section>
+            ) : null}
             <Link
               to={runPath(latest, open > 0 ? "failed" : "all")}
               className={`card tile tile-link ${open > 0 ? "tile-fail" : ""}`}
@@ -120,6 +128,7 @@ export function HistoryPage() {
                     <th scope="col">Skipped</th>
                     <th scope="col">Operations covered</th>
                     <th scope="col">Responses covered</th>
+                    <th scope="col">Code lines run</th>
                     <th scope="col">
                       <span className="sr-only">Open</span>
                     </th>

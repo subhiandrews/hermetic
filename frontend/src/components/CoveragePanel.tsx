@@ -1,6 +1,7 @@
 import { useRunCoverage } from "../api/hooks";
 import type { CoverageAxis, SpecCoverage } from "../api/types";
 import { axisPercent } from "../lib/format";
+import { CodeCoverageSection } from "./CodeCoverageSection";
 import { ErrorNote, Loading } from "./Parts";
 
 interface AxisRow {
@@ -84,15 +85,7 @@ function readable(spec: SpecCoverage): boolean {
   );
 }
 
-/** What one run exercised of the spec. Informational: a failed read says so and never touches the
- * results below it. Every value is shown as text. */
-export function CoveragePanel({ service, runId }: { service: string; runId: string }) {
-  const coverage = useRunCoverage(service, runId);
-  if (coverage.isPending) return <Loading what="coverage" />;
-  if (coverage.isError) {
-    return <ErrorNote error={coverage.error} what="the coverage" onRetry={() => void coverage.refetch()} />;
-  }
-  const spec = coverage.data?.spec;
+function SpecSection({ spec }: { spec: SpecCoverage | null | undefined }) {
   if (!spec) {
     return <p className="note">This run recorded no spec coverage (it ran without a spec, or before coverage was recorded).</p>;
   }
@@ -116,5 +109,22 @@ export function CoveragePanel({ service, runId }: { service: string; runId: stri
         label="Answered with a status the spec does not declare"
       />
     </section>
+  );
+}
+
+/** What one run exercised of the spec and of the service's own code. Informational: a failed read
+ * says so and never touches the results below it. Every value is shown as text. */
+export function CoveragePanel({ service, runId }: { service: string; runId: string }) {
+  const coverage = useRunCoverage(service, runId);
+  if (coverage.isPending) return <Loading what="coverage" />;
+  if (coverage.isError) {
+    return <ErrorNote error={coverage.error} what="the coverage" onRetry={() => void coverage.refetch()} />;
+  }
+  const code = coverage.data?.code;
+  return (
+    <>
+      <SpecSection spec={coverage.data?.spec} />
+      {code ? <CodeCoverageSection code={code} /> : null}
+    </>
   );
 }

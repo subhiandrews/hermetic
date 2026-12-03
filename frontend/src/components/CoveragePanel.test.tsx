@@ -82,4 +82,65 @@ describe("the coverage panel of a run", () => {
     renderApp(`/services/petclinic/runs/${RUN}`);
     expect(await screen.findByText("The coverage of this run could not be read.")).toBeInTheDocument();
   });
+
+  it("shows the code coverage of a run as text, with its files and what was left out", async () => {
+    stub(() => ({
+      ...coverage(null),
+      code: {
+        source: "lcov:<b>cov.lcov</b>",
+        tool: "lcov",
+        lines_covered: 8,
+        lines_total: 10,
+        branches_covered: 1,
+        branches_total: 4,
+        files: [{ path: "src/<img src=x onerror=alert(1)>.py", lines_covered: 1, lines_total: 3 }],
+        files_omitted: 2,
+        error: null,
+      },
+    }));
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    const panel = await screen.findByRole("region", { name: "Code coverage" });
+    expect(panel).toHaveTextContent("Lines8 of 1080%");
+    expect(panel).toHaveTextContent("Branches1 of 425%");
+    expect(panel).toHaveTextContent("not that a test checked what it did");
+    expect(within(panel).getByText("lcov:<b>cov.lcov</b>")).toBeInTheDocument();
+    expect(within(panel).getByText("src/<img src=x onerror=alert(1)>.py: 1 of 3 lines")).toBeInTheDocument();
+    expect(within(panel).getByText("and 2 more not listed")).toBeInTheDocument();
+    expect(document.querySelector("img, b")).toBeNull();
+  });
+
+  it("leaves out the branches a report does not have", async () => {
+    stub(() => ({ ...coverage(null), code: { source: "lcov:x", lines_covered: 0, lines_total: 0 } }));
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    const panel = await screen.findByRole("region", { name: "Code coverage" });
+    expect(panel).toHaveTextContent("Lines0 of 0none counted");
+    expect(panel).not.toHaveTextContent("Branches");
+  });
+
+  it("says why a report could not be read", async () => {
+    stub(() => ({ ...coverage(null), code: { source: "lcov:x", lines_covered: 0, lines_total: 0, error: "no lcov report at x" } }));
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    const panel = await screen.findByRole("region", { name: "Code coverage" });
+    expect(panel).toHaveTextContent("no code coverage: no lcov report at x");
+    expect(panel).not.toHaveTextContent("Lines");
+  });
+
+  it("shows no code coverage section for a run without it, or an older server's reply", async () => {
+    stub(() => ({ spec: null }));
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    expect(await screen.findByText(/recorded no spec coverage/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Code coverage" })).toBeNull();
+  });
+
+  it.each([
+    ["counts that are not numbers", { source: "x", lines_covered: "8", lines_total: 10 }],
+    ["a branch count without its total", { source: "x", lines_covered: 1, lines_total: 2, branches_covered: 1 }],
+    ["a file without a count", { source: "x", lines_covered: 1, lines_total: 2, files: [{ path: "a" }] }],
+    ["an error that is not text", { source: "x", lines_covered: 1, lines_total: 2, error: 5 }],
+  ])("reads a code coverage with %s as unreadable", async (_name, code) => {
+    stub(() => ({ ...coverage(null), code }));
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    expect(await screen.findByText("The code coverage of this run could not be read.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Code coverage" })).toBeNull();
+  });
 });
