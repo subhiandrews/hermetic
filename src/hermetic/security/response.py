@@ -69,7 +69,7 @@ class _Found:
     unlisted: dict[str, None] = field(default_factory=dict)
 
 
-def _shown(path: str, name: str) -> str:
+def shown(path: str, name: str) -> str:
     """`path` extended by `name`, which is hidden unless it looks like an identifier."""
     safe = name if _NAME.fullmatch(name) else HIDDEN_NAME
     return f"{path}.{safe}" if path else safe
@@ -254,7 +254,7 @@ class _Walk:
             declared = _child(schema, name)
             if declared is not None:
                 self._left -= 1  # looking a field up is work too, whatever its value is
-                where = _shown(path, name)
+                where = shown(path, name)
                 if inner is not None and _write_only(declared):
                     self._note(self._found.write_only, where)
                 self.value(inner, declared, where, depth + 1)
@@ -263,9 +263,9 @@ class _Walk:
                     values = maps[0] if len(maps) == 1 else {"anyOf": maps}
                     self.value(inner, values, f"{path}.*" if path else "*", depth + 1)
             elif rule is _Rule.CLOSED:
-                self._note(self._found.refused, _shown(path, name))
+                self._note(self._found.refused, shown(path, name))
             elif rule is _Rule.LISTED:
-                self._note(self._found.unlisted, _shown(path, name))
+                self._note(self._found.unlisted, shown(path, name))
 
     def _note(self, into: dict[str, None], where: str) -> None:
         line = f"{where} (status {self._status})"
@@ -273,7 +273,7 @@ class _Walk:
             into[line] = None
 
 
-def _is_json(media_type: str) -> bool:
+def is_json(media_type: str) -> bool:
     kind = media_type.split(";")[0].strip().lower()
     return kind == "application/json" or kind.endswith("+json")
 
@@ -294,24 +294,30 @@ def _why_not_json(error: ValueError | RecursionError) -> str:
 
 def _may_be_json(media_type: str) -> bool:
     """A declared media type that a JSON reply can fall under, a wildcard included."""
-    return _is_json(media_type) or media_type.split(";")[0].strip() in ("*/*", "application/*")
+    return is_json(media_type) or media_type.split(";")[0].strip() in ("*/*", "application/*")
 
 
-def _json_schemas(operation: Operation, status: int) -> list[dict[str, Any]]:
+def json_media_types(operation: Operation, status: int) -> list[str]:
+    """The media types the spec declares for `status` that a JSON reply can fall under, with or
+    without a schema."""
     declared = declared_response(operation, status)
     if declared is None:
         return []
-    return [
-        schema
-        for media_type, schema in declared.content.items()
-        if _may_be_json(media_type) and isinstance(schema, dict) and schema
-    ]
+    return [media_type for media_type in declared.content if _may_be_json(media_type)]
 
 
-def _only_json(operation: Operation, status: int) -> bool:
+def json_schemas(operation: Operation, status: int) -> list[dict[str, Any]]:
+    declared = declared_response(operation, status)
+    if declared is None:
+        return []
+    schemas = (declared.content[media_type] for media_type in json_media_types(operation, status))
+    return [schema for schema in schemas if isinstance(schema, dict) and schema]
+
+
+def only_json(operation: Operation, status: int) -> bool:
     """Whether every media type the spec declares for `status` is JSON (wildcards are not)."""
     declared = declared_response(operation, status)
-    return declared is not None and all(_is_json(kind) for kind in declared.content)
+    return declared is not None and all(is_json(kind) for kind in declared.content)
 
 
 class ResponseCheck:
@@ -334,7 +340,7 @@ class ResponseCheck:
         operation = self.operation_for(method, path)
         if operation is None or method.upper() == "HEAD":
             return None
-        return operation if _json_schemas(operation, status) else None
+        return operation if json_schemas(operation, status) else None
 
     def register(self, operation: Operation) -> None:
         """Note that `operation` had a response whose body is still to be observed.
@@ -369,8 +375,8 @@ class ResponseCheck:
         """
         value: Any = None
         empty = body is not None and not body.strip()
-        untyped = not content_type.strip() and _only_json(operation, status)
-        readable = body is not None and not empty and (untyped or _is_json(content_type))
+        untyped = not content_type.strip() and only_json(operation, status)
+        readable = body is not None and not empty and (untyped or is_json(content_type))
         invalid: str | None = None
         if body is not None and readable:
             try:
@@ -390,7 +396,7 @@ class ResponseCheck:
                 found.checked += 1
                 if untyped:
                     found.untyped[status] = None
-                schemas = _json_schemas(operation, status)
+                schemas = json_schemas(operation, status)
                 schema = schemas[0] if len(schemas) == 1 else {"anyOf": schemas}
                 _Walk(found, status).value(value, schema, "")
             else:
