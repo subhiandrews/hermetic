@@ -28,6 +28,10 @@ export function applyTheme(theme: Theme | null): void {
 }
 
 export function chooseTheme(theme: Theme): void {
-  storage()?.setItem(KEY, theme);
+  try {
+    storage()?.setItem(KEY, theme);
+  } catch {
+    // Storage refuses writes (quota, private mode): the choice still applies for this page.
+  }
   applyTheme(theme);
 }

@@ -71,7 +71,7 @@ export function isFailing(run: RunSummary): boolean {
  */
 export function passRate(run: RunSummary): number | null {
   const all = total(run);
-  return all === 0 ? null : Math.floor((run.passed / all) * 100);
+  return all === 0 ? null : Math.floor((run.passed * 100) / all);
 }
 
 export function plural(count: number, word: string): string {

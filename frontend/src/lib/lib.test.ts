@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { copyText } from "./clipboard";
 import { formatMs, formatStarted, formatWhen, passRate, timeAgo } from "./format";
 import { groupByCause } from "./causes";
-import { currentTheme, savedTheme } from "./theme";
+import { chooseTheme, currentTheme, savedTheme } from "./theme";
 import { result, run } from "../test/helpers";
 
 describe("copyText", () => {
@@ -75,6 +75,8 @@ describe("format", () => {
   it("rounds a pass rate down", () => {
     expect(passRate(run({ passed: 1999, failed: 1, errors: 0, skipped: 0 }))).toBe(99);
     expect(passRate(run({ passed: 0, failed: 0, errors: 0, skipped: 0 }))).toBeNull();
+    expect(passRate(run({ passed: 29, failed: 71, errors: 0, skipped: 0 }))).toBe(29);
+    expect(passRate(run({ passed: 57, failed: 43, errors: 0, skipped: 0 }))).toBe(57);
   });
 });
 
@@ -106,5 +108,15 @@ describe("theme", () => {
       throw new Error("blocked");
     });
     expect(savedTheme()).toBeNull();
+  });
+
+  it("still applies a theme when storage refuses the write", () => {
+    vi.restoreAllMocks();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    expect(() => chooseTheme("dark")).not.toThrow();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    vi.restoreAllMocks();
   });
 });
