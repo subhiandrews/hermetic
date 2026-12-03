@@ -79,7 +79,8 @@ class CodeCoverage(_Frozen):
     service wrote (see `coverage/sources.py`).
 
     It shows that code ran, not that anything checked what it did. When the source failed,
-    `error` says why and the counts are zero: the run is still recorded.
+    `error` says why and the counts are zero, with no branches or files (`bounded` makes it so):
+    the run is still recorded.
     """
 
     source: str  # `KIND:WHERE`, as the run was told to read it

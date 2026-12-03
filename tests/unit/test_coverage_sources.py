@@ -253,5 +253,6 @@ def test_the_runs_credentials_are_masked_in_every_text_of_a_result() -> None:
     )
     kept = bounded("x", got, {secret})
     assert secret not in kept.model_dump_json()
-    failed_result = bounded("x", CodeCoverage(source="x", tool=secret, error=f"bad {secret}"), {secret})
+    bad = CodeCoverage(source="x", tool=secret, error=f"bad {secret}")
+    failed_result = bounded("x", bad, {secret})
     assert secret not in failed_result.model_dump_json()
