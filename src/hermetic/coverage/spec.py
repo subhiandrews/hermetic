@@ -7,6 +7,7 @@ count, and an item counts as covered only when a recorded request shows it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -107,10 +108,9 @@ def _cookie_names(headers: dict[str, str]) -> set[str]:
     for name, value in headers.items():
         if name.lower() == "cookie":
             jar: SimpleCookie = SimpleCookie()
-            try:
+            # a name the standard library refuses is skipped; the pairs before it still count
+            with contextlib.suppress(CookieError):
                 jar.load(value)
-            except CookieError:
-                continue  # a name the standard library refuses: skipped, not raised
             names |= set(jar)
     return names
 

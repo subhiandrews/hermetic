@@ -297,6 +297,7 @@ def test_properties_ignore_what_is_not_a_schema_object() -> None:
 
 
 def test_a_cookie_the_standard_library_refuses_is_skipped(tmp_path: Path) -> None:
-    results = _run(_ex("GET", f"{BASE}/pets", headers={"Cookie": "a(b=1"}))
+    results = _run(_ex("GET", f"{BASE}/pets", headers={"Cookie": "sid=1; a(b=1"}))
     coverage = spec_coverage(_model(tmp_path), results, BASE)
     assert coverage.operations.covered == 1
+    assert coverage.parameters_by_location["cookie"].uncovered == ["GET /pets cookie lang"]

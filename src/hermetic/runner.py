@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -34,13 +35,17 @@ def new_run_id(now: datetime) -> str:
     return f"{now.astimezone(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
 
 
+_logger = logging.getLogger(__name__)
+
+
 def _coverage_or_none(
     model: ServiceModel, results: list[TestResult], target: str
 ) -> SpecCoverage | None:
     """Spec coverage is informational: if it cannot be worked out, the run is still recorded."""
     try:
         return spec_coverage(model, results, target)
-    except Exception:
+    except Exception:  # informational: the run is still recorded
+        _logger.warning("spec coverage could not be worked out", exc_info=True)
         return None
 
 
