@@ -689,3 +689,34 @@ def test_a_run_with_a_mock_lets_a_test_switch_it(
     assert result.exit_code == 0, result.output
     assert mock_admin.paths("PUT") == ["/__admin/scenarios/getcart-1/state"]
     assert mock_admin.paths("POST") == ["/__admin/scenarios/reset"] * 2  # the start, then the test
+
+
+def test_a_failure_working_out_spec_coverage_does_not_lose_the_run(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("hermetic.runner.spec_coverage", broken)
+    spec = tmp_path / "spec.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "openapi": "3.0.3",
+                "info": {"title": "svc", "version": "1"},
+                "paths": {"/ok": {"get": {"responses": {"200": {"description": "ok"}}}}},
+            }
+        )
+    )
+    history = tmp_path / "h"
+    result = runner.invoke(
+        app,
+        [
+            "run", str(write_suite(tmp_path, "== 200")), "--target", server, "--service", "svc",
+            "--spec", str(spec), "--no-auth", "--history-dir", str(history),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    store = FileRunStore(history)
+    (summary,) = store.list()
+    assert store.get("svc", summary.run_id).spec_coverage is None

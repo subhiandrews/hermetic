@@ -294,3 +294,9 @@ def test_properties_ignore_what_is_not_a_schema_object() -> None:
     assert list(_properties({"allOf": [True, {"properties": {"a": {}}}], "properties": []})) == [
         "a"
     ]
+
+
+def test_a_cookie_the_standard_library_refuses_is_skipped(tmp_path: Path) -> None:
+    results = _run(_ex("GET", f"{BASE}/pets", headers={"Cookie": "a(b=1"}))
+    coverage = spec_coverage(_model(tmp_path), results, BASE)
+    assert coverage.operations.covered == 1
