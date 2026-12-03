@@ -228,6 +228,47 @@ def test_a_jacoco_report_without_totals_adds_its_files_up(tmp_path: Path) -> Non
     assert code.branches_covered is None
 
 
+def test_a_jacoco_report_reads_packages_under_groups_at_any_depth(tmp_path: Path) -> None:
+    file = '<sourcefile name="{}.java"><counter type="LINE" missed="1" covered="{}"/></sourcefile>'
+    xml = (
+        '<report name="all"><group name="a"><package name="p">' + file.format("A", 1)
+        + '</package><group name="b"><package name="q">' + file.format("B", 2)
+        + "</package></group></group>"
+        '<package name="r">' + file.format("C", 3) + "</package></report>"
+    )  # fmt: skip
+    code = read(JacocoReport, tmp_path, xml)
+    assert sorted((f.path, f.lines_covered, f.lines_total) for f in code.files) == [
+        ("p/A.java", 1, 2),
+        ("q/B.java", 2, 3),
+        ("r/C.java", 3, 4),
+    ]
+    assert (code.lines_covered, code.lines_total) == (6, 9)  # no totals of its own: added up
+
+
+def test_a_jacoco_group_with_its_own_counters_does_not_replace_the_reports(
+    tmp_path: Path,
+) -> None:
+    xml = (
+        '<report><group name="g"><package name="p"><sourcefile name="A.java">'
+        '<counter type="LINE" missed="1" covered="1"/></sourcefile></package>'
+        '<counter type="LINE" missed="1" covered="1"/></group>'
+        '<counter type="LINE" missed="5" covered="5"/></report>'
+    )
+    code = read(JacocoReport, tmp_path, xml)
+    assert (code.lines_covered, code.lines_total) == (5, 10)  # the report's, not the group's
+    assert [f.path for f in code.files] == ["p/A.java"]
+
+
+def test_a_jacoco_report_whose_groups_hold_no_line_counter_is_refused(tmp_path: Path) -> None:
+    refused(
+        JacocoReport,
+        tmp_path,
+        '<report><group name="g"><package name="p"><sourcefile name="A.java"/></package>'
+        "</group></report>",
+        "no line counter",
+    )
+
+
 def test_a_jacoco_report_with_no_line_counter_is_refused(tmp_path: Path) -> None:
     refused(JacocoReport, tmp_path, "<report/>", "no line counter")
     refused(JacocoReport, tmp_path, "<coverage/>", "does not start with <report>")
@@ -421,7 +462,8 @@ def test_a_report_that_fails_while_being_read_says_why(
         LcovReport(str(path)).collect()
 
 
-def test_a_symbolic_link_is_never_followed(tmp_path: Path) -> None:
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="needs O_NOFOLLOW")
+def test_a_symbolic_link_is_not_followed_as_the_last_part_of_the_path(tmp_path: Path) -> None:
     secret = tmp_path / "host.lcov"
     secret.write_text(LCOV)
     link = tmp_path / "r.lcov"
@@ -447,6 +489,7 @@ def test_a_named_pipe_is_refused_without_waiting_for_a_writer(tmp_path: Path) ->
         source.collect()
 
 
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="needs O_NOFOLLOW")
 def test_a_report_swapped_for_a_link_after_begin_is_not_read(tmp_path: Path) -> None:
     path = tmp_path / "r.lcov"
     path.write_text(LCOV)

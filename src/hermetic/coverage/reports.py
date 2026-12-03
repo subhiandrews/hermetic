@@ -84,12 +84,14 @@ class ReportFile:
     def _read(self) -> bytes:
         """The report's bytes, from one descriptor that is checked and read.
 
-        Opened once, without following a link and without blocking (a FIFO would otherwise hang
-        the open), and every check is made on that descriptor, so nothing swapped in after the
-        check can be what is read.
+        Opened once, without blocking (a FIFO would otherwise hang the open) and refusing a link
+        as the last component of the path (`O_NOFOLLOW`; a symlinked parent directory is still
+        followed), and every check is made on that descriptor, so a file swapped in at the path
+        after the open cannot be what is read.
         """
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
-            fd = os.open(self._path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = os.open(self._path, flags)
         except FileNotFoundError:
             raise CoverageSourceError(
                 f"no {self.tool} report at {self._where}: the service must write it before the "
@@ -108,12 +110,15 @@ class ReportFile:
                     f"the report at {self._where} was not written during the run: it is the one "
                     "that was there before it began"
                 )
-            data = b""
-            while len(data) <= MAX_REPORT_BYTES:
-                chunk = os.read(fd, min(1 << 20, MAX_REPORT_BYTES + 1 - len(data)))
+            chunks: list[bytes] = []
+            size = 0
+            while size <= MAX_REPORT_BYTES:
+                chunk = os.read(fd, min(1 << 20, MAX_REPORT_BYTES + 1 - size))
                 if not chunk:
                     break
-                data += chunk
+                chunks.append(chunk)
+                size += len(chunk)
+            data = b"".join(chunks)
         except OSError as exc:
             raise CoverageSourceError(f"cannot read {self._where}: {exc.strerror}") from None
         finally:
@@ -303,7 +308,7 @@ class JacocoReport(ReportFile):
         if root.tag != "report":
             raise CoverageSourceError("the jacoco report does not start with <report>")
         rows: list[FileCoverage] = []
-        for package in root.findall("package"):
+        for package in root.iter("package"):  # a <group> (nested or not) wraps packages
             for source in package.findall("sourcefile"):
                 counted = self._counter(source, "LINE")
                 if counted is not None:
