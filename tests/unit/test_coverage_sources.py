@@ -177,6 +177,10 @@ def test_a_failure_is_recorded_escaped_and_short() -> None:
     assert failed("lcov:x", "").error == "no reason given"
 
 
+def test_a_returned_error_that_says_nothing_records_the_same_reason() -> None:
+    assert bounded("lcov:x", CodeCoverage(source="y", error=""), set()).error == "no reason given"
+
+
 def test_the_run_names_the_source_and_bounds_what_it_returned() -> None:
     files = [
         FileCoverage(path=f"f{i}.py" + "n" * 300, lines_covered=i % 5, lines_total=5)

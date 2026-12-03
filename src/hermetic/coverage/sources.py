@@ -119,7 +119,8 @@ def bounded(label: str, got: object, secrets: MaskWith) -> CodeCoverage:
 
     tool = clean(got.tool, MAX_TOOL_CHARS) if got.tool is not None else None
     if got.error is not None:
-        return CodeCoverage(source=label, tool=tool, error=said(mask_prose(got.error, secrets)))
+        reason = said(mask_prose(got.error, secrets)) or "no reason given"
+        return CodeCoverage(source=label, tool=tool, error=reason)
     files = sorted(got.files, key=lambda f: (f.lines_covered - f.lines_total, f.path))
     kept = [
         FileCoverage(

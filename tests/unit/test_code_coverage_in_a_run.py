@@ -16,9 +16,9 @@ from hermetic.coverage.models import CodeCoverage, FileCoverage
 from hermetic.coverage.reports import BUILTIN_COVERAGE_SOURCES
 from hermetic.execute.auth import Auth, Login
 from hermetic.history import FileRunStore, RunRecord
-from hermetic.runner import run_suite
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import render_markdown
+from hermetic.runner import run_suite
 from tests.conftest import GOOD_CLIENT, GOOD_SECRET
 from tests.factories import make_record
 
