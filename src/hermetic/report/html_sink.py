@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
+from hermetic.coverage.models import SpecCoverage
 from hermetic.history.models import (
     FIRST_CAUSE,
     Exchange,
@@ -15,14 +16,17 @@ from hermetic.history.models import (
 )
 from hermetic.report.auth_notice import auth_notice
 from hermetic.report.markdown import (
+    axis_line,
     cause_line,
     cause_tests,
     counted,
+    coverage_axes,
     heading_status,
     marked,
     outage_summary,
     outages_heading,
     single_request,
+    uncovered_note,
 )
 from hermetic.report.sinks import SinkContext
 
@@ -44,6 +48,22 @@ def _exchange(exchange: Exchange) -> str:
         f"{escape(who)}</p>"
         f"<pre>{escape(body)}</pre>"
     )
+
+
+def _spec_coverage(coverage: SpecCoverage) -> str:
+    axes = coverage_axes(coverage)
+    items = "".join(f"<li>{escape(axis_line(label, axis))}</li>" for label, axis in axes)
+    parts = [f"<h2>Spec coverage</h2><ul>{items}</ul>"]
+    for label, axis in axes:
+        if axis.uncovered:
+            parts.append(
+                f"<p>Not covered, {escape(label.lower())}: {escape(uncovered_note(axis))}</p>"
+            )
+    if coverage.undocumented:
+        more = coverage.undocumented_omitted
+        names = ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
+        parts.append(f"<p>Answered with a status the spec does not declare: {escape(names)}</p>")
+    return "".join(parts)
 
 
 def _outage(outage: Outage) -> str:
@@ -114,6 +134,8 @@ def render_html(record: RunRecord) -> str:
     notice = auth_notice(record)
     if notice:
         parts.append(f"<p><strong>Auth:</strong> {escape(notice)}</p>")
+    if record.spec_coverage:
+        parts.append(_spec_coverage(record.spec_coverage))
     if record.cause_groups:
         items = "".join(
             ("<li class='security'>" if group.cause == FIRST_CAUSE else "<li>")
