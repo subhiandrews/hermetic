@@ -17,6 +17,9 @@ FROM nginxinc/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe2927956
 ENV BACKEND_URL=http://backend:8000 \
     DNS_RESOLVER=127.0.0.11
 COPY --chmod=644 nginx/security-headers.conf /etc/nginx/security-headers.conf
-COPY --chmod=644 nginx/default.conf.template /etc/nginx/templates/default.conf.template
+# 755, not 644: newer BuildKit applies --chmod to the /etc/nginx/templates directory it creates,
+# and without the search bit the entrypoint cannot read the template (the stock config then
+# serves, and /healthz is a 404).
+COPY --chmod=755 nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080
