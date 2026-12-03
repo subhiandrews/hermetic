@@ -68,10 +68,20 @@ def row(record: RunRecord, result: TestResult) -> list[str]:
     ]
 
 
-def write_sheet(records: Sequence[RunRecord], count: int, seed: int, out: Path) -> int:
+def write_sheet(
+    records: Sequence[RunRecord], count: int, seed: int, out: Path, force: bool = False
+) -> int:
+    """Write the sheet to `out`. A file already there may hold hand-made labels, so it is not
+    replaced unless `force`."""
     rows = [row(rec, res) for rec in records for res in sample(rec, count, seed)]
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("w", encoding="utf-8", newline="") as handle:
+    try:
+        handle = out.open("w" if force else "x", encoding="utf-8", newline="")
+    except FileExistsError as exc:
+        raise EvalError(
+            f"{printable(str(out))} exists and may hold labels; use --force to replace it"
+        ) from exc
+    with handle:
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(COLUMNS)
         writer.writerows(rows)
@@ -88,13 +98,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--per-service", type=int, default=DEFAULT_PER_SERVICE)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--force", action="store_true", help="replace an existing sheet")
     args = parser.parse_args(argv)
     try:
         if args.per_service < 0:
             raise EvalError("--per-service must not be negative")
         with open_history(args.history_dir) as store:
             records = select_records(store, args.service, args.run_id)
-        written = write_sheet(records, args.per_service, args.seed, args.out)
+        written = write_sheet(records, args.per_service, args.seed, args.out, args.force)
     except (EvalError, OSError) as exc:
         print(f"error: {printable(str(exc))}", file=sys.stderr)
         return 2

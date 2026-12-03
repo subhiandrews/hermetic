@@ -47,7 +47,8 @@ uv run python -m eval.sample_failures --history-dir ~/hermetic-test-petstore/run
 uv run python -m eval.precision eval/results/failures.csv
 ```
 
-`sample_failures` writes up to 30 failed or errored tests per service (`--per-service`), chosen
+`sample_failures` refuses to overwrite an existing sheet (it may hold your labels); pass
+`--force` to replace it. It writes up to 30 failed or errored tests per service (`--per-service`), chosen
 by `--seed` from the latest run, with the cause and the repro curl. Precision is the share of
 labelled rows that are `real-bug`, per service and per cause; empty labels are counted as not yet
 labelled, and any other label is an error. What a run recorded is already masked when it is

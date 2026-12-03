@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from eval import phase0
 from eval.common import EvalError, md_cell
 from eval.tests.builders import record, result, standard_results
+from hermetic.coverage.spec import spec_coverage
 from hermetic.history import TestResult
 from hermetic.ingest import ingest
 
@@ -250,3 +252,43 @@ def test_markdown_escapes_recorded_test_names() -> None:
     div = [{"id": "d", "service": "pets", "description": "d", "matchers": [{"cause": "service"}]}]
     text = phase0.render_markdown([phase0.build_report(rec, None, None, div)])
     assert "test_a\\|b" in text
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_an_empty_matcher_value_is_an_error(tmp_path: Path, value: str) -> None:
+    row = {"id": "a", "service": "s", "description": "d", "matchers": [{"test": value}]}
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps({"divergences": [row]}), encoding="utf-8")
+    with pytest.raises(EvalError, match="must not be empty"):
+        phase0.load_divergences(path)
+
+
+def test_cause_unlabelled_matches_a_failure_with_no_cause() -> None:
+    rows = [result("test_a", "failed"), result("test_b", "failed", cause="service")]
+    div = [
+        {"id": "d", "service": "pets", "description": "d", "matchers": [{"cause": "unlabelled"}]}
+    ]
+    hits = phase0.divergence_hits(div, "pets", _results(rows))
+    assert [t["test_id"] for t in hits[0]["tests"]] == ["tests/test_pets.py::test_a"]
+
+
+def test_a_failed_passing_split_is_reported(
+    spec_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = spec_coverage
+    calls: list[int] = []
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) > 1:  # the first call is the whole run, the second the passing tests
+            raise ValueError("boom")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("eval.phase0.spec_coverage", flaky)
+    rec = record(results=standard_results())
+    out = phase0.recall(rec, ingest(spec_file))
+    assert out["responses"]["seen_by_passing_tests"] is None
+    assert out["responses"]["error"] == "ValueError: boom"
+    calls.clear()
+    report = phase0.build_report(rec, ingest(spec_file), None, [])
+    assert "error: ValueError: boom" in phase0.render_markdown([report])

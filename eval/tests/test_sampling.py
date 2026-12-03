@@ -146,3 +146,16 @@ def test_sample_then_precision_round_trip(big_history: Path, tmp_path: Path) -> 
             writer.writerow({**row, "label": "real-bug" if index % 2 else "bad-test"})
     figures = precision.precision(precision.read_rows([labelled]))
     assert figures["overall"]["labelled"] == len(rows) == 32
+
+
+def test_an_existing_sheet_is_not_overwritten_without_force(
+    big_history: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "f.csv"
+    out.write_text("my labels", encoding="utf-8")
+    args = ["--history-dir", str(big_history), "--out", str(out)]
+    assert sample_failures.main(args) == 2
+    assert "--force" in capsys.readouterr().err
+    assert out.read_text(encoding="utf-8") == "my labels"
+    assert sample_failures.main([*args, "--force"]) == 0
+    assert out.read_text(encoding="utf-8").startswith("service,")

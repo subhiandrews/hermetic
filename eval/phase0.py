@@ -93,6 +93,8 @@ def _divergence_problem(row: object, seen: set[str]) -> str | None:
             want = int if key == "status" else str
             if not isinstance(value, want) or isinstance(value, bool):
                 return f"{name}: matcher key {key!r} must be a {want.__name__}"
+            if isinstance(value, str) and not value.strip():
+                return f"{name}: matcher key {key!r} must not be empty (it would match every test)"
     return None
 
 
@@ -110,7 +112,7 @@ def _matches_key(key: str, value: Any, result: TestResult) -> bool:
     if key == "operation":
         return _contains(result.operation_id, value) or _contains(result.cause_operation, value)
     if key == "cause":
-        return bool(result.cause == value)
+        return bool((result.cause or UNLABELLED) == value)
     if key == "status":
         return bool(result.cause_status == value)
     return _contains(result.message, value)  # "message": the loader allows no other key
@@ -204,7 +206,8 @@ def _responses(record: RunRecord, model: ServiceModel | None, coverage: SpecCove
         passing = [r for r in record.results if r.status == "passed"]
         try:
             by_passing = spec_coverage(model, passing, record.target).responses.covered
-        except Exception:  # informational: leave the split out
+        except Exception as exc:  # informational: say why the split is missing
+            info["error"] = f"{type(exc).__name__}: {exc}"
             return info
         info["seen_by_passing_tests"] = min(by_passing, seen)
         info["seen_only_by_other_tests"] = max(seen - by_passing, 0)
@@ -352,6 +355,8 @@ def render_markdown(reports: Sequence[Json]) -> str:
             undocumented = str(responses["undocumented_seen"])
             if responses["seen_by_passing_tests"] is not None:
                 passing = f"{responses['seen_by_passing_tests']}/{responses['documented']}"
+            elif "error" in responses:
+                passing = f"error: {responses['error']}"
         source = r["recall"]["source"]
         if r["recall"]["spec_matches_run"] is False:
             source += " (spec differs from the run's)"
