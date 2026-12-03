@@ -1,0 +1,285 @@
+"""SQL RunStore: PostgreSQL first, any database SQLAlchemy supports in principle (SQLite in tests).
+
+The store never creates or changes tables: `hermetic db upgrade` does, from the migrations next
+to this file. A store pointed at a database that was not initialised says so.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, cast
+
+from pydantic import ValidationError
+from sqlalchemy import Engine, Select, create_engine, delete, func, select
+from sqlalchemy.exc import ArgumentError, IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.pool import StaticPool
+
+from hermetic.history.models import (
+    RECENT_RUNS,
+    RunRecord,
+    RunSummary,
+    ServiceSummary,
+    summarize,
+)
+from hermetic.history.sql_models import PayloadRow, RunRow, ServiceRow, TestResultRow
+from hermetic.history.store import RunNotFoundError, RunStoreError, is_valid_run_id
+from hermetic.service import is_valid_service
+
+Summaries = list[RunSummary]  # aliases: `list` is shadowed by the method inside the class
+Services = list[ServiceSummary]
+
+_HINT = "is the database initialised? run `hermetic db upgrade`"
+_RUN_COLUMNS = (
+    "schema_version",
+    "run_id",
+    "started_at",
+    "finished_at",
+    "target",
+    "spec_hash",
+    "service_version",
+    "doc_hashes",
+    "prompt_version",
+    "tool_version",
+    "changes",
+    "auth",
+    "unauthenticated",
+    "generation",
+    "outages",
+    "cause_groups",
+    "cause_groups_omitted",
+)
+_RESULT_COLUMNS = (
+    "test_id",
+    "operation_id",
+    "status",
+    "duration_ms",
+    "message",
+    "cause",
+    "cause_detail",
+    "cause_operation",
+    "cause_status",
+    "cause_signature",
+    "trace_id",
+    "started_at",
+    "finished_at",
+)
+_PAYLOAD_COLUMNS = ("exchanges", "logs", "curl", "warnings")
+
+
+def sqlalchemy_url(location: str) -> str:
+    """`location` as SQLAlchemy names it: a plain `postgresql://` URL means the psycopg 3 driver
+    this package installs, not SQLAlchemy's default of psycopg2."""
+    lowered = location.lower()
+    for prefix in ("postgresql://", "postgres://"):
+        if lowered.startswith(prefix):
+            return "postgresql+psycopg://" + location[len(prefix) :]
+    return location
+
+
+def is_database_url(location: str) -> bool:
+    """Whether `location` names a database (as opposed to a directory or a server)."""
+    return location.lower().startswith(("postgresql://", "postgres://", "postgresql+", "sqlite:"))
+
+
+def make_engine(location: str) -> Engine:
+    """The engine for a database URL. A failure never quotes the URL: it carries a password."""
+    try:
+        url = sqlalchemy_url(location)
+        if url.lower().startswith("sqlite") and url.rstrip("/").lower() in ("sqlite:", "sqlite"):
+            # In memory: one connection shared by every thread, or each would see its own database.
+            return create_engine(
+                "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+            )
+        return create_engine(url, pool_pre_ping=True)
+    except (ArgumentError, ImportError) as exc:
+        raise RunStoreError(f"invalid database URL ({type(exc).__name__})") from None
+
+
+@contextmanager
+def _database(action: str) -> Iterator[None]:
+    """Turn a database failure into a RunStoreError. Its text is left out: SQLAlchemy quotes the
+    statement and its parameters, which are run data."""
+    try:
+        yield
+    except SQLAlchemyError as exc:
+        raise RunStoreError(f"cannot {action} ({type(exc).__name__}): {_HINT}") from None
+
+
+def _scrub(value: Any) -> Any:
+    """`value` without NUL characters, which PostgreSQL cannot store in text or JSON. A response
+    body that held one is kept, with U+FFFD in its place, rather than the run being lost."""
+    if isinstance(value, str):
+        return value.replace("\x00", "�")
+    if isinstance(value, dict):
+        return {_scrub(key): _scrub(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    return value
+
+
+def _summary(row: Any) -> RunSummary:
+    return RunSummary(
+        service=row.name,
+        run_id=row.run_id,
+        started_at=row.started_at,
+        target=row.target,
+        spec_hash=row.spec_hash,
+        service_version=row.service_version,
+        passed=row.passed,
+        failed=row.failed,
+        errors=row.errors,
+        skipped=row.skipped,
+        added=row.added,
+        modified=row.modified,
+        dropped=row.dropped,
+    )
+
+
+def _summaries() -> Select[Any]:
+    """The summary columns of every run with its service, newest first. Nothing large."""
+    return cast(
+        "Select[Any]",
+        select(
+            ServiceRow.name,
+            RunRow.run_id,
+            RunRow.started_at,
+            RunRow.target,
+            RunRow.spec_hash,
+            RunRow.service_version,
+            RunRow.passed,
+            RunRow.failed,
+            RunRow.errors,
+            RunRow.skipped,
+            RunRow.added,
+            RunRow.modified,
+            RunRow.dropped,
+        )
+        .join(ServiceRow, ServiceRow.id == RunRow.service_id)
+        .order_by(RunRow.started_at.desc(), RunRow.run_id.desc()),
+    )
+
+
+class SqlRunStore:
+    def __init__(self, location: str) -> None:
+        self._engine = make_engine(location)
+
+    def save(self, record: RunRecord) -> None:
+        if not is_valid_run_id(record.run_id):
+            raise RunStoreError(f"invalid run id: {record.run_id!r}")
+        data = _scrub(record.model_dump(mode="json"))
+        summary = summarize(record)
+        with (
+            _database(f"write run {record.run_id}"),
+            Session(self._engine) as session,
+            session.begin(),
+        ):
+            service_id = self._ensure_service(session, record.service)
+            self._delete_run(session, service_id, record.run_id)
+            run = RunRow(
+                service_id=service_id,
+                status="failed" if summary.failed or summary.errors else "passed",
+                passed=summary.passed,
+                failed=summary.failed,
+                errors=summary.errors,
+                skipped=summary.skipped,
+                added=summary.added,
+                modified=summary.modified,
+                dropped=summary.dropped,
+                **{name: data[name] for name in _RUN_COLUMNS},
+            )
+            run.results = [
+                TestResultRow(
+                    position=position,
+                    payload=PayloadRow(**{name: result[name] for name in _PAYLOAD_COLUMNS}),
+                    **{name: result[name] for name in _RESULT_COLUMNS},
+                )
+                for position, result in enumerate(data["results"])
+            ]
+            session.add(run)
+
+    def get(self, service: str, run_id: str) -> RunRecord:
+        if not is_valid_service(service) or not is_valid_run_id(run_id):
+            raise RunNotFoundError(f"no run {run_id!r} for service {service!r}")
+        with _database(f"read run {run_id}"), Session(self._engine) as session:
+            run = session.scalars(
+                select(RunRow)
+                .join(ServiceRow, ServiceRow.id == RunRow.service_id)
+                .where(ServiceRow.name == service, RunRow.run_id == run_id)
+                .options(selectinload(RunRow.results).joinedload(TestResultRow.payload))
+            ).one_or_none()
+            if run is None:
+                raise RunNotFoundError(f"no run {run_id!r} for service {service!r}")
+            data: dict[str, Any] = {name: getattr(run, name) for name in _RUN_COLUMNS}
+            data["service"] = service
+            data["results"] = [
+                {
+                    **{name: getattr(row, name) for name in _RESULT_COLUMNS},
+                    **{name: getattr(row.payload, name) for name in _PAYLOAD_COLUMNS},
+                }
+                for row in run.results
+            ]
+        try:
+            return RunRecord.model_validate(data)
+        except ValidationError:  # its text quotes the data
+            raise RunStoreError(f"run {run_id} is corrupt") from None
+
+    def list(self, service: str | None = None) -> Summaries:
+        if service is not None and not is_valid_service(service):
+            return []
+        query = _summaries()
+        if service is not None:
+            query = query.where(ServiceRow.name == service)
+        with _database("list runs"), Session(self._engine) as session:
+            return [_summary(row) for row in session.execute(query)]
+
+    def services(self) -> Services:
+        counts = (
+            select(ServiceRow.id, ServiceRow.name, func.count(RunRow.id))
+            .join(RunRow, RunRow.service_id == ServiceRow.id)
+            .group_by(ServiceRow.id, ServiceRow.name)
+            .order_by(ServiceRow.name)
+        )
+        with _database("list services"), Session(self._engine) as session:
+            found: Services = []
+            for service_id, name, runs in session.execute(counts).all():
+                recent = [
+                    _summary(row)
+                    for row in session.execute(
+                        _summaries().where(RunRow.service_id == service_id).limit(RECENT_RUNS)
+                    )
+                ]
+                found.append(
+                    ServiceSummary(service=name, runs=runs, latest=recent[0], recent=recent)
+                )
+            return found
+
+    def _find_service(self, session: Session, name: str) -> int | None:
+        return session.scalar(select(ServiceRow.id).where(ServiceRow.name == name))
+
+    def _ensure_service(self, session: Session, name: str) -> int:
+        found = self._find_service(session, name)
+        if found is not None:
+            return found
+        try:
+            with session.begin_nested():
+                row = ServiceRow(name=name)
+                session.add(row)
+            return row.id
+        except IntegrityError:  # another writer filed the service between our look and our insert
+            found = session.scalar(select(ServiceRow.id).where(ServiceRow.name == name))
+            assert found is not None
+            return found
+
+    def _delete_run(self, session: Session, service_id: int, run_id: str) -> None:
+        """Remove an earlier run with this id, so saving it again replaces it."""
+        old = session.scalar(
+            select(RunRow.id).where(RunRow.service_id == service_id, RunRow.run_id == run_id)
+        )
+        if old is None:
+            return
+        results = select(TestResultRow.id).where(TestResultRow.run_pk == old)
+        session.execute(delete(PayloadRow).where(PayloadRow.result_id.in_(results)))
+        session.execute(delete(TestResultRow).where(TestResultRow.run_pk == old))
+        session.execute(delete(RunRow).where(RunRow.id == old))

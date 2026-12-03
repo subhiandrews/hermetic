@@ -15,6 +15,7 @@ from hermetic.history.models import (
     TestResult,
     summarize,
 )
+from hermetic.history.sql_store import SqlRunStore, is_database_url
 from hermetic.history.store import RunNotFoundError, RunStore, RunStoreError, is_valid_run_id
 from hermetic.usage import GenerationUsage
 
@@ -22,11 +23,14 @@ API_TOKEN_ENV = "HERMETIC_API_TOKEN"
 
 
 def open_store(location: Path | str) -> RunStore:
-    """The run store at `location`: a Hermetic server's address (http:// or https://) or a
-    history directory. Callers depend on RunStore, not the class. A server's API token comes
-    from the HERMETIC_API_TOKEN environment variable."""
-    if str(location).lower().startswith(("http://", "https://")):
-        return HttpRunStore(str(location), token=os.environ.get(API_TOKEN_ENV) or None)
+    """The run store at `location`: a database URL (postgresql://, sqlite:///), a Hermetic
+    server's address (http:// or https://) or a history directory. Callers depend on RunStore,
+    not the class. A server's API token comes from the HERMETIC_API_TOKEN environment variable."""
+    where = str(location)
+    if is_database_url(where):
+        return SqlRunStore(where)
+    if where.lower().startswith(("http://", "https://")):
+        return HttpRunStore(where, token=os.environ.get(API_TOKEN_ENV) or None)
     return FileRunStore(Path(location))
 
 
@@ -43,6 +47,7 @@ __all__ = [
     "RunStoreError",
     "RunSummary",
     "ServiceSummary",
+    "SqlRunStore",
     "SuiteChange",
     "TestResult",
     "is_valid_run_id",

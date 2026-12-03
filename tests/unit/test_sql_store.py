@@ -1,0 +1,311 @@
+"""What is particular to SqlRunStore and its migrations; the shared contract is in
+test_run_store.py, which runs against this store too."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from alembic.autogenerate import compare_metadata
+from alembic.runtime.migration import MigrationContext
+from sqlalchemy import func, select, text
+
+from hermetic.history import RunRecord, RunStoreError, SqlRunStore, open_store
+from hermetic.history.migrate import (
+    MigrationError,
+    current_revision,
+    head_revision,
+    upgrade,
+)
+from hermetic.history.sql_models import Base, PayloadRow, RunRow, ServiceRow, TestResultRow
+from hermetic.history.sql_store import is_database_url, make_engine, sqlalchemy_url
+from tests.factories import make_record, make_result
+
+
+def database(tmp_path: Path) -> str:
+    return f"sqlite:///{tmp_path / 'history.db'}"
+
+
+@pytest.fixture
+def url(tmp_path: Path) -> str:
+    location = database(tmp_path)
+    upgrade(location)
+    return location
+
+
+def rich_record(run_id: str = "r1", **overrides: object) -> RunRecord:
+    failing = {
+        "test_id": "t::failing",
+        "operation_id": "getOwner",
+        "status": "failed",
+        "duration_ms": 12.5,
+        "message": "boom",
+        "exchanges": [
+            {
+                "method": "GET",
+                "url": "http://svc/owners/7",
+                "request_headers": {"Accept": "application/json"},
+                "request_body": None,
+                "status_code": 200,
+                "response_headers": {"Content-Type": "application/json"},
+                "response_body": '{"telephone": null}',
+                "duration_ms": 3.0,
+            }
+        ],
+        "curl": "curl http://svc/owners/7",
+        "warnings": ["slow"],
+        "started_at": "2026-01-01T00:00:00+00:00",
+        "finished_at": "2026-01-01T00:00:01+00:00",
+        "logs": [{"source": "docker:api", "text": "line", "marks": [{"line": 0, "test_id": "x"}]}],
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "cause": "schema",
+        "cause_detail": "GET /owners/{id} 200",
+        "cause_operation": "GET /owners/{id}",
+        "cause_status": 200,
+        "cause_signature": "sig",
+    }
+    fields: dict[str, object] = {
+        "service_version": "3.2.1",
+        "results": [make_result("passed"), failing, make_result("skipped")],
+        "changes": [{"kind": "added", "test_id": "a", "reason": "new"}],
+        "auth": [{"scheme": "bearer", "variables": ["TOKEN"]}],
+        "cause_groups": [
+            {"cause": "schema", "status": 200, "operations": 1, "tests": 1, "test_ids": ["t"]}
+        ],
+        "cause_groups_omitted": 2,
+        "doc_hashes": {"docs/a.md": "abc"},
+    }
+    fields.update(overrides)
+    return make_record(run_id, **fields)
+
+
+def test_a_full_record_reads_back_exactly_as_it_was_saved(url: str) -> None:
+    record = rich_record()
+    store = SqlRunStore(url)
+    store.save(record)
+    assert store.get("default", "r1") == record
+
+
+def test_results_keep_their_order(url: str) -> None:
+    record = rich_record()
+    store = SqlRunStore(url)
+    store.save(record)
+    assert [r.test_id for r in store.get("default", "r1").results] == [
+        r.test_id for r in record.results
+    ]
+
+
+def test_the_service_version_is_listed_and_older_records_have_none(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(rich_record("with"))
+    store.save(make_record("without"))
+    versions = {s.run_id: s.service_version for s in store.list()}
+    assert versions == {"with": "3.2.1", "without": None}
+
+
+def test_a_run_is_stored_with_its_status_and_counts(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(rich_record("bad"))
+    store.save(make_record("good", results=[make_result("passed")], service="other"))
+    with make_engine(url).connect() as connection:
+        rows = connection.execute(
+            select(RunRow.run_id, RunRow.status, RunRow.passed, RunRow.failed, RunRow.skipped)
+        ).all()
+    assert sorted(tuple(r) for r in rows) == [
+        ("bad", "failed", 1, 1, 1),
+        ("good", "passed", 1, 0, 0),
+    ]
+
+
+def test_saving_a_run_again_leaves_no_orphans(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(rich_record())
+    store.save(make_record("r1", results=[make_result("passed")]))
+    with make_engine(url).connect() as connection:
+        counts = [
+            connection.scalar(select(func.count()).select_from(table))
+            for table in (ServiceRow, RunRow, TestResultRow, PayloadRow)
+        ]
+    assert counts == [1, 1, 1, 1]  # one service, one run, and only the new run's one result
+
+
+def test_a_nul_character_is_replaced_not_fatal(url: str) -> None:
+    # PostgreSQL cannot store U+0000 in text or JSON; one in a response body must not lose the run.
+    record = rich_record(
+        results=[
+            {
+                "test_id": "t",
+                "operation_id": None,
+                "status": "failed",
+                "duration_ms": 1.0,
+                "message": "bad\x00message",
+                "curl": None,
+                "exchanges": [
+                    {
+                        "method": "GET",
+                        "url": "http://svc/",
+                        "request_headers": {"x\x00": "y"},
+                        "request_body": None,
+                        "status_code": 200,
+                        "response_headers": {},
+                        "response_body": "a\x00b",
+                        "duration_ms": 1.0,
+                    }
+                ],
+            }
+        ]
+    )
+    store = SqlRunStore(url)
+    store.save(record)
+    (result,) = store.get("default", "r1").results
+    assert result.message == "bad�message"
+    assert result.exchanges[0].response_body == "a�b"
+    assert result.exchanges[0].request_headers == {"x�": "y"}
+
+
+def test_a_service_filed_by_another_writer_in_the_meantime_is_reused(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SqlRunStore(url)
+    store.save(make_record("r1", service="alpha"))
+    # The look finds nothing, as when a second writer files the service just after it.
+    monkeypatch.setattr(SqlRunStore, "_find_service", lambda self, session, name: None)
+    store.save(make_record("r2", service="alpha"))
+    assert [s.runs for s in store.services()] == [2]
+
+
+def test_an_uninitialised_database_says_how_to_initialise_it(tmp_path: Path) -> None:
+    store = SqlRunStore(database(tmp_path))
+    for call in (
+        lambda: store.list(),
+        lambda: store.services(),
+        lambda: store.get("default", "r1"),
+        lambda: store.save(make_record()),
+    ):
+        with pytest.raises(RunStoreError, match="hermetic db upgrade"):
+            call()
+
+
+def test_a_database_failure_never_quotes_the_data(tmp_path: Path) -> None:
+    store = SqlRunStore(database(tmp_path))
+    with pytest.raises(RunStoreError) as raised:
+        store.save(make_record(target="http://secret-target.example"))
+    assert "secret-target" not in str(raised.value)
+
+
+def test_a_row_that_is_no_longer_a_valid_run_is_reported_corrupt(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(make_record("r1", results=[make_result("passed")]))
+    with make_engine(url).begin() as connection:
+        connection.execute(text("UPDATE test_results SET status = 'bogus'"))
+    with pytest.raises(RunStoreError, match="corrupt") as raised:
+        store.get("default", "r1")
+    assert "bogus" not in str(raised.value)
+
+
+def test_an_in_memory_database_is_shared_by_every_connection() -> None:
+    store = SqlRunStore("sqlite://")
+    Base.metadata.create_all(store._engine)  # no migration ran: the tables are made directly
+    store.save(make_record("r1"))
+    assert [s.run_id for s in store.list()] == ["r1"]
+
+
+def test_a_missing_driver_is_a_store_error_that_hides_the_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise ImportError("no driver")
+
+    monkeypatch.setattr("hermetic.history.sql_store.create_engine", broken)
+    with pytest.raises(RunStoreError, match="invalid database URL") as raised:
+        SqlRunStore("postgresql://user:hunter2@localhost/db")
+    assert "hunter2" not in str(raised.value)
+
+
+def test_an_unknown_database_dialect_is_a_store_error_that_hides_the_url() -> None:
+    with pytest.raises(RunStoreError, match="invalid database URL") as raised:
+        SqlRunStore("sqlite+nosuchdriver://user:hunter2@localhost/db")
+    assert "hunter2" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("postgresql://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
+        ("postgres://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
+        ("POSTGRESQL://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
+        ("postgresql+asyncpg://u@h/db", "postgresql+asyncpg://u@h/db"),
+        ("sqlite:///x.db", "sqlite:///x.db"),
+    ],
+)
+def test_a_plain_postgresql_url_means_the_installed_driver(location: str, expected: str) -> None:
+    assert sqlalchemy_url(location) == expected
+
+
+@pytest.mark.parametrize(
+    ("location", "is_database"),
+    [
+        ("postgresql://u@h/db", True),
+        ("postgres://u@h/db", True),
+        ("postgresql+psycopg://u@h/db", True),
+        ("sqlite:///x.db", True),
+        ("sqlite://", True),
+        (".hermetic/runs", False),
+        ("http://localhost:8000", False),
+        ("/var/lib/runs", False),
+    ],
+)
+def test_open_store_tells_a_database_from_a_directory_and_a_server(
+    location: str, is_database: bool
+) -> None:
+    assert is_database_url(location) is is_database
+    assert isinstance(open_store(location), SqlRunStore) is is_database
+
+
+# --- migrations ---
+
+
+def test_a_new_database_is_at_no_revision_until_upgraded(tmp_path: Path) -> None:
+    location = database(tmp_path)
+    assert current_revision(location) is None
+    assert upgrade(location) == head_revision()
+    assert current_revision(location) == head_revision()
+
+
+def test_upgrading_twice_changes_nothing(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(rich_record())
+    assert upgrade(url) == head_revision()
+    assert store.get("default", "r1") == rich_record()  # the data is still there
+
+
+def test_an_unreachable_database_is_a_migration_error_that_hides_the_url(tmp_path: Path) -> None:
+    location = f"sqlite:///{tmp_path / 'missing-dir' / 'hunter2.db'}"
+    calls: list[Callable[[], object]] = [
+        lambda: current_revision(location),
+        lambda: upgrade(location),
+    ]
+    for call in calls:
+        with pytest.raises(MigrationError) as raised:
+            call()
+        assert "hunter2" not in str(raised.value)
+
+
+def test_the_migrations_build_exactly_the_tables_the_store_uses(url: str) -> None:
+    with make_engine(url).connect() as connection:
+        differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)
+    assert differences == []
+
+
+def test_migrations_only_add() -> None:
+    # The upgrade rule (docs/architecture.md, Database): a release never drops, renames or
+    # retypes, so an older version keeps working against a newer schema and a failed upgrade
+    # loses nothing. Destructive changes are made in a later release, once nothing reads the old.
+    versions = Path(__file__).parents[2] / "src/hermetic/history/migrations/versions"
+    scripts = sorted(versions.glob("[0-9]*.py"))
+    assert scripts
+    for script in scripts:
+        source = script.read_text()
+        for forbidden in ("drop_", "alter_column", "rename_table", "execute(", "def downgrade"):
+            assert forbidden not in source, f"{script.name} uses {forbidden}"

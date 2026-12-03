@@ -28,7 +28,7 @@ CI (`.github/workflows/ci.yml`) runs the lint, mypy and pytest-with-coverage ste
 ## Architecture decisions that span files
 
 - **Deterministic code vs agent.** Parsing, diffing, execution, run recording and reporting are plain code. The Claude Agent SDK is used only for dependency inference and test authoring, and must sit behind an interface so unit tests use a fake agent. That is how the 100% coverage gate stays reachable without API calls.
-- **Run history** (layout and fields in `docs/architecture.md`): the CLI and the web UI must depend only on the `RunStore` protocol, never on `FileRunStore`, so a database store can replace it.
+- **Run history** (layout and fields in `docs/architecture.md`): the CLI and the web UI must depend only on the `RunStore` protocol, never on `FileRunStore` or `SqlRunStore`. **Database migrations only add** (new tables, nullable or defaulted columns); never drop, rename or retype in one release (see Database in `docs/architecture.md`, enforced by a test).
 - **Two `.hermetic` directories mean different things.** `.hermetic/runs/` is local history (gitignored); `tests/.hermetic/manifest.json` is the test manifest and is committed.
 - **Compose allowlist.** Provisioning mounts the host Docker socket (root-equivalent), so every agent-generated compose file must pass deterministic validation before it runs. The rejected constructs are listed in `docs/architecture.md` (Safety).
 

@@ -77,6 +77,7 @@ def run_suite(
         finished_at=finished.isoformat(),
         target=redact_url(target),
         spec_hash=model.spec_hash if model else None,
+        service_version=model.version if model else None,
         doc_hashes={doc.path: doc.sha256 for doc in model.docs} if model else {},
         prompt_version=prompt_version,
         tool_version=__version__,

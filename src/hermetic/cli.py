@@ -15,6 +15,7 @@ import typer
 from hermetic import __version__
 from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer, choose_model
 from hermetic.config import CONFIG_NAME, ConfigError, load_config
+from hermetic.db_cli import db_app
 from hermetic.discover import (
     DependenciesError,
     DependencyInferrer,
@@ -87,6 +88,9 @@ app = typer.Typer(
     add_completion=False,
     pretty_exceptions_show_locals=False,  # a traceback must never print a credential
 )
+
+
+app.add_typer(db_app, name="db")
 
 
 @app.callback()

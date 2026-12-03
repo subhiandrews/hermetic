@@ -1,0 +1,91 @@
+"""`hermetic db`: create, upgrade and fill the history database."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from hermetic.cli import app
+from hermetic.history import FileRunStore, SqlRunStore
+from hermetic.history.importer import import_runs
+from hermetic.history.migrate import head_revision, upgrade
+from tests.factories import make_record, make_result
+
+runner = CliRunner()
+
+
+def database(tmp_path: Path) -> str:
+    return f"sqlite:///{tmp_path / 'history.db'}"
+
+
+def test_upgrade_creates_the_tables_and_says_so_then_reports_up_to_date(tmp_path: Path) -> None:
+    url = database(tmp_path)
+    first = runner.invoke(app, ["db", "upgrade", "--database-url", url])
+    assert first.exit_code == 0, first.output
+    assert f"revision {head_revision()} (was empty)" in first.output
+    second = runner.invoke(app, ["db", "upgrade", "--database-url", url])
+    assert second.exit_code == 0 and "up to date" in second.output
+
+
+def test_the_database_url_may_come_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HERMETIC_DATABASE_URL", database(tmp_path))
+    assert runner.invoke(app, ["db", "upgrade"]).exit_code == 0
+    assert runner.invoke(app, ["db", "status"]).exit_code == 0
+
+
+def test_status_exits_non_zero_until_the_database_is_upgraded(tmp_path: Path) -> None:
+    url = database(tmp_path)
+    behind = runner.invoke(app, ["db", "status", "--database-url", url])
+    assert behind.exit_code == 1
+    assert "none" in behind.output and "hermetic db upgrade" in behind.output
+    upgrade(url)
+    current = runner.invoke(app, ["db", "status", "--database-url", url])
+    assert current.exit_code == 0 and head_revision() in current.output
+
+
+@pytest.mark.parametrize("command", ["upgrade", "status"])
+def test_an_unreachable_database_is_an_error_not_a_traceback(tmp_path: Path, command: str) -> None:
+    url = f"sqlite:///{tmp_path / 'missing-dir' / 'x.db'}"
+    result = runner.invoke(app, ["db", command, "--database-url", url])
+    assert result.exit_code == 1
+    assert "error:" in result.output and "Traceback" not in result.output
+
+
+def write_history(root: Path) -> FileRunStore:
+    store = FileRunStore(root)
+    store.save(make_record("a1", service="alpha", results=[make_result("passed")]))
+    store.save(make_record("a2", service="alpha", started_at="2026-01-02T00:00:00+00:00"))
+    store.save(make_record("b1", service="beta", results=[make_result("failed")]))
+    return store
+
+
+def test_import_copies_every_run_and_can_be_repeated(tmp_path: Path) -> None:
+    files = write_history(tmp_path / "runs")
+    url = database(tmp_path)
+    upgrade(url)
+    for _ in range(2):
+        result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
+        assert result.exit_code == 0, result.output
+        assert "imported 3 runs from 2 services" in result.output
+    sql = SqlRunStore(url)
+    assert sql.list() == files.list()
+    assert sql.get("beta", "b1") == files.get("beta", "b1")
+
+
+def test_import_into_a_database_nobody_initialised_says_so(tmp_path: Path) -> None:
+    write_history(tmp_path / "runs")
+    result = runner.invoke(
+        app, ["db", "import", str(tmp_path / "runs"), "--database-url", database(tmp_path)]
+    )
+    assert result.exit_code == 1 and "hermetic db upgrade" in result.output
+
+
+def test_importing_an_empty_history_copies_nothing(tmp_path: Path) -> None:
+    url = database(tmp_path)
+    upgrade(url)
+    result = import_runs(FileRunStore(tmp_path / "none"), SqlRunStore(url))
+    assert (result.runs, result.services) == (0, 0)

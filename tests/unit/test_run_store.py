@@ -20,10 +20,12 @@ from hermetic.history import (
     RunRecord,
     RunStore,
     RunStoreError,
+    SqlRunStore,
     SuiteChange,
     summarize,
 )
 from hermetic.history.file_store import _ServiceDir
+from hermetic.history.migrate import upgrade
 from hermetic.history.models import RECENT_RUNS
 from hermetic.web import create_app
 from tests.factories import make_record, make_result
@@ -39,11 +41,19 @@ def http_store(root: Path) -> RunStore:
     return HttpRunStore("http://localhost", token="contract-token", client=client)
 
 
-@pytest.fixture(params=["file", "http"])
+def sql_store(root: Path) -> RunStore:
+    """SqlRunStore on a SQLite file, created by the same migrations a user runs."""
+    url = f"sqlite:///{root / 'history.db'}"
+    upgrade(url)
+    return SqlRunStore(url)
+
+
+@pytest.fixture(params=["file", "http", "sql"])
 def store(request: pytest.FixtureRequest, tmp_path: Path) -> RunStore:
     factories: dict[str, StoreFactory] = {
         "file": lambda root: FileRunStore(root / "runs"),
         "http": http_store,
+        "sql": sql_store,
     }
     return factories[request.param](tmp_path)
 

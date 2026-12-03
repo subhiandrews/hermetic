@@ -1,0 +1,52 @@
+"""Create or upgrade the run-history database: the one entry point behind `hermetic db`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy.exc import SQLAlchemyError
+
+from hermetic.history.sql_store import make_engine
+
+_SCRIPTS = Path(__file__).parent / "migrations"
+
+
+class MigrationError(Exception):
+    """The database could not be reached or upgraded. Its text never quotes the URL or the data."""
+
+
+def _config(location: str) -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(_SCRIPTS))
+    config.attributes["url"] = location
+    return config
+
+
+def head_revision() -> str:
+    """The revision this version of Hermetic expects the database to be at."""
+    head = ScriptDirectory.from_config(_config("")).get_current_head()
+    assert head is not None  # the package ships at least the initial migration
+    return head
+
+
+def current_revision(location: str) -> str | None:
+    """The revision the database is at, or None for a database no migration has touched."""
+    try:
+        with make_engine(location).connect() as connection:
+            return MigrationContext.configure(connection).get_current_revision()
+    except SQLAlchemyError as exc:
+        raise MigrationError(f"cannot read the database ({type(exc).__name__})") from None
+
+
+def upgrade(location: str) -> str:
+    """Create the tables, or bring them up to date, and return the revision they are now at.
+    Running it again changes nothing."""
+    try:
+        command.upgrade(_config(location), "head")
+    except SQLAlchemyError as exc:
+        raise MigrationError(f"cannot upgrade the database ({type(exc).__name__})") from None
+    return head_revision()
