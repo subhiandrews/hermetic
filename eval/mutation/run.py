@@ -327,7 +327,10 @@ def render(data: dict[str, Any], evaluation: Evaluation) -> str:
     for key, title in (("failing", "Baseline failures"), ("flaky", "Flaky tests")):
         if control[key]:
             lines.append(
-                f"- {title}: " + ", ".join(md_cell(short_id(t)) for t in control[key][:20])
+                f"- {title}: "
+                + ", ".join(
+                    md_cell(name) for name in sorted({short_id(t) for t in control[key]})[:20]
+                )
             )
     if control["proxy_errors"]:
         lines.append(f"- Proxy errors in the control: {len(control['proxy_errors'])}")
