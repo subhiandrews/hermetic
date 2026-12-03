@@ -41,7 +41,7 @@ echo "HERMETIC_VERSION=0.10.0" >> .env                        # the release you 
 docker compose -f docker-compose.dashboard.yml up -d --wait
 ```
 
-Use the tag of a release that has published images in place of `v0.10.0`, and the same number (without the `v`) as `HERMETIC_VERSION`, so the file and the images match. Images exist only for releases made after the images began to be published.
+Use the tag of a release that has published images in place of `v0.10.0`, and the same number (without the `v`) as `HERMETIC_VERSION`, so the file and the images match. Images exist only for releases made after the images began to be published. For production, pin by digest instead (`ghcr.io/subhiandrews/hermetic-dashboard-api@sha256:...`), so a pull never changes what runs.
 
 **From a clone**, building the images yourself:
 
