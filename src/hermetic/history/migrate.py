@@ -8,6 +8,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from alembic.util import CommandError
 from sqlalchemy.exc import SQLAlchemyError
 
 from hermetic.history.sql_store import make_engine
@@ -47,6 +48,6 @@ def upgrade(location: str) -> str:
     Running it again changes nothing."""
     try:
         command.upgrade(_config(location), "head")
-    except SQLAlchemyError as exc:
+    except (SQLAlchemyError, CommandError) as exc:  # CommandError: a revision this version lacks
         raise MigrationError(f"cannot upgrade the database ({type(exc).__name__})") from None
     return head_revision()

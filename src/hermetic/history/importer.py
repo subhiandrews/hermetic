@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from hermetic.history.store import RunStore
+from hermetic.history.store import RunStore, RunStoreError
 
 
 @dataclass(frozen=True)
@@ -15,12 +15,17 @@ class ImportResult:
 
 def import_runs(source: RunStore, destination: RunStore) -> ImportResult:
     """Save every run of `source` into `destination`. A run already there is replaced by the
-    same run, so importing twice leaves the history as it was. A run `source` cannot read (a
-    corrupt file) is not listed by it, so it is not copied."""
+    same run, so importing twice leaves the history as it was. A run `source` lists but cannot
+    read (its file was corrupted or deleted after it was indexed) is skipped, so one bad run
+    does not keep the rest of the history from being imported."""
     services: set[str] = set()
     runs = 0
     for summary in source.list():
-        destination.save(source.get(summary.service, summary.run_id))
+        try:
+            record = source.get(summary.service, summary.run_id)
+        except RunStoreError:
+            continue
+        destination.save(record)
         services.add(summary.service)
         runs += 1
     return ImportResult(runs=runs, services=len(services))

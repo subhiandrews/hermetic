@@ -59,7 +59,7 @@ class RunRow(Base):
     finished_at: Mapped[str] = mapped_column(String(40))
     target: Mapped[str] = mapped_column(Text)
     spec_hash: Mapped[str | None] = mapped_column(String(128))
-    service_version: Mapped[str | None] = mapped_column(String(128))
+    service_version: Mapped[str | None] = mapped_column(Text)  # info.version has no length limit
     prompt_version: Mapped[str | None] = mapped_column(String(128))
     tool_version: Mapped[str] = mapped_column(String(64))
     schema_version: Mapped[int] = mapped_column(Integer)

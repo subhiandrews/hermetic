@@ -108,7 +108,7 @@ def make_engine(location: str) -> Engine:
                 "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
             )
         return create_engine(url, pool_pre_ping=True)
-    except (ArgumentError, ImportError) as exc:
+    except (ArgumentError, ImportError, ValueError) as exc:  # ValueError: a bad port
         raise RunStoreError(f"invalid database URL ({type(exc).__name__})") from None
 
 
