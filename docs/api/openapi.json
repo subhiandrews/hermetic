@@ -65,6 +65,42 @@
         "title": "AuthUse",
         "type": "object"
       },
+      "Axis": {
+        "description": "How much of one kind of thing the spec declares the run exercised.\n\n`covered` + `unknown` + the uncovered items (listed and omitted) make up `total`. `unknown`\ncounts what the run may have exercised but its record cannot show (a request body that was\nonly described, not kept); such items are never counted as covered.",
+        "properties": {
+          "covered": {
+            "title": "Covered",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "uncovered": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncovered",
+            "type": "array"
+          },
+          "uncovered_omitted": {
+            "default": 0,
+            "title": "Uncovered Omitted",
+            "type": "integer"
+          },
+          "unknown": {
+            "default": 0,
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "covered",
+          "total"
+        ],
+        "title": "Axis",
+        "type": "object"
+      },
       "CauseGroup": {
         "description": "Tests of a run that most likely went wrong for one reason, as the reports list them.\n\nFor `test`, `operation` is the setup operation that refused and `status` its answer; for\nthe others, `status` is the answer (None: no answer came) from `operations` operations.\nA `service` group is split further by `signature`, the error the service logged.",
         "properties": {
@@ -866,6 +902,16 @@
             ],
             "title": "Service Version"
           },
+          "spec_coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "spec_hash": {
             "anyOf": [
               {
@@ -932,9 +978,31 @@
             "title": "Modified",
             "type": "integer"
           },
+          "operations_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operations Percent"
+          },
           "passed": {
             "title": "Passed",
             "type": "integer"
+          },
+          "responses_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responses Percent"
           },
           "run_id": {
             "title": "Run Id",
@@ -1025,6 +1093,54 @@
           "latest"
         ],
         "title": "ServiceSummary",
+        "type": "object"
+      },
+      "SpecCoverage": {
+        "description": "What a run exercised of the spec, read from the requests and answers it recorded.\n\nOnly requests to the target count. An item is covered by evidence in the record, never by a\nguess from the test's text.",
+        "properties": {
+          "body_fields": {
+            "$ref": "#/components/schemas/Axis"
+          },
+          "operations": {
+            "$ref": "#/components/schemas/Axis"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/Axis"
+          },
+          "parameters_by_location": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Axis"
+            },
+            "title": "Parameters By Location",
+            "type": "object"
+          },
+          "responses": {
+            "$ref": "#/components/schemas/Axis"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Axis"
+          },
+          "undocumented": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Undocumented",
+            "type": "array"
+          },
+          "undocumented_omitted": {
+            "default": 0,
+            "title": "Undocumented Omitted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "operations",
+          "responses",
+          "parameters",
+          "body_fields",
+          "security"
+        ],
+        "title": "SpecCoverage",
         "type": "object"
       },
       "StatusCounts": {
