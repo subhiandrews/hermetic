@@ -88,8 +88,11 @@ def test_the_backend_reads_its_database_from_the_environment_not_its_command_lin
 @pytest.mark.parametrize("name", ["frontend/Dockerfile", "docker/Dockerfile"])
 def test_images_are_pinned_by_digest(name: str) -> None:
     text = (ROOT / name).read_text()
-    stages = set(re.findall(r"^FROM \S+ AS (\S+)", text, re.M))
-    froms = [image for image in re.findall(r"^FROM (\S+)", text, re.M) if image not in stages]
+    flags = r"(?:--\S+ )*"  # e.g. FROM --platform=$BUILDPLATFORM image
+    stages = set(re.findall(rf"^FROM {flags}\S+ AS (\S+)", text, re.M))
+    froms = [
+        image for image in re.findall(rf"^FROM {flags}(\S+)", text, re.M) if image not in stages
+    ]
     assert froms
     assert all("@sha256:" in image for image in froms)
 

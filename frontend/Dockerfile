@@ -1,7 +1,10 @@
 # The dashboard: a React app built once, served as static files by nginx, with /api and /healthz
 # proxied to the Hermetic backend (`hermetic serve`). Build context is the frontend/ folder.
 # Base images are pinned by digest so the image changes only through a repo change.
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
+# The build stage always runs on the builder's own architecture (--platform=$BUILDPLATFORM): its output
+# is static files, the same for every architecture, and Node crashes under qemu emulation
+# (SIGILL in `npm ci`), which is how the arm64 image used to be built. Only nginx is per architecture.
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
