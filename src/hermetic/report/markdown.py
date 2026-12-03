@@ -185,7 +185,7 @@ def outage_summary(outage: Outage) -> str:
 
 def axis_line(label: str, axis: Axis) -> str:
     """One line for an axis of the spec coverage: `Operations: 3 of 4 (75%)`. The html report
-    and the dashboard use the same words."""
+    uses the same words."""
     share = percent(axis)
     shown = "" if share is None else f" ({share:g}%)"
     unknown = f", {axis.unknown} not shown by the record" if axis.unknown else ""

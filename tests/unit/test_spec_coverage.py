@@ -222,6 +222,7 @@ def test_body_fields_are_covered_by_the_keys_of_complete_json_bodies(tmp_path: P
         _ex("POST", f"{BASE}/pets", 201, body="[1]"),
         _ex("POST", f"{BASE}/pets", 201),  # no body at all
         _ex("PUT", f"{BASE}/pets/1", body='{"age": 3}'),
+        _ex("POST", f"{BASE}/pets", 201, body="[" * 100_000),  # too deep to parse: no fields
     )
     coverage = spec_coverage(_model(tmp_path), results, BASE)
     assert coverage.body_fields.total == 2 + 3  # a text/plain body has no fields to count

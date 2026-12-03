@@ -115,7 +115,7 @@ def _cookie_names(headers: dict[str, str]) -> set[str]:
 def _json_fields(body: str) -> set[str]:
     try:
         parsed = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested too deep to read
         return set()
     return set(parsed) if isinstance(parsed, dict) else set()
 
