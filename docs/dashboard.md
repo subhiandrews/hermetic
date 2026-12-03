@@ -25,7 +25,7 @@ Four containers, defined in `docker/docker-compose.dashboard.yml`:
 
 Only `frontend` publishes a port, on loopback. The compose file never mounts the Docker socket; that is what the laptop file (`docker/docker-compose.yml`) does for the mock stack, and it is a different file for a different job.
 
-The images are published to GitHub Container Registry when a release tag (`v*`) is pushed, tagged `1.2.3`, `1.2` and (for a release that is not a pre-release) `latest`. Set `HERMETIC_VERSION` to choose one; the default is `latest`. The API image is the CLI plus the `dashboard` extra (`docker build --target dashboard -f docker/Dockerfile .` builds it); the dashboard only runs its `serve` and `db` commands. The plain CLI image, `ghcr.io/subhiandrews/hermetic`, does not carry the server libraries.
+The release workflow (`.github/workflows/release.yml`) publishes the images to GitHub Container Registry when a release tag (`v*`) is pushed, tagged `1.2.3`, `1.2` and (for a release that is not a pre-release) `latest`. Set `HERMETIC_VERSION` to choose one; the default is `latest`. The API image is the CLI plus the `dashboard` extra (`docker build --target dashboard -f docker/Dockerfile .` builds it); the dashboard only runs its `serve` and `db` commands. The plain CLI image, `ghcr.io/subhiandrews/hermetic`, does not carry the server libraries.
 
 ## Install
 

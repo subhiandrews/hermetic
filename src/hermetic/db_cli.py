@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import ModuleType
 from typing import Annotated
 
 import typer
@@ -32,21 +31,25 @@ DatabaseUrl = Annotated[
 ]
 
 
-def _migrate() -> ModuleType:
-    """The migration module, which needs the dashboard extra (Alembic and SQLAlchemy)."""
+def _require_dashboard_extra() -> None:
+    """Stop with a clear error unless the migration libraries (the dashboard extra) are installed.
+
+    Callers then import `hermetic.history.migrate` themselves, so mypy keeps its real types.
+    """
     try:
         with needs_dashboard_extra():
-            from hermetic.history import migrate
+            from hermetic.history import migrate  # noqa: F401
     except DashboardExtraError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
-    return migrate
 
 
 @db_app.command("upgrade")
 def upgrade_command(database_url: DatabaseUrl) -> None:
     """Create the tables, or bring them up to date. Safe to run again, and before every start."""
-    migrate = _migrate()
+    _require_dashboard_extra()
+    from hermetic.history import migrate
+
     try:
         before = migrate.current_revision(database_url)
         revision = migrate.upgrade(database_url)
@@ -62,7 +65,9 @@ def upgrade_command(database_url: DatabaseUrl) -> None:
 @db_app.command("status")
 def status_command(database_url: DatabaseUrl) -> None:
     """Say which revision the database is at; exit 1 when it needs `hermetic db upgrade`."""
-    migrate = _migrate()
+    _require_dashboard_extra()
+    from hermetic.history import migrate
+
     try:
         current = migrate.current_revision(database_url)
     except (migrate.MigrationError, RunStoreError) as exc:
