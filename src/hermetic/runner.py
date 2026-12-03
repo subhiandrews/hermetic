@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -57,13 +57,16 @@ class _CodeCoverage:
     like any text a source could quote, and recorded on the run as the reason there are no numbers.
     """
 
-    def __init__(self, label: str, source: CoverageSource, secrets: set[str]) -> None:
+    def __init__(
+        self, label: str, source: CoverageSource, secrets: Callable[[], set[str] | frozenset[str]]
+    ) -> None:
         self._label = label
         self._source = source
+        # Asked each time something is masked: a login can fetch a token while the tests run.
         self._secrets = secrets
 
     def _failure(self, what: str, exc: Exception) -> CodeCoverage:
-        record = failed(self._label, mask_prose(str(exc), self._secrets) or type(exc).__name__)
+        record = failed(self._label, mask_prose(str(exc), self._secrets()) or type(exc).__name__)
         _logger.warning("code coverage source %s failed at %s: %s", self._label, what, record.error)
         return record
 
@@ -77,7 +80,7 @@ class _CodeCoverage:
 
     def collect(self) -> CodeCoverage:
         try:
-            return bounded(self._label, self._source.collect(), self._secrets)
+            return bounded(self._label, self._source.collect(), self._secrets())
         except Exception as exc:  # a third-party source can fail in any way
             return self._failure("collect", exc)
 
@@ -119,7 +122,10 @@ def run_suite(
     code = None
     code_failed: CodeCoverage | None = None
     if coverage is not None:
-        secrets = url_secrets(target).everything() | (auth.all_secrets() if auth else set())
+
+        def secrets() -> set[str]:
+            return url_secrets(target).everything() | (auth.all_secrets() if auth else set())
+
         code = _CodeCoverage(coverage[0], coverage[1], secrets)
         code_failed = code.begin()
     results = execute_suite(

@@ -14,9 +14,12 @@ from typer.testing import CliRunner
 from hermetic.cli import app
 from hermetic.coverage.models import CodeCoverage, FileCoverage
 from hermetic.coverage.reports import BUILTIN_COVERAGE_SOURCES
+from hermetic.execute.auth import Auth, Login
 from hermetic.history import FileRunStore, RunRecord
+from hermetic.runner import run_suite
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import render_markdown
+from tests.conftest import GOOD_CLIENT, GOOD_SECRET
 from tests.factories import make_record
 
 runner = CliRunner()
@@ -263,6 +266,56 @@ def test_the_runs_credentials_are_masked_in_a_result_a_source_returns(
         result.output,
     ):
         assert secret not in text
+
+
+def test_a_token_a_login_fetches_during_the_run_is_masked_in_what_a_source_says(
+    server: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The masking set is read when the source's words are masked, not when the run began."""
+    basic = (GOOD_CLIENT, GOOD_SECRET)
+    login = Login(f"{server}/token", {"grant_type": "client_credentials"}, basic, 5.0, frozenset())
+    auth = Auth(headers={}, params={}, secrets=frozenset(), uses=(), login=login)
+    seen: list[str] = []
+
+    class Refreshing:
+        def begin(self) -> None:
+            pass
+
+        def collect(self) -> CodeCoverage:
+            before = auth.all_secrets()
+            login._login()  # a refresh that happens while the tests run
+            (token,) = auth.all_secrets() - before
+            seen.append(token)
+            if len(seen) == 1:
+                return CodeCoverage(
+                    source="x",
+                    tool=f"T {token}",
+                    lines_covered=1,
+                    lines_total=2,
+                    files=[FileCoverage(path=f"/{token}/a.py", lines_covered=1, lines_total=2)],
+                )
+            if len(seen) == 2:
+                return CodeCoverage(source="x", error=f"refused {token}")
+            raise RuntimeError(f"cannot read with {token}")
+
+    store = FileRunStore(tmp_path / "h")
+    caplog.set_level(logging.DEBUG)
+    for number in range(3):
+        (tmp_path / f"s{number}").mkdir()
+        suite = write_suite(tmp_path / f"s{number}", OK)
+        record = run_suite(
+            suite, server, store, [], service="svc", auth=auth, coverage=("fake:x", Refreshing())
+        )
+        assert record.code_coverage is not None
+        for text in (
+            record.model_dump_json(),
+            render_markdown(record),
+            render_html(record),
+            store.coverage("svc", record.run_id).model_dump_json(),
+            caplog.text,
+        ):
+            assert seen[-1] not in text
+    assert len(set(seen)) == 3
 
 
 def test_without_the_option_there_is_no_coverage_and_no_section(
