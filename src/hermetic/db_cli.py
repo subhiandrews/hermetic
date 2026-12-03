@@ -64,7 +64,7 @@ def status_command(database_url: DatabaseUrl) -> None:
 @db_app.command("import")
 def import_command(
     source: Annotated[
-        Path, typer.Argument(help="A history directory of JSON runs (default: .hermetic/runs).")
+        Path, typer.Argument(help="A history directory of JSON runs, for example .hermetic/runs.")
     ],
     database_url: DatabaseUrl,
 ) -> None:

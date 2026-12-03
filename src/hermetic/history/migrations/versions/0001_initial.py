@@ -31,7 +31,7 @@ def upgrade() -> None:
         sa.Column("finished_at", sa.String(40), nullable=False),
         sa.Column("target", sa.Text, nullable=False),
         sa.Column("spec_hash", sa.String(128)),
-        sa.Column("service_version", sa.String(128)),
+        sa.Column("service_version", sa.Text),
         sa.Column("prompt_version", sa.String(128)),
         sa.Column("tool_version", sa.String(64), nullable=False),
         sa.Column("schema_version", sa.Integer, nullable=False),

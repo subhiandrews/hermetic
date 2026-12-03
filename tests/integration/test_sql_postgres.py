@@ -13,7 +13,7 @@ from collections.abc import Iterator
 import pytest
 
 from hermetic.history import SqlRunStore
-from hermetic.history.migrate import current_revision, head_revision, upgrade
+from hermetic.history.migrate import MigrationError, current_revision, head_revision, upgrade
 from tests.factories import make_record, make_result
 from tests.integration.helpers import require_docker
 from tests.unit.test_sql_store import rich_record
@@ -44,18 +44,18 @@ def postgres_url() -> Iterator[str]:
         capture_output=True,
     )  # fmt: skip
     try:
+        url = f"postgresql://hermetic:hermetic@127.0.0.1:{port}/hermetic"
+        # pg_isready answers while the image's init server is still up (it restarts after), so
+        # wait until the published port accepts a real connection.
         for _ in range(60):
-            ready = subprocess.run(
-                ["docker", "exec", name, "pg_isready", "-U", "hermetic", "-d", "hermetic"],
-                capture_output=True,
-                check=False,
-            )
-            if ready.returncode == 0:
+            try:
+                current_revision(url)
                 break
-            time.sleep(1)
+            except MigrationError:
+                time.sleep(1)
         else:
             pytest.fail("PostgreSQL did not become ready")
-        yield f"postgresql://hermetic:hermetic@127.0.0.1:{port}/hermetic"
+        yield url
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
 

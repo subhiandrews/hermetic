@@ -292,6 +292,28 @@ def test_an_unreachable_database_is_a_migration_error_that_hides_the_url(tmp_pat
         assert "hunter2" not in str(raised.value)
 
 
+def test_a_database_stamped_by_a_newer_version_is_a_migration_error(tmp_path: Path) -> None:
+    location = database(tmp_path)
+    upgrade(location)
+    with make_engine(location).begin() as connection:
+        connection.execute(text("UPDATE alembic_version SET version_num = 'from_the_future'"))
+    with pytest.raises(MigrationError) as raised:
+        upgrade(location)
+    assert "from_the_future" not in str(raised.value)
+
+
+def test_a_long_service_version_is_kept(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(rich_record(service_version="1.0.0-" + "x" * 500))
+    assert store.get("default", "r1").service_version == "1.0.0-" + "x" * 500
+
+
+def test_a_password_with_an_unencoded_at_sign_is_a_store_error_that_hides_it() -> None:
+    with pytest.raises(RunStoreError) as raised:
+        make_engine("postgresql://user:pa@ss:word@host/db")
+    assert "pa@ss" not in str(raised.value) and "word" not in str(raised.value)
+
+
 def test_the_migrations_build_exactly_the_tables_the_store_uses(url: str) -> None:
     with make_engine(url).connect() as connection:
         differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)

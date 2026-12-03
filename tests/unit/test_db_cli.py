@@ -11,6 +11,7 @@ from hermetic.cli import app
 from hermetic.history import FileRunStore, SqlRunStore
 from hermetic.history.importer import import_runs
 from hermetic.history.migrate import head_revision, upgrade
+from hermetic.history.store import RunStoreError
 from tests.factories import make_record, make_result
 
 runner = CliRunner()
@@ -89,3 +90,15 @@ def test_importing_an_empty_history_copies_nothing(tmp_path: Path) -> None:
     upgrade(url)
     result = import_runs(FileRunStore(tmp_path / "none"), SqlRunStore(url))
     assert (result.runs, result.services) == (0, 0)
+
+
+def test_a_run_that_is_listed_but_unreadable_does_not_stop_the_import(tmp_path: Path) -> None:
+    files = write_history(tmp_path / "runs")
+    (tmp_path / "runs" / "alpha" / "a2.json").write_text("{not json")  # indexed, then corrupted
+    url = database(tmp_path)
+    upgrade(url)
+    with pytest.raises(RunStoreError):
+        files.get("alpha", "a2")
+    result = import_runs(files, SqlRunStore(url))
+    assert (result.runs, result.services) == (2, 2)
+    assert {s.run_id for s in SqlRunStore(url).list()} == {"a1", "b1"}
