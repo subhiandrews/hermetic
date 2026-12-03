@@ -316,3 +316,53 @@ def test_no_args_shows_help() -> None:
     result = runner.invoke(app, [])
     assert "Usage" in result.output
     assert "version" in result.output
+
+
+def serve_and_post(monkeypatch: pytest.MonkeyPatch, args: list[str], env: dict[str, str]) -> None:
+    """Start `serve` with only `env` set for the history, then post a run to the app it built."""
+    from tests.factories import make_record
+
+    calls = fake_uvicorn(monkeypatch)
+    for name in ("HERMETIC_HISTORY", "HERMETIC_DATABASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("HERMETIC_API_TOKEN", STRONG)
+    assert runner.invoke(app, ["serve", *args]).exit_code == 0
+    ((served, _),) = calls
+    client = TestClient(served, base_url="http://localhost")
+    response = client.post(
+        "/api/services/default/runs",
+        content=make_record("r1").model_dump_json(),
+        headers={"Authorization": f"Bearer {STRONG}"},
+    )
+    assert response.status_code == 201
+
+
+def test_serve_reads_where_history_is_kept_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    serve_and_post(monkeypatch, [], {"HERMETIC_HISTORY": str(tmp_path)})
+    assert (tmp_path / "default" / "r1.json").exists()
+
+
+def test_serve_falls_back_to_the_database_url_hermetic_db_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from hermetic.history import open_store
+
+    url = f"sqlite:///{tmp_path / 'h.db'}"
+    result = runner.invoke(app, ["db", "upgrade", "--database-url", url])
+    assert result.exit_code == 0
+    serve_and_post(monkeypatch, [], {"HERMETIC_DATABASE_URL": url})
+    assert [r.run_id for r in open_store(url).list()] == ["r1"]
+
+
+def test_the_history_variable_wins_over_the_database_variable_and_the_flag_over_both(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env = {"HERMETIC_HISTORY": str(tmp_path / "a"), "HERMETIC_DATABASE_URL": "sqlite:///unused"}
+    serve_and_post(monkeypatch, [], env)
+    assert (tmp_path / "a" / "default" / "r1.json").exists()
+    serve_and_post(monkeypatch, ["--history-dir", str(tmp_path / "b")], env)
+    assert (tmp_path / "b" / "default" / "r1.json").exists()
