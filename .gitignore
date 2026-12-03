@@ -228,3 +228,7 @@ __marimo__/
 
 # Playwright MCP browser-check output (local, not committed)
 .playwright-mcp/
+
+# Evaluation outputs: kept local, except the baselines worth comparing against.
+/eval/results/*
+!/eval/results/baselines/

@@ -1,0 +1,82 @@
+{
+  "_comment": "Known places where a service departs from its own spec or from sound behaviour, found by hand. A result matches a divergence when it failed or errored and satisfies every key of at least one matcher: test (substring of the test id), operation (substring of its operation id or of the operation that answered), cause, status (the answer's status), message (substring of the failure text). Substrings ignore case. phase0.py shows, per divergence, the tests it matched or 'not caught'.",
+  "divergences": [
+    {
+      "id": "petstore-no-auth-enforcement",
+      "service": "petstore",
+      "description": "Operations the spec protects answer 2xx without a credential",
+      "matchers": [{"cause": "unprotected"}]
+    },
+    {
+      "id": "petstore-add-pet-500-without-id",
+      "service": "petstore",
+      "description": "addPet answers 500 when the body has no id",
+      "matchers": [{"operation": "addPet", "cause": "service", "status": 500}]
+    },
+    {
+      "id": "petstore-delete-missing-order-200",
+      "service": "petstore",
+      "description": "deleteOrder answers 200 for an order that does not exist",
+      "matchers": [{"operation": "deleteOrder", "status": 200}]
+    },
+    {
+      "id": "petstore-delete-missing-user-200",
+      "service": "petstore",
+      "description": "deleteUser answers 200 for a user that does not exist",
+      "matchers": [{"operation": "deleteUser", "status": 200}]
+    },
+    {
+      "id": "petstore-login-text-labelled-json",
+      "service": "petstore",
+      "description": "loginUser sends plain text with a JSON content type",
+      "matchers": [{"operation": "loginUser"}]
+    },
+    {
+      "id": "conduit-node-unknown-article-500-or-200",
+      "service": "conduit-node",
+      "description": "An unknown article answers 500, or 200 where the spec says 404",
+      "matchers": [
+        {"test": "unknown_article", "cause": "service"},
+        {"test": "nonexistent_article", "cause": "service"},
+        {"test": "article_not_found", "cause": "service"},
+        {"test": "nonexistent_article", "status": 200}
+      ]
+    },
+    {
+      "id": "conduit-node-200-for-201",
+      "service": "conduit-node",
+      "description": "A create answers 200 where the spec says 201",
+      "matchers": [{"operation": "Create", "cause": "undocumented", "status": 200}]
+    },
+    {
+      "id": "conduit-rust-negative-feed-offset-500",
+      "service": "conduit-rust",
+      "description": "A negative offset on the feed answers 500",
+      "matchers": [{"test": "negative_offset", "cause": "service", "status": 500}]
+    },
+    {
+      "id": "conduit-rust-200-for-201",
+      "service": "conduit-rust",
+      "description": "A create answers 200 where the spec says 201",
+      "matchers": [{"operation": "Create", "cause": "undocumented", "status": 200}]
+    },
+    {
+      "id": "fsft-password-recovery-html-header",
+      "service": "fsft",
+      "description": "password-recovery-html-content fails with 'Invalid HTTP header name'",
+      "matchers": [
+        {"operation": "recover_password_html_content"},
+        {"message": "Invalid HTTP header name"}
+      ]
+    },
+    {
+      "id": "petclinic-visit-date-drift",
+      "service": "petclinic",
+      "description": "In-memory data drift: a visit dated +57084-05-06 fails the visit shape tests",
+      "matchers": [
+        {"test": "list_pets_visits_shape"},
+        {"test": "list_visits_item_shape"}
+      ]
+    }
+  ]
+}
