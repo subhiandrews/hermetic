@@ -13,6 +13,7 @@ function readable(code: CodeCoverage): boolean {
     isCount(code.lines_covered) &&
     isCount(code.lines_total) &&
     (code.error === undefined || code.error === null || typeof code.error === "string") &&
+    (code.files_omitted == null || isCount(code.files_omitted)) &&
     (code.branches_covered == null) === (code.branches_total == null) &&
     (code.branches_covered == null || (isCount(code.branches_covered) && isCount(code.branches_total))) &&
     Array.isArray(files) &&

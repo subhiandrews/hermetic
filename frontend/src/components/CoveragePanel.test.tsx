@@ -136,6 +136,10 @@ describe("the coverage panel of a run", () => {
     ["counts that are not numbers", { source: "x", lines_covered: "8", lines_total: 10 }],
     ["a branch count without its total", { source: "x", lines_covered: 1, lines_total: 2, branches_covered: 1 }],
     ["a file without a count", { source: "x", lines_covered: 1, lines_total: 2, files: [{ path: "a" }] }],
+    [
+      "a count of omitted files that is not a number",
+      { source: "x", lines_covered: 1, lines_total: 2, files: [{ path: "a", lines_covered: 1, lines_total: 2 }], files_omitted: "2" },
+    ],
     ["an error that is not text", { source: "x", lines_covered: 1, lines_total: 2, error: 5 }],
   ])("reads a code coverage with %s as unreadable", async (_name, code) => {
     stub(() => ({ ...coverage(null), code }));
