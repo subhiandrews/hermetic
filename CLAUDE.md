@@ -11,7 +11,7 @@ Hermetic is an open-source agentic tester for REST microservices: given an OpenA
 Uses [uv](https://docs.astral.sh/uv/); Python 3.12+.
 
 ```bash
-uv sync --group dev
+uv sync --group dev --all-extras
 uv run pytest --cov                              # full suite; fails under 100% line+branch coverage
 uv run pytest tests/unit/test_cli.py::test_version_prints_package_version   # single test
 uv run pytest -m live                            # opt-in tests that call the real Claude API

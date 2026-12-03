@@ -2,17 +2,27 @@
 
 Hermetic is an open-source, agentic tester for REST microservices. Give it an OpenAPI spec and any design or architecture docs. It works out the service's external dependencies (databases, caches, downstream HTTP services), stands them up as mocks, generates a runnable test suite, runs it, and reports failures with a `curl` command you can paste to reproduce each one.
 
-Each run is kept in a local history. A web dashboard shows past runs, which tests failed and why, and each failing test's request, response and logs with a `curl` to reproduce it. The reports also list which tests were added, modified, or dropped since the last run, and why.
+Each run is kept in a local history. An optional web dashboard, installed separately, shows past runs, which tests failed and why, and each failing test's request, response and logs with a `curl` to reproduce it. The reports also list which tests were added, modified, or dropped since the last run, and why.
 
 > **Status:** early (v0.10). Every stage in the pipeline works end to end: ingest, discover, provision, generate, run, report and history. It is young, so read [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Known limits) before you rely on it. To add your own report destination, see [`docs/writing-sinks.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/writing-sinks.md).
 
 ## Install
+
+Hermetic is two separate pieces. Install the one you need; neither requires the other.
+
+**The CLI** writes and runs the tests (`discover`, `generate`, `run` and the rest). It runs on a laptop or in CI.
 
 ```bash
 pip install hermetic-agent    # once published; the command it installs is `hermetic`
 # or run the container
 docker run --rm ghcr.io/subhiandrews/hermetic --help
 ```
+
+`pip install hermetic-agent` is the CLI alone, without the server and database libraries. `hermetic serve` and `hermetic db` need `pip install "hermetic-agent[dashboard]"`, and say so if they are run without it.
+
+**The dashboard** shows the recorded runs, for a team. It is its own set of containers (a web page, an API and a PostgreSQL database) and is installed on a server, not with the CLI. Its images are published on release tags as `ghcr.io/subhiandrews/hermetic-dashboard-api` and `ghcr.io/subhiandrews/hermetic-dashboard-web`. See [Dashboard](#dashboard) below and [`docs/dashboard.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/dashboard.md).
+
+By default a run is recorded in `.hermetic/runs/` on the machine that ran it, so the CLI is complete without a dashboard.
 
 ## Use
 
@@ -26,7 +36,7 @@ hermetic generate openapi.yaml --docs docs/      # writes tests/<service>/ from 
                                                   # a request with no credential or a junk one (--no-security leaves them out and removes earlier ones)
 hermetic generate openapi.yaml --docs docs/ --check   # CI: lists what is out of date, writes nothing, exits 1 if anything is
 hermetic run --target http://localhost:8080 --spec openapi.yaml --auth bearer=API_TOKEN   # runs it and records the run
-hermetic serve                                   # the API behind the dashboard, at http://127.0.0.1:8000 (see Web UI)
+hermetic serve                                   # only for the dashboard: its API, at http://127.0.0.1:8000 (see Dashboard)
 hermetic export --service <service>              # packs the tests into hermetic-tests-<service>.zip
 hermetic publish --service <service>             # hands the tests to a publisher (local, or --publisher github-pr)
 ```
@@ -47,34 +57,23 @@ If the service stops answering during a run (a test crashed it, or it went down)
 
 To see what the service printed when a test fails, tell the run where its logs are: `hermetic run --logs docker=<container>` (a container name or id; repeatable) puts the lines printed while each failing test ran under that test in the reports and the web UI. The run's credentials are masked in them and nothing else is, so leave it off for a service that logs other secrets. Every result also records when the test ran, for logs kept elsewhere; to read them from another place (Kubernetes, a log service), see [`docs/writing-log-sources.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/writing-log-sources.md).
 
-### Web UI
+## Dashboard
 
-The dashboard lists the services (version, latest run, a trend of their last 20 runs), each service's runs, the failures of a run grouped by cause with a `curl` to reproduce each, and every test's request, response and logs. It is a React app (`frontend/`) served by nginx over the API that `hermetic serve` provides; `hermetic serve` itself answers only `/api` and `/healthz`, so on its own it has no page. The page loads nothing from another origin and is served with a strict content security policy.
-
-The dashboard stack is three services and a one-shot migration, kept in a PostgreSQL database that survives restarts. From the repo root:
+The dashboard lists the services (version, latest run, a trend of their last 20 runs), each service's runs, the failures of a run grouped by cause with a `curl` to reproduce each, and every test's request, response and logs. It is optional and installed separately from the CLI: a React app (`frontend/`) served by nginx, over the API that `hermetic serve` provides, over a PostgreSQL database. The page loads nothing from another origin and is served with a strict content security policy.
 
 ```bash
+git clone https://github.com/subhiandrews/hermetic.git && cd hermetic
 echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > docker/.env      # once; letters and digits only
-docker compose -f docker/docker-compose.dashboard.yml up --build       # then open http://localhost:8080
+docker compose -f docker/docker-compose.dashboard.yml up --build -d --wait   # then open http://localhost:8080
 ```
 
-Bring existing history in with `hermetic db import` (safe to run again), here from a `.hermetic/runs` directory:
+That builds the images from the clone. On a server, `docs/dashboard.md` shows how to install from the published images with only the compose file and a `.env`, no clone. Either way it needs only Docker Compose, not the CLI. The page is empty until runs arrive: record them from the CLI with `hermetic run --history-dir <dashboard url>`, or copy in existing ones with `hermetic db import`. The install guide, [`docs/dashboard.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/dashboard.md), also covers connecting the CLI, configuration, using your own PostgreSQL, upgrades, backups and running without Docker.
 
-```bash
-docker compose -f docker/docker-compose.dashboard.yml run --rm --no-deps \
-  -v "$PWD/.hermetic/runs:/runs:ro" migrate db import /runs
-```
+Product requirements are in [`docs/prd-dashboard.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/prd-dashboard.md), the UI design in [`docs/design/dashboard-frontend.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/design/dashboard-frontend.md), and the API specification (OpenAPI) in [`docs/api/`](https://github.com/subhiandrews/hermetic/tree/main/docs/api).
 
-The port is published on loopback only (`HERMETIC_BIND` and `HERMETIC_PORT` change that) and reads are not authenticated yet, so keep it off a shared network. For any other host name than `localhost`, add `--allowed-host <name>` to the backend's `command` in the compose file; without it that name gets a `421`. To record runs from other machines, set `HERMETIC_API_TOKEN` (32 or more characters, in `docker/.env`) and run `hermetic run --history-dir https://your-server`, which reads the same variable; put a TLS proxy in front. See [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Database, Central history).
+The port is published on loopback only and reads are not authenticated yet, so keep it off a shared network. How it is built is in [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Database, Dashboard, Central history).
 
 `hermetic serve` and `hermetic run` read where history lives from `--history-dir`, else `HERMETIC_HISTORY`, else `HERMETIC_DATABASE_URL` (the variable `hermetic db` reads), else `.hermetic/runs`, so a database password never has to be on a command line.
-
-Without Docker, `hermetic serve` runs the API on loopback (it refuses a `Host` header it was not started for) and `npm run dev` in `frontend/` serves the page and proxies `/api` to it:
-
-```bash
-hermetic serve                      # the API, at http://127.0.0.1:8000
-cd frontend && npm ci && npm run dev
-```
 
 ## Examples
 
@@ -89,7 +88,7 @@ How the examples are checked is in [`docs/architecture.md`](https://github.com/s
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12+.
 
 ```bash
-uv sync --group dev
+uv sync --group dev --all-extras
 uv run pytest --cov
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run hermetic version

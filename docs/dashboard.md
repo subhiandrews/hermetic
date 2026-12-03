@@ -1,0 +1,164 @@
+# Installing the dashboard
+
+The dashboard is a separate product from the Hermetic command line. You can run either without the other.
+
+| | Hermetic CLI | Dashboard |
+|---|---|---|
+| What it does | `discover`, `generate`, `run` and the rest: writes and runs tests, records each run | Shows the recorded runs: services, history, failures and the `curl` for each |
+| Where it runs | A laptop or a CI job | One server, for a team |
+| Installed with | `pip install hermetic-agent`, or the `ghcr.io/subhiandrews/hermetic` image | Docker Compose with the published images (below); `pip install "hermetic-agent[dashboard]"` only for a host without Docker |
+| Needs | Python 3.12+, and Docker only for the mock stack | Docker Compose; it brings its own PostgreSQL |
+| Stores | Run history in `.hermetic/runs/` (JSON files) | Run history in PostgreSQL |
+
+Neither needs the other. A machine that only runs tests never installs the dashboard, and a machine that hosts the dashboard never installs the CLI. They meet at one point: a run is recorded either to a local directory or to a dashboard (see [Connect the CLI](#connect-the-cli-to-a-dashboard)).
+
+## What you install
+
+Four containers, defined in `docker/docker-compose.dashboard.yml`:
+
+| Container | Image | Job |
+|---|---|---|
+| `postgres` | `postgres:16-alpine` | Keeps the history in a named volume, so it survives restarts |
+| `migrate` | `ghcr.io/subhiandrews/hermetic-dashboard-api` | Runs `hermetic db upgrade` once, then exits |
+| `backend` | `ghcr.io/subhiandrews/hermetic-dashboard-api` | `hermetic serve`: the API, at `/api` and `/healthz` |
+| `frontend` | `ghcr.io/subhiandrews/hermetic-dashboard-web` | nginx: the React app, and a proxy for `/api` and `/healthz` |
+
+Only `frontend` publishes a port, on loopback. The compose file never mounts the Docker socket; that is what the laptop file (`docker/docker-compose.yml`) does for the mock stack, and it is a different file for a different job.
+
+The release workflow (`.github/workflows/release.yml`) publishes the images to GitHub Container Registry when a release tag (`v*`) is pushed, tagged `1.2.3`, `1.2` and (for a release that is not a pre-release) `latest`. Set `HERMETIC_VERSION` to choose one; the default is `latest`. The API image is the CLI plus the `dashboard` extra (`docker build --target dashboard -f docker/Dockerfile .` builds it); the dashboard only runs its `serve` and `db` commands. The plain CLI image, `ghcr.io/subhiandrews/hermetic`, does not carry the server libraries.
+
+## Install
+
+Requires Docker with Compose v2. Pick one.
+
+**Without cloning**, from the published images: download the compose file and make a `.env` next to it.
+
+```bash
+mkdir hermetic-dashboard && cd hermetic-dashboard
+curl -fsSLO https://raw.githubusercontent.com/subhiandrews/hermetic/v0.10.0/docker/docker-compose.dashboard.yml
+echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > .env     # once; letters and digits only
+echo "HERMETIC_VERSION=0.10.0" >> .env                        # the release you downloaded the file at
+docker compose -f docker-compose.dashboard.yml up -d --wait
+```
+
+Use the tag of a release that has published images in place of `v0.10.0`, and the same number (without the `v`) as `HERMETIC_VERSION`, so the file and the images match. Images exist only for releases made after the images began to be published. For production, pin by digest instead (`ghcr.io/subhiandrews/hermetic-dashboard-api@sha256:...`), so a pull never changes what runs.
+
+**From a clone**, building the images yourself:
+
+```bash
+git clone https://github.com/subhiandrews/hermetic.git
+cd hermetic
+echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > docker/.env    # once; letters and digits only
+docker compose -f docker/docker-compose.dashboard.yml up --build -d --wait
+```
+
+Open <http://localhost:8080>. It is empty until a run is recorded to it or history is imported.
+
+The clone keeps its `.env` at `docker/.env`; the download keeps it beside the compose file. `docker/.env` is ignored by git. Keep it: the password is also stored in the database volume, so a new password in a later file does not change the one the database already has.
+
+## Load existing history
+
+`hermetic db import` copies a history directory of JSON runs into the database. It is safe to run again: a run that is already there is replaced, never duplicated. With the stack up, from a clone (with the downloaded file, use its path after `-f`):
+
+```bash
+docker compose -f docker/docker-compose.dashboard.yml run --rm --no-deps \
+  -v "$PWD/.hermetic/runs:/runs:ro" migrate db import /runs
+```
+
+Change the left side of `-v` to the directory you are importing. Import each directory in turn.
+
+## Connect the CLI to a dashboard
+
+By default `hermetic run` records to `.hermetic/runs/` on the machine that ran it. To record to a dashboard instead, give the dashboard a token and point `run` at it.
+
+1. On the dashboard host, add a token of 32 or more characters to `docker/.env` and restart:
+
+   ```bash
+   echo "HERMETIC_API_TOKEN=$(openssl rand -hex 24)" >> docker/.env
+   docker compose -f docker/docker-compose.dashboard.yml up -d
+   ```
+
+   Without a token the API is read-only.
+
+2. On the machine that runs tests, with the same token in its environment:
+
+   ```bash
+   export HERMETIC_API_TOKEN=...            # the same value
+   hermetic run --target http://localhost:8080 --spec openapi.yaml --auth bearer=API_TOKEN \
+     --history-dir https://dashboard.example.com
+   ```
+
+   (`--history-dir` can be an `http://localhost` address for a dashboard on the same machine.)
+
+`HERMETIC_HISTORY` sets the same thing without a flag. The token is sent only over TLS, or over plain `http` to this machine; put a TLS proxy in front of any dashboard that other machines reach.
+
+## Configuration
+
+Set these in `docker/.env` (or the environment).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HERMETIC_DB_PASSWORD` | none, required | The database password. Letters and digits only |
+| `HERMETIC_API_TOKEN` | none | Lets `hermetic run --history-dir <url>` record runs; 32 or more characters |
+| `HERMETIC_BIND` | `127.0.0.1` | The address the page is published on |
+| `HERMETIC_PORT` | `8080` | The port it is published on |
+
+Reads are not authenticated yet, and a run record can hold request and response bodies, so keep the port on loopback or a private network.
+
+A host name other than `localhost` is refused with a `421` until you allow it: add `--allowed-host <name>` to the backend's `command` in the compose file.
+
+## Use your own PostgreSQL
+
+The dashboard needs only a database URL. To use a server you already run, drop the `postgres` service from the compose file, and give `migrate` and `backend` your URL as `HERMETIC_DATABASE_URL` (migrate) and `HERMETIC_HISTORY` (backend), for example `postgresql://hermetic:<password>@db.example.com:5432/hermetic`. PostgreSQL is the database the dashboard is built and tested on. The same code runs on SQLite, which suits tests and trials, not a shared server.
+
+## Upgrade
+
+The database changes only by adding, so an upgrade never needs the old data to be rebuilt. From the clone:
+
+```bash
+git pull
+docker compose -f docker/docker-compose.dashboard.yml up --build -d --wait
+```
+
+From the published images, set `HERMETIC_VERSION` to the new release and run `docker compose -f docker-compose.dashboard.yml pull && docker compose -f docker-compose.dashboard.yml up -d --wait`.
+
+`migrate` runs again first and brings the tables up to date; running it twice does nothing. `hermetic db status` (with `--database-url` or `HERMETIC_DATABASE_URL`) says whether a database is behind, and exits `1` if it is.
+
+## Back up and remove
+
+```bash
+# back up
+docker compose -f docker/docker-compose.dashboard.yml exec -T postgres \
+  pg_dump -U hermetic hermetic > hermetic-backup.sql
+
+# stop, keeping the data
+docker compose -f docker/docker-compose.dashboard.yml down
+
+# stop and delete the data
+docker compose -f docker/docker-compose.dashboard.yml down -v
+```
+
+## Without Docker
+
+For development, or a host without Docker. `hermetic serve` and `hermetic db` are commands of the Hermetic package, and need its `dashboard` extra (the server and database libraries; the plain CLI install leaves them out and says so):
+
+```bash
+pip install "hermetic-agent[dashboard]"
+export HERMETIC_DATABASE_URL=postgresql://hermetic:<password>@localhost:5432/hermetic
+hermetic db upgrade                 # creates or updates the tables
+hermetic serve                      # the API, at http://127.0.0.1:8000
+
+cd frontend && npm ci && npm run dev    # the page, proxying /api to it
+```
+
+`hermetic serve` alone has no page; the React app in `frontend/` is the page. For a production build, `npm run build` writes static files for any web server that proxies `/api/` and `/healthz` to the API; `frontend/nginx/` shows the headers it expects.
+
+## Troubleshooting
+
+- **The page is empty.** No run has been recorded or imported yet. `curl http://localhost:8080/api/services` shows what the API holds.
+- **`set HERMETIC_DB_PASSWORD`.** `docker/.env` is missing; run the `echo` line in Install from the repository root.
+- **`421` from another host name.** Add `--allowed-host <name>` to the backend `command`.
+- **The backend cannot connect after a password change.** The database keeps the password it was created with. Put the old one back, or `down -v` to start empty.
+- **`hermetic db status` exits 1.** The database is behind this version; `hermetic db upgrade` (or `up --build`) brings it up to date.
+
+How it is built, and what it does not do yet, is in [`docs/architecture.md`](architecture.md) (Database, Dashboard, Known limits).

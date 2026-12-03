@@ -7,9 +7,9 @@ from typing import Annotated
 
 import typer
 
-from hermetic.history import FileRunStore, RunStoreError, SqlRunStore
+from hermetic.history import FileRunStore, RunStoreError
+from hermetic.history.extras import DashboardExtraError, needs_dashboard_extra
 from hermetic.history.importer import import_runs
-from hermetic.history.migrate import MigrationError, current_revision, head_revision, upgrade
 
 DATABASE_URL_ENV = "HERMETIC_DATABASE_URL"
 
@@ -31,13 +31,29 @@ DatabaseUrl = Annotated[
 ]
 
 
+def _require_dashboard_extra() -> None:
+    """Stop with a clear error unless the migration libraries (the dashboard extra) are installed.
+
+    Callers then import `hermetic.history.migrate` themselves, so mypy keeps its real types.
+    """
+    try:
+        with needs_dashboard_extra():
+            from hermetic.history import migrate  # noqa: F401
+    except DashboardExtraError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+
+
 @db_app.command("upgrade")
 def upgrade_command(database_url: DatabaseUrl) -> None:
     """Create the tables, or bring them up to date. Safe to run again, and before every start."""
+    _require_dashboard_extra()
+    from hermetic.history import migrate
+
     try:
-        before = current_revision(database_url)
-        revision = upgrade(database_url)
-    except (MigrationError, RunStoreError) as exc:
+        before = migrate.current_revision(database_url)
+        revision = migrate.upgrade(database_url)
+    except (migrate.MigrationError, RunStoreError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
     if before == revision:
@@ -49,12 +65,15 @@ def upgrade_command(database_url: DatabaseUrl) -> None:
 @db_app.command("status")
 def status_command(database_url: DatabaseUrl) -> None:
     """Say which revision the database is at; exit 1 when it needs `hermetic db upgrade`."""
+    _require_dashboard_extra()
+    from hermetic.history import migrate
+
     try:
-        current = current_revision(database_url)
-    except (MigrationError, RunStoreError) as exc:
+        current = migrate.current_revision(database_url)
+    except (migrate.MigrationError, RunStoreError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
-    head = head_revision()
+    head = migrate.head_revision()
     typer.echo(f"database revision: {current or 'none'}; this version expects: {head}")
     if current != head:
         typer.echo("run `hermetic db upgrade`", err=True)
@@ -70,7 +89,11 @@ def import_command(
 ) -> None:
     """Copy the runs in a history directory into the database. Safe to run again."""
     try:
-        result = import_runs(FileRunStore(source), SqlRunStore(database_url))
+        with needs_dashboard_extra():
+            from hermetic.history.sql_store import SqlRunStore
+
+            destination = SqlRunStore(database_url)
+        result = import_runs(FileRunStore(source), destination)
     except RunStoreError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None

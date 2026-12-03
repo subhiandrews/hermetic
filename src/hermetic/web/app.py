@@ -11,9 +11,11 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response, Security
+from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, PlainTextResponse
-from pydantic import ValidationError
+from fastapi.security import HTTPBearer
+from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from hermetic.history import (
@@ -44,6 +46,25 @@ DEFAULT_RUN_LIMIT = 200
 MAX_RUN_LIMIT = 10_000
 MAX_INGEST_BYTES = 10 * 1024 * 1024  # a run with every exchange recorded is far below this
 
+API_VERSION = "1"  # of the HTTP API in docs/api/openapi.json, not of the package
+
+_DESCRIPTION = """\
+The run history behind the Hermetic dashboard: services, their runs, the results of a run and
+the curl commands that reproduce its failures. Everything under `/api` is JSON.
+
+Reading is open to whoever can reach the server. Sending a run (`POST`) needs the bearer token
+the server was started with (`HERMETIC_API_TOKEN`); without one, ingest is off. Every response
+carries `Cache-Control: no-store` and the security headers; a request whose `Host` header is
+not on the server's allowed list is refused with 421.
+"""
+
+_TAGS = [
+    {"name": "services", "description": "Services and their newest runs."},
+    {"name": "runs", "description": "Runs of a service, and sending a run to the server."},
+    {"name": "results", "description": "The results of one run and of one test."},
+    {"name": "failures", "description": "Reproduction commands for a run's failed tests."},
+]
+
 _logger = logging.getLogger("hermetic.web")
 _SECURITY_HEADERS = {
     # Nothing from another origin and no framing. The UI's own server sends its own policy.
@@ -54,6 +75,51 @@ _SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
 }
+
+
+class Problem(BaseModel):
+    """The body of an error answer."""
+
+    detail: str
+
+
+_COMMON_ERRORS: dict[int | str, dict[str, object]] = {
+    421: {
+        "description": "The `Host` header is not one the server answers to (plain text).",
+        "content": {"text/plain": {"example": "unexpected Host header"}},
+    },
+    500: {
+        "description": "The history could not be read, or an unexpected error.",
+        "model": Problem,
+    },
+}
+_NO_RUN: dict[int | str, dict[str, object]] = {
+    404: {"description": "No such run for that service.", "model": Problem}
+}
+_NO_RESULT: dict[int | str, dict[str, object]] = {
+    404: {"description": "No such run, or no such test in it.", "model": Problem}
+}
+_INGEST_ERRORS: dict[int | str, dict[str, object]] = {
+    401: {"description": "The bearer token is missing or wrong.", "model": Problem},
+    403: {
+        "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN`.",
+        "model": Problem,
+    },
+    413: {"description": "The body is larger than 10 MiB.", "model": Problem},
+    422: {
+        "description": (
+            "The body is not a valid run record, the run's `service` differs from the address, "
+            "or the `run_id` is not valid. For a bad record `detail` lists `{loc, msg}` "
+            "problems (never the input); otherwise it is a message."
+        )
+    },
+}
+_STATUS_DOC = "Keep only results with this status; repeat the parameter for several."
+_CAUSE_DOC = "Keep only failures with this cause."
+_LIMIT_DOC = "The most runs to return, newest first."
+_SERVICE = PathParam(description="The service name.")
+_RUN_ID = PathParam(description="The run id, unique only within its service.")
+_bearer = HTTPBearer(auto_error=False, description="The server's `HERMETIC_API_TOKEN`.")
 
 
 def _harden(response: Response, path: str) -> None:
@@ -119,7 +185,18 @@ def create_app(
     if "" in allowed:  # it would also match a request that sends no Host header
         raise ValueError("an allowed host cannot be empty")
     # The interactive docs load script from a CDN, which the policy above does not allow.
-    app = FastAPI(title="Hermetic", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+    app = FastAPI(
+        title="Hermetic run history API",
+        summary="Services, runs, results and failure curls recorded by `hermetic run`.",
+        description=_DESCRIPTION,
+        version=API_VERSION,
+        openapi_tags=_TAGS,
+        servers=[{"url": "http://127.0.0.1:8000", "description": "`hermetic serve` defaults"}],
+        responses=_COMMON_ERRORS,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
 
     @app.middleware("http")
     async def guard(
@@ -176,24 +253,70 @@ def create_app(
                 401, "missing or wrong token", headers={"WWW-Authenticate": "Bearer"}
             )
 
-    @app.get("/api/runs")
+    @app.get(
+        "/api/runs",
+        tags=["runs"],
+        summary="List the newest runs of every service",
+        operation_id="listRuns",
+    )
     def list_runs(
-        limit: Annotated[int, Query(ge=1, le=MAX_RUN_LIMIT)] = DEFAULT_RUN_LIMIT,
+        limit: Annotated[int, Query(ge=1, le=MAX_RUN_LIMIT, description=_LIMIT_DOC)] = (
+            DEFAULT_RUN_LIMIT
+        ),
     ) -> list[RunSummary]:
+        """Run summaries across all services, newest first, capped at `limit`."""
         return store.list()[:limit]  # newest first; history only grows, so the payload is capped
 
-    @app.get("/api/services")
+    @app.get(
+        "/api/services",
+        tags=["services"],
+        summary="List services with their newest runs",
+        operation_id="listServices",
+    )
     def list_services() -> list[ServiceSummary]:
+        """Every service with its run count, its latest run and its newest runs (`recent`,
+        newest first, at most 20), which is what the dashboard's trend is drawn from. The list
+        is not paginated."""
         return store.services()
 
-    @app.get("/api/services/{service}/runs")
+    @app.get(
+        "/api/services/{service}/runs",
+        tags=["runs"],
+        summary="List a service's runs",
+        operation_id="listServiceRuns",
+    )
     def list_service_runs(
-        service: str, limit: Annotated[int, Query(ge=1, le=MAX_RUN_LIMIT)] = DEFAULT_RUN_LIMIT
+        service: Annotated[str, _SERVICE],
+        limit: Annotated[int, Query(ge=1, le=MAX_RUN_LIMIT, description=_LIMIT_DOC)] = (
+            DEFAULT_RUN_LIMIT
+        ),
     ) -> list[RunSummary]:
+        """The service's run summaries, newest first, capped at `limit`. An unknown service
+        gives an empty list."""
         return store.list(service)[:limit]
 
-    @app.post("/api/services/{service}/runs", status_code=201)
-    async def ingest_run(service: str, request: Request) -> RunSummary:
+    @app.post(
+        "/api/services/{service}/runs",
+        status_code=201,
+        tags=["runs"],
+        summary="Send a run to the server",
+        operation_id="ingestRun",
+        dependencies=[Security(_bearer)],  # only documents the scheme: `authorize` enforces it
+        responses=_INGEST_ERRORS,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "description": "A run record, as `hermetic run` writes it (at most 10 MiB).",
+                "content": {
+                    "application/json": {"schema": {"$ref": "#/components/schemas/RunRecord"}}
+                },
+            }
+        },
+    )
+    async def ingest_run(service: Annotated[str, _SERVICE], request: Request) -> RunSummary:
+        """Store a run record under `service`. Needs `Authorization: Bearer <token>`. The
+        record's `service` must equal the address and its `run_id` must be valid. Answers with
+        the run's summary."""
         authorize(request)  # before the body is read, so an unauthenticated client costs nothing
         body = await _read_limited(request)
         try:
@@ -218,19 +341,36 @@ def create_app(
             raise HTTPException(500, "the run could not be saved") from exc
         return summarize(record)
 
-    @app.get("/api/services/{service}/runs/{run_id}")
-    def get_run(service: str, run_id: str) -> RunRecord:
+    @app.get(
+        "/api/services/{service}/runs/{run_id}",
+        tags=["runs"],
+        summary="Get a whole run",
+        operation_id="getRun",
+        responses=_NO_RUN,
+    )
+    def get_run(service: Annotated[str, _SERVICE], run_id: Annotated[str, _RUN_ID]) -> RunRecord:
+        """The full record: every result with its exchanges and logs, the suite changes and
+        outages. Large; the dashboard reads `/results` instead."""
         # A run id is only unique within its service, so the service is part of the address.
         return store.get(service, run_id)
 
-    @app.get("/api/services/{service}/runs/{run_id}/results")
+    @app.get(
+        "/api/services/{service}/runs/{run_id}/results",
+        tags=["results"],
+        summary="Page through a run's results",
+        operation_id="listRunResults",
+        responses=_NO_RUN,
+    )
     def get_run_results(
-        service: str,
-        run_id: str,
-        status: Annotated[list[TestStatus] | None, Query()] = None,
-        cause: Cause | None = None,
-        limit: Annotated[int, Query(ge=1, le=MAX_RESULT_LIMIT)] = DEFAULT_RESULT_LIMIT,
-        offset: Annotated[int, Query(ge=0)] = 0,
+        service: Annotated[str, _SERVICE],
+        run_id: Annotated[str, _RUN_ID],
+        status: Annotated[list[TestStatus] | None, Query(description=_STATUS_DOC)] = None,
+        cause: Annotated[Cause | None, Query(description=_CAUSE_DOC)] = None,
+        limit: Annotated[
+            int,
+            Query(ge=1, le=MAX_RESULT_LIMIT, description="The page size (default 100, max 500)."),
+        ] = DEFAULT_RESULT_LIMIT,
+        offset: Annotated[int, Query(ge=0, description="How many matching results to skip.")] = 0,
     ) -> ResultsPage:
         """A page of the run's results without their payloads. `status` may repeat (the UI's
         "failed" tab is failed and error); `counts` covers the whole run, `total` the filter."""
@@ -238,13 +378,41 @@ def create_app(
             service, run_id, statuses=status, cause=cause, limit=limit, offset=offset
         )
 
-    @app.get("/api/services/{service}/runs/{run_id}/results/{test_id:path}")
-    def get_run_result(service: str, run_id: str, test_id: str) -> TestResult:
+    @app.get(
+        "/api/services/{service}/runs/{run_id}/results/{test_id:path}",
+        tags=["results"],
+        summary="Get one test's result",
+        operation_id="getRunResult",
+        responses=_NO_RESULT,
+    )
+    def get_run_result(
+        service: Annotated[str, _SERVICE],
+        run_id: Annotated[str, _RUN_ID],
+        test_id: Annotated[
+            str,
+            PathParam(
+                description="The test id, such as `tests/test_a.py::test_b`; it may contain "
+                "`/` and `::`, so it is the rest of the address."
+            ),
+        ],
+    ) -> TestResult:
+        """The test's full result: its exchanges (requests and responses), curl command,
+        warnings and service log excerpts."""
         # A test id holds "::" and may hold "/" (a file path), hence the path converter.
         return store.result(service, run_id, test_id)
 
-    @app.get("/api/services/{service}/runs/{run_id}/curls")
-    def get_run_curls(service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
+    @app.get(
+        "/api/services/{service}/runs/{run_id}/curls",
+        tags=["failures"],
+        summary="Get the curl commands of a run's failures",
+        operation_id="getRunCurls",
+        responses=_NO_RUN,
+    )
+    def get_run_curls(
+        service: Annotated[str, _SERVICE],
+        run_id: Annotated[str, _RUN_ID],
+        cause: Annotated[Cause | None, Query(description=_CAUSE_DOC)] = None,
+    ) -> FailedCurls:
         """The curl commands of the run's failed and errored tests, capped (see FailedCurls)."""
         return store.curls(service, run_id, cause)
 

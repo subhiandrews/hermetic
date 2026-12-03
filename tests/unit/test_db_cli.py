@@ -8,9 +8,10 @@ import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import app
-from hermetic.history import FileRunStore, SqlRunStore
+from hermetic.history import FileRunStore
 from hermetic.history.importer import import_runs
 from hermetic.history.migrate import head_revision, upgrade
+from hermetic.history.sql_store import SqlRunStore
 from hermetic.history.store import RunStoreError
 from tests.factories import make_record, make_result
 

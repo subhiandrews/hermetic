@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hermetic: petclinic run</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F7F8FA;font-family:Inter,system-ui,sans-serif;color:#101828}
+a{color:inherit;text-decoration:none}
+a:focus-visible,button:focus-visible{outline:2px solid #4F46E5;outline-offset:2px}
+.row:hover{background:#F9FAFB}
+.crumb:hover{color:#3730A3;text-decoration:underline}
+</style>
+</helmet>
+<div>
+  <header style="background:#fff;border-bottom:1px solid #E4E7EC">
+    <div style="max-width:1200px;margin:0 auto;padding:0 32px;height:60px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+      <a href="Main.dc.html" aria-label="Hermetic home" style="display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:-0.01em">
+        <span style="width:28px;height:28px;border-radius:8px;background:#4F46E5;display:flex;align-items:center;justify-content:center">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+        </span>
+        Hermetic
+      </a>
+      <span style="font-size:13px;color:#667085">Sample data</span>
+    </div>
+  </header>
+
+  <main style="max-width:1200px;margin:0 auto;padding:24px 32px 64px;display:flex;flex-direction:column;gap:24px">
+    <nav aria-label="Breadcrumb" style="font-size:14px;color:#667085;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <a class="crumb" href="Main.dc.html" style="color:#475467">Services</a><span aria-hidden="true">/</span>
+      <a class="crumb" href="History.dc.html" style="color:#475467">petclinic</a><span aria-hidden="true">/</span>
+      <span aria-current="page" style="color:#101828;font-weight:600">Today, 09:42</span>
+    </nav>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+          <h1 style="margin:0;font-size:28px;line-height:1.2;letter-spacing:-0.02em">Run: Today, 09:42</h1>
+          <span style="display:inline-flex;align-items:center;gap:6px;background:#FEF3F2;color:#B42318;border:1px solid #FECDCA;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:600">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Failed
+          </span>
+        </div>
+        <span style="font-size:14px;color:#667085">petclinic v3.2.1 · 4m 12s · <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px">20261202T094210Z-a3f9c1</span></span>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div role="group" aria-label="Show results" style="display:flex;gap:8px;flex-wrap:wrap">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+        <button onClick="{{ t.pick }}" aria-pressed="{{ t.pressed }}" style="display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid {{t.border}};background:{{t.bg}};color:{{t.fg}};font:600 14px Inter,system-ui,sans-serif;cursor:pointer">
+          {{t.label}}
+          <span style="background:{{t.pillBg}};color:{{t.pillFg}};border-radius:999px;padding:1px 8px;font-size:12px;font-variant-numeric:tabular-nums">{{t.count}}</span>
+        </button>
+      </sc-for>
+    </div>
+    <sc-if value="{{ showCopy }}" hint-placeholder-val="{{ true }}">
+      <button onClick="{{ copyAll }}" style="min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #D0D5DD;background:#fff;color:#344054;font:600 14px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/></svg>{{copyAllLabel}}
+      </button>
+    </sc-if>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+        <section style="display:flex;flex-direction:column;gap:10px">
+          <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
+            <h2 style="margin:0;font-size:16px;letter-spacing:-0.01em">{{g.title}} <span style="color:#667085;font-weight:500;font-variant-numeric:tabular-nums">· {{g.count}}</span></h2>
+            <span style="font-size:13px;color:#667085">{{g.desc}}</span>
+            <sc-if value="{{ g.copyable }}" hint-placeholder-val="{{ true }}">
+              <button onClick="{{ g.copy }}" style="margin-left:auto;min-height:44px;padding:0 8px;border:0;background:transparent;color:#3730A3;font:600 13px Inter,system-ui,sans-serif;cursor:pointer">{{g.copyLabel}}</button>
+            </sc-if>
+          </div>
+          <div style="background:#fff;border:1px solid #E4E7EC;border-radius:14px;box-shadow:0 1px 2px rgba(16,24,40,0.04);overflow:hidden">
+            <sc-for list="{{g.items}}" as="it" hint-placeholder-count="3">
+              <a class="row" href="Test.dc.html" style="display:flex;align-items:center;gap:16px;padding:16px 20px;border-bottom:1px solid #F2F4F7;flex-wrap:wrap">
+                <span style="flex:0 0 auto;width:28px;height:28px;border-radius:999px;background:{{it.iconBg}};color:{{it.iconFg}};display:flex;align-items:center;justify-content:center" aria-label="{{it.statusLabel}}" role="img">
+                  <sc-if value="{{ it.isFailed }}" hint-placeholder-val="{{ true }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></sc-if>
+                  <sc-if value="{{ it.isPassed }}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if>
+                  <sc-if value="{{ it.isSkipped }}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></sc-if>
+                </span>
+                <span style="flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:3px">
+                  <span style="font-size:14px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere">{{it.testId}}</span>
+                  <span style="font-size:13px;color:#475467"><b style="font-weight:600;color:#344054">{{it.operation}}</b> · {{it.message}}</span>
+                </span>
+                <sc-if value="{{ it.hasCause }}" hint-placeholder-val="{{ true }}">
+                  <span style="font-size:12px;font-weight:600;color:#3730A3;background:#EEF2FF;border:1px solid #C7D2FE;border-radius:6px;padding:2px 8px">{{it.cause}}</span>
+                </sc-if>
+                <span style="font-size:13px;color:#667085;font-variant-numeric:tabular-nums;min-width:56px;text-align:right">{{it.ms}} ms</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#98A2B3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+              </a>
+            </sc-for>
+            <sc-if value="{{ g.hasMore }}" hint-placeholder-val="{{ false }}">
+              <div style="padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#F9FAFB">
+                <span style="font-size:13px;color:#667085">{{g.moreText}}</span>
+                <button style="min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #D0D5DD;background:#fff;color:#344054;font:600 13px Inter,system-ui,sans-serif;cursor:pointer">Load more</button>
+              </div>
+            </sc-if>
+          </div>
+        </section>
+      </sc-for>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1120}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 'failed', copied: null };
+  }
+  renderVals() {
+    const tab = this.state.tab;
+    const T = (testId, operation, status, message, ms, cause) => ({ testId, operation, status, message, ms, cause: cause || '' });
+    const failed = [
+      T('test_create_visit_returns_201', 'POST /owners/{ownerId}/pets/{petId}/visits', 'failed', '500 Internal Server Error', 214, 'service'),
+      T('test_update_owner_address', 'PUT /owners/{ownerId}', 'failed', '500 Internal Server Error', 187, 'service'),
+      T('test_delete_pet_removes_visits', 'DELETE /pets/{petId}', 'failed', 'Connection reset by peer', 30012, 'service'),
+      T('test_get_owner_by_id_matches_schema', 'GET /owners/{ownerId}', 'failed', "'telephone': expected string, got null", 182, 'schema'),
+      T('test_list_pets_matches_schema', 'GET /pets', 'failed', "'birthDate': expected date, got '12/04/2019'", 96, 'schema'),
+      T('test_get_vets_sorted_by_name', 'GET /vets', 'failed', 'Expected sorted by lastName, got unsorted', 74, 'expectation')
+    ];
+    const skipped = [
+      T('test_upload_pet_photo', 'POST /pets/{petId}/photo', 'skipped', 'Multipart upload is not covered by the generated suite', 0),
+      T('test_admin_reindex', 'POST /admin/reindex', 'skipped', 'Needs credentials, none configured', 0)
+    ];
+    const passed = [
+      T('test_list_owners_returns_200', 'GET /owners', 'passed', 'OK', 88),
+      T('test_get_owner_not_found', 'GET /owners/{ownerId}', 'passed', '404 as documented', 41),
+      T('test_create_owner_returns_201', 'POST /owners', 'passed', 'OK', 131),
+      T('test_list_vets_returns_200', 'GET /vets', 'passed', 'OK', 52),
+      T('test_get_pet_by_id', 'GET /pets/{petId}', 'passed', 'OK', 63),
+      T('test_list_pet_types', 'GET /pettypes', 'passed', 'OK', 38)
+    ];
+    const style = (s) => s === 'failed'
+      ? { iconBg: '#FEF3F2', iconFg: '#B42318', isFailed: true, isPassed: false, isSkipped: false, statusLabel: 'Failed' }
+      : s === 'passed'
+        ? { iconBg: '#ECFDF3', iconFg: '#067647', isFailed: false, isPassed: true, isSkipped: false, statusLabel: 'Passed' }
+        : { iconBg: '#FFFAEB', iconFg: '#B54708', isFailed: false, isPassed: false, isSkipped: true, statusLabel: 'Skipped' };
+    const dec = (x) => ({ ...x, ...style(x.status), hasCause: x.cause !== '' });
+    const group = (title, desc, list, total) => ({
+      title, desc, count: total === undefined ? list.length : total,
+      items: list.map(dec),
+      hasMore: total !== undefined && total > list.length,
+      moreText: total !== undefined ? 'Showing ' + list.length + ' of ' + total : ''
+    });
+    const causeDesc = {
+      service: 'The service itself misbehaved, for example a 5xx or a dropped connection',
+      schema: 'A response body broke its declared schema',
+      expectation: 'The response differed from what the spec promises'
+    };
+    let groups;
+    if (tab === 'failed') {
+      groups = ['service', 'schema', 'expectation'].map((c) =>
+        group(c === 'service' ? 'Service errors' : c === 'schema' ? 'Schema mismatches' : 'Unmet expectations', causeDesc[c], failed.filter((f) => f.cause === c)));
+    } else if (tab === 'skipped') {
+      groups = [group('Skipped', 'Not run in this suite', skipped)];
+    } else if (tab === 'passed') {
+      groups = [group('Passed', 'Everything that behaved as documented', passed, 84)];
+    } else {
+      groups = [group('Failed', 'Start here', failed), group('Skipped', 'Not run in this suite', skipped), group('Passed', 'Everything that behaved as documented', passed, 84)];
+    }
+    const flash = (k) => () => {
+      this.setState({ copied: k });
+      setTimeout(() => this.setState({ copied: null }), 2000);
+    };
+    groups = groups.map((g, i) => ({
+      ...g,
+      copyable: tab === 'failed',
+      copy: flash('g' + i),
+      copyLabel: this.state.copied === 'g' + i ? 'Copied ✓' : 'Copy curls'
+    }));
+    const mk = (key, label, count, bad) => {
+      const on = tab === key;
+      return {
+        label, count, pressed: on,
+        pick: () => this.setState({ tab: key }),
+        bg: on ? (bad ? '#B42318' : '#4F46E5') : '#fff',
+        fg: on ? '#fff' : '#344054',
+        border: on ? (bad ? '#B42318' : '#4F46E5') : '#D0D5DD',
+        pillBg: on ? 'rgba(255,255,255,0.22)' : '#F2F4F7',
+        pillFg: on ? '#fff' : '#475467'
+      };
+    };
+    return {
+      tabs: [mk('failed', 'Failed', 6, true), mk('skipped', 'Skipped', 2, false), mk('passed', 'Passed', 84, false), mk('all', 'All results', 92, false)],
+      groups,
+      showCopy: tab === 'failed' || tab === 'all',
+      copyAll: flash('all'),
+      copyAllLabel: this.state.copied === 'all' ? 'Copied 6 curls ✓' : 'Copy 6 failed curls'
+    };
+  }
+}
+</script>
+</body>
+</html>

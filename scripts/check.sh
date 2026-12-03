@@ -19,7 +19,7 @@ fi
 
 run() {
   echo "check: $*" >&2
-  uv run --locked --group dev --quiet "$@" >&2 || { echo "check: '$*' failed: fix the findings above before committing" >&2; exit 1; }
+  uv run --locked --group dev --all-extras --quiet "$@" >&2 || { echo "check: '$*' failed: fix the findings above before committing" >&2; exit 1; }
 }
 
 run ruff check .

@@ -93,11 +93,6 @@ def sqlalchemy_url(location: str) -> str:
     return location
 
 
-def is_database_url(location: str) -> bool:
-    """Whether `location` names a database (as opposed to a directory or a server)."""
-    return location.lower().startswith(("postgresql://", "postgres://", "postgresql+", "sqlite:"))
-
-
 def make_engine(location: str) -> Engine:
     """The engine for a database URL. A failure never quotes the URL: it carries a password."""
     try:
