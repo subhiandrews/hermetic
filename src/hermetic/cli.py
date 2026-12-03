@@ -15,6 +15,7 @@ import typer
 from hermetic import __version__
 from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer, choose_model
 from hermetic.config import CONFIG_NAME, ConfigError, load_config
+from hermetic.db_cli import db_app
 from hermetic.discover import (
     DependenciesError,
     DependencyInferrer,
@@ -87,6 +88,9 @@ app = typer.Typer(
     add_completion=False,
     pretty_exceptions_show_locals=False,  # a traceback must never print a credential
 )
+
+
+app.add_typer(db_app, name="db")
 
 
 @app.callback()
@@ -752,7 +756,8 @@ def run(
         str,
         typer.Option(
             help="Where run history is stored: a directory, or the address of a Hermetic "
-            "server (http:// or https://; the token is read from HERMETIC_API_TOKEN)."
+            "server (http:// or https://; the token is read from HERMETIC_API_TOKEN), or a "
+            "database URL (a command line is visible to other users, so keep a password out of it)."
         ),
     ] = ".hermetic/runs",
     report_dir: Annotated[Path, typer.Option(help="Where file reports are written.")] = Path(
@@ -1009,7 +1014,11 @@ def run(
 @app.command()
 def serve(
     history_dir: Annotated[
-        str, typer.Option(help="Where run history is kept, and accepted runs are saved to.")
+        str,
+        typer.Option(
+            help="Where run history is kept, and accepted runs are saved to: a directory or a "
+            "database URL (a command line is visible to other users, so keep a password out of it)."
+        ),
     ] = ".hermetic/runs",
     host: Annotated[
         str, typer.Option(help="Address to listen on; loopback keeps it on this machine.")

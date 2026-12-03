@@ -197,6 +197,9 @@ class RunRecord(_Frozen):
     finished_at: str
     target: str
     spec_hash: str | None
+    # The version the service's spec declares (`info.version`), so a run can be read against the
+    # release it tested. None without a spec, and in older records.
+    service_version: str | None = None
     doc_hashes: dict[str, str]  # docs-relative path -> sha256
     prompt_version: str | None
     tool_version: str
@@ -223,6 +226,7 @@ class RunSummary(_Frozen):
     started_at: str
     target: str
     spec_hash: str | None
+    service_version: str | None = None  # see RunRecord.service_version
     passed: int
     failed: int
     errors: int
@@ -258,6 +262,7 @@ def summarize(record: RunRecord) -> RunSummary:
         started_at=record.started_at,
         target=record.target,
         spec_hash=record.spec_hash,
+        service_version=record.service_version,
         passed=count("passed"),
         failed=count("failed"),
         errors=count("error"),

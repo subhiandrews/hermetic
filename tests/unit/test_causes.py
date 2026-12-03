@@ -419,23 +419,26 @@ def _suite(tmp_path: Path) -> Path:
 
 
 def test_a_run_with_the_spec_labels_and_groups(server: str, tmp_path: Path) -> None:
+    model = spec(tmp_path)
     record = run_suite(
         _suite(tmp_path),
         server,
         FileRunStore(tmp_path / "h"),
         [],
         service="svc",
-        model=spec(tmp_path),
+        model=model,
         check_responses=False,
     )
     (boom,) = record.results
     assert (boom.cause, boom.cause_detail) == ("service", "boom answered 500")
     assert [(g.cause, g.status, g.tests) for g in record.cause_groups] == [("service", 500, 1)]
+    assert record.service_version == model.version  # the release the spec declares
 
 
 def test_a_run_without_the_spec_labels_nothing(server: str, tmp_path: Path) -> None:
     record = run_suite(_suite(tmp_path), server, FileRunStore(tmp_path / "h"), [], service="svc")
     assert record.results[0].cause is None and record.cause_groups == []
+    assert record.service_version is None  # no spec, no declared version
 
 
 # --- a protected operation that answered a request without the run's credential ---
