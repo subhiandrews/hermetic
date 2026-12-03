@@ -21,14 +21,24 @@ uv run mypy                                      # strict, covers src and tests
 docker build -f docker/Dockerfile -t hermetic:dev . && docker run --rm hermetic:dev version
 ```
 
+The dashboard is in `frontend/` (Node 22+):
+
+```bash
+cd frontend && npm ci
+npm run lint && npm run typecheck && npm test && npm run build   # what CI's `frontend` job runs
+npm run dev                                                       # Vite, proxying /api to `hermetic serve` on :8000
+docker compose -f docker/docker-compose.dashboard.yml up --build  # the full stack, after `echo HERMETIC_DB_PASSWORD=... > docker/.env`
+E2E_API_TOKEN=<HERMETIC_API_TOKEN of the stack> npm run e2e       # Playwright smoke test against it (npx playwright install chromium once)
+```
+
 **Commit checks.** `scripts/check.sh` (lint, format and types, no tests) runs from `.githooks/pre-commit` and from the Claude hook in `.claude/settings.json`. `scripts/install-git-hooks.sh` sets the repo-wide `core.hooksPath`, so it is a deliberate user step that nothing here runs. Both hooks are best-effort (the Claude hook matches only commands that start with `git commit`, and the git hook can be bypassed); CI is the gate.
 
-CI (`.github/workflows/ci.yml`) runs the lint, mypy and pytest-with-coverage steps above on Python 3.12 and 3.13, the `integration` tests against the runner's Docker, plus a Docker build (without pushing). `release.yml` reuses it as a gate before publishing. `security.yml` holds the security scans (its jobs say what each does); keep `zizmor --min-severity medium .github/workflows` clean (checkouts set `persist-credentials: false`, and `setup-uv` in the release build and the security jobs sets `enable-cache: false`).
+CI (`.github/workflows/ci.yml`) runs the lint, mypy and pytest-with-coverage steps above on Python 3.12 and 3.13, the `integration` tests against the runner's Docker, the `frontend` job (lint, types, Vitest, build), the `dashboard` job (builds and starts the compose stack, then the Playwright smoke test), plus a Docker build (without pushing). `release.yml` reuses it as a gate before publishing. `security.yml` holds the security scans (its jobs say what each does); keep `zizmor --min-severity medium .github/workflows` clean (checkouts set `persist-credentials: false`, and `setup-uv` in the release build and the security jobs sets `enable-cache: false`).
 
 ## Architecture decisions that span files
 
 - **Deterministic code vs agent.** Parsing, diffing, execution, run recording and reporting are plain code. The Claude Agent SDK is used only for dependency inference and test authoring, and must sit behind an interface so unit tests use a fake agent. That is how the 100% coverage gate stays reachable without API calls.
-- **Run history** (layout and fields in `docs/architecture.md`): the CLI and the web UI must depend only on the `RunStore` protocol, never on `FileRunStore` or `SqlRunStore`. **Database migrations only add** (new tables, nullable or defaulted columns); never drop, rename or retype in one release (see Database in `docs/architecture.md`, enforced by a test).
+- **Run history** (layout and fields in `docs/architecture.md`): the CLI and the web API must depend only on the `RunStore` protocol (the dashboard in `frontend/` only on the HTTP API, never on a store or the database), never on `FileRunStore` or `SqlRunStore`. **Database migrations only add** (new tables, nullable or defaulted columns); never drop, rename or retype in one release (see Database in `docs/architecture.md`, enforced by a test).
 - **Two `.hermetic` directories mean different things.** `.hermetic/runs/` is local history (gitignored); `tests/.hermetic/manifest.json` is the test manifest and is committed.
 - **Compose allowlist.** Provisioning mounts the host Docker socket (root-equivalent), so every agent-generated compose file must pass deterministic validation before it runs. The rejected constructs are listed in `docs/architecture.md` (Safety).
 
