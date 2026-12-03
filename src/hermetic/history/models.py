@@ -17,6 +17,10 @@ Cause = Literal["unprotected", "test", "service", "undocumented", "schema", "exp
 FIRST_CAUSE: Cause = "unprotected"
 ChangeKind = Literal["added", "modified", "dropped"]
 RECENT_RUNS = 20  # how many of a service's newest runs its summary carries
+DEFAULT_RESULT_LIMIT = 100  # a page of one run's results, unless the caller asks for another size
+MAX_RESULT_LIMIT = 500  # the largest page; a run can hold thousands of results
+MAX_CURLS = 500  # failed tests' curl commands returned at once; the reply says when it is cut
+MAX_CURL_CHARS = 1_000_000  # and in total, since one curl carries a whole request body
 # How the id of a response field check's result starts; it is not a test, and sends nothing.
 RESPONSE_CHECK_PREFIX = "security_response_fields::"
 
@@ -271,3 +275,65 @@ def summarize(record: RunRecord) -> RunSummary:
         modified=changed("modified"),
         dropped=changed("dropped"),
     )
+
+
+class ResultSummary(_Frozen):
+    """A TestResult without its payload: no exchanges, logs, curl or warnings.
+
+    What a list of one run's results needs, so a page of them stays small however large the
+    requests and responses of the tests were. `position` is the result's place in the run.
+    """
+
+    position: int
+    test_id: str
+    operation_id: str | None
+    status: TestStatus
+    duration_ms: float
+    message: str | None
+    cause: Cause | None = None
+    cause_detail: str | None = None
+    cause_operation: str | None = None
+    cause_status: int | None = None
+    cause_signature: str | None = None
+    trace_id: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
+class StatusCounts(_Frozen):
+    """How many of a run's results have each status (the whole run, whatever the filter)."""
+
+    passed: int = 0
+    failed: int = 0
+    error: int = 0
+    skipped: int = 0
+
+
+class ResultsPage(_Frozen):
+    """One page of a run's results, in the order the run recorded them."""
+
+    items: list[ResultSummary]
+    total: int  # how many results match the filter, of which `items` is the page
+    offset: int
+    limit: int
+    counts: StatusCounts  # for the whole run, so a view can badge every tab at once
+
+
+class FailedCurl(_Frozen):
+    """The curl command that reproduces one failed or errored test."""
+
+    test_id: str
+    cause: Cause | None
+    curl: str
+
+
+class FailedCurls(_Frozen):
+    """The curl commands of a run's failed and errored tests, in the order the run recorded them.
+
+    Cut at MAX_CURLS commands or MAX_CURL_CHARS characters: `total` counts every one that
+    matched, so `truncated` (fewer items than total) says whether any were left out.
+    """
+
+    items: list[FailedCurl]
+    total: int
+    truncated: bool

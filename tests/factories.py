@@ -21,15 +21,15 @@ def make_record(run_id: str = "20260101T000000Z-aaaaaa", **overrides: object) ->
     return RunRecord.model_validate(fields)
 
 
-def make_result(status: str) -> TestResult:
-    return TestResult.model_validate(
-        {
-            "test_id": f"t::{status}",
-            "operation_id": None,
-            "status": status,
-            "duration_ms": 1.0,
-            "message": None,
-            "exchanges": [],
-            "curl": None,
-        }
-    )
+def make_result(status: str, **overrides: object) -> TestResult:
+    fields: dict[str, object] = {
+        "test_id": f"t::{status}",
+        "operation_id": None,
+        "status": status,
+        "duration_ms": 1.0,
+        "message": None,
+        "exchanges": [],
+        "curl": None,
+    }
+    fields.update(overrides)
+    return TestResult.model_validate(fields)

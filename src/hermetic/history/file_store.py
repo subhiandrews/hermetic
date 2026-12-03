@@ -7,17 +7,24 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
 from hermetic.history.models import (
     RECENT_RUNS,
+    Cause,
+    FailedCurls,
+    ResultsPage,
     RunRecord,
     RunSummary,
     ServiceSummary,
+    TestResult,
+    TestStatus,
     summarize,
 )
+from hermetic.history.results import failed_curls, find_result, results_page
 from hermetic.history.store import RunNotFoundError, RunStoreError, is_valid_run_id
 from hermetic.service import DEFAULT_SERVICE, is_valid_service
 
@@ -165,6 +172,28 @@ class FileRunStore:
             raise RunNotFoundError(f"no run {run_id!r} for service {service!r}")
         self._migrate_flat_history()
         return self._dir(service).get(run_id)
+
+    def results(
+        self,
+        service: str,
+        run_id: str,
+        *,
+        statuses: Sequence[TestStatus] | None = None,
+        cause: Cause | None = None,
+        limit: int,
+        offset: int = 0,
+    ) -> ResultsPage:
+        # The run is one file, so it is read whole and filtered in memory.
+        record = self.get(service, run_id)
+        return results_page(
+            record.results, statuses=statuses, cause=cause, limit=limit, offset=offset
+        )
+
+    def result(self, service: str, run_id: str, test_id: str) -> TestResult:
+        return find_result(self.get(service, run_id).results, test_id)
+
+    def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
+        return failed_curls(self.get(service, run_id).results, cause)
 
     def list(self, service: str | None = None) -> Summaries:
         self._migrate_flat_history()
