@@ -4,7 +4,7 @@ Hermetic is an open-source, agentic tester for REST microservices. Give it an Op
 
 Each run is kept in a local history. An optional web dashboard, installed separately, shows past runs, which tests failed and why, and each failing test's request, response and logs with a `curl` to reproduce it. The reports also list which tests were added, modified, or dropped since the last run, and why.
 
-> **Status:** early (v0.10). Every stage in the pipeline works end to end: ingest, discover, provision, generate, run, report and history. It is young, so read [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Known limits) before you rely on it. To add your own report destination, see [`docs/writing-sinks.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/writing-sinks.md).
+> **Status:** early (v0.11). Every stage in the pipeline works end to end: ingest, discover, provision, generate, run, report and history. It is young, so read [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Known limits) before you rely on it. To add your own report destination, see [`docs/writing-sinks.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/writing-sinks.md).
 
 ## Install
 
