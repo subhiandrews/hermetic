@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hermetic.coverage.models import SpecCoverage, percent
+from hermetic.coverage.models import CodeCoverage, SpecCoverage, lines_percent, percent
 from hermetic.service import DEFAULT_SERVICE, SERVICE_PATTERN
 from hermetic.usage import GenerationUsage
 
@@ -224,6 +224,10 @@ class RunRecord(_Frozen):
     # What the run exercised of the spec (`coverage/spec.py`). None without a spec, and in older
     # records.
     spec_coverage: SpecCoverage | None = None
+    # How much of the service's own code ran, read from a report the service wrote when the run
+    # was given `--coverage` (`coverage/sources.py`); when the source failed it says why. None
+    # without the option, and in older records.
+    code_coverage: CodeCoverage | None = None
 
 
 class RunSummary(_Frozen):
@@ -247,6 +251,9 @@ class RunSummary(_Frozen):
     # spec coverage (no spec, an older record) or the spec declares none of it.
     operations_percent: float | None = None
     responses_percent: float | None = None
+    # The share of the service's code lines the run executed, 0 to 100 (`RunRecord.code_coverage`).
+    # None without it, when its source failed, and in older records.
+    lines_percent: float | None = None
 
 
 class ServiceSummary(_Frozen):
@@ -286,6 +293,7 @@ def summarize(record: RunRecord) -> RunSummary:
         dropped=changed("dropped"),
         operations_percent=percent(coverage.operations) if coverage else None,
         responses_percent=percent(coverage.responses) if coverage else None,
+        lines_percent=lines_percent(record.code_coverage) if record.code_coverage else None,
     )
 
 

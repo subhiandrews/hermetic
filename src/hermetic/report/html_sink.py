@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-from hermetic.coverage.models import SpecCoverage
+from hermetic.coverage.models import CodeCoverage, SpecCoverage
 from hermetic.history.models import (
     FIRST_CAUSE,
     Exchange,
@@ -16,9 +16,12 @@ from hermetic.history.models import (
 )
 from hermetic.report.auth_notice import auth_notice
 from hermetic.report.markdown import (
+    CODE_COVERAGE_CAVEAT,
     axis_line,
     cause_line,
     cause_tests,
+    code_coverage_files,
+    code_coverage_lines,
     counted,
     coverage_axes,
     heading_status,
@@ -63,6 +66,17 @@ def _spec_coverage(coverage: SpecCoverage) -> str:
         more = coverage.undocumented_omitted
         names = ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
         parts.append(f"<p>Answered with a status the spec does not declare: {escape(names)}</p>")
+    return "".join(parts)
+
+
+def _code_coverage(code: CodeCoverage) -> str:
+    items = "".join(f"<li>{escape(line)}</li>" for line in code_coverage_lines(code))
+    parts = [f"<h2>Code coverage</h2><ul>{items}</ul>"]
+    if code.error is None:
+        parts.append(f"<p>{escape(CODE_COVERAGE_CAVEAT)}</p>")
+    if code.files:
+        rows = "".join(f"<li>{escape(row)}</li>" for row in code_coverage_files(code))
+        parts.append(f"<p>Files with the most lines not executed:</p><ul>{rows}</ul>")
     return "".join(parts)
 
 
@@ -136,6 +150,8 @@ def render_html(record: RunRecord) -> str:
         parts.append(f"<p><strong>Auth:</strong> {escape(notice)}</p>")
     if record.spec_coverage:
         parts.append(_spec_coverage(record.spec_coverage))
+    if record.code_coverage:
+        parts.append(_code_coverage(record.code_coverage))
     if record.cause_groups:
         items = "".join(
             ("<li class='security'>" if group.cause == FIRST_CAUSE else "<li>")

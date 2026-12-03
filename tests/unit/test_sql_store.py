@@ -269,6 +269,27 @@ def test_a_coverage_column_that_is_not_valid_is_reported_corrupt(url: str) -> No
     assert "bogus" not in str(raised.value)
 
 
+def test_code_coverage_is_read_without_the_results(url: str) -> None:
+    store = SqlRunStore(url)
+    code = {"source": "lcov:x", "lines_covered": 1, "lines_total": 2}
+    store.save(make_record("r1", code_coverage=code, results=[make_result("failed", curl="c")]))
+    with make_engine(url).begin() as connection:
+        connection.execute(text("DROP TABLE test_result_payloads"))
+        connection.execute(text("DROP TABLE test_results"))
+    found = store.coverage("default", "r1").code
+    assert found is not None and found.lines_covered == 1
+
+
+def test_a_code_coverage_column_that_is_not_valid_is_reported_corrupt(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(make_record("r1"))
+    with make_engine(url).begin() as connection:
+        connection.execute(text('UPDATE runs SET code_coverage = \'{"lines_covered": "bogus"}\''))
+    with pytest.raises(RunStoreError, match="corrupt") as raised:
+        store.coverage("default", "r1")
+    assert "bogus" not in str(raised.value)
+
+
 def test_an_in_memory_database_is_shared_by_every_connection() -> None:
     store = SqlRunStore("sqlite://")
     Base.metadata.create_all(store._engine)  # no migration ran: the tables are made directly
@@ -366,11 +387,14 @@ def test_a_run_saved_before_spec_coverage_reads_without_it(tmp_path: Path) -> No
                 "0, 'passed', 0, 0, 0, 0, 0, 0, 0, 0, '{}', '[]', '[]', '[]', '[]')"
             )
         )
-    assert upgrade(location) == head_revision() == "0002"
+    assert upgrade(location) == head_revision() == "0003"
     store = SqlRunStore(location)
     assert store.get("default", "old").spec_coverage is None
     (summary,) = store.list()
     assert summary.operations_percent is None and summary.responses_percent is None
+    assert store.get("default", "old").code_coverage is None
+    assert store.coverage("default", "old").code is None
+    assert summary.lines_percent is None
 
 
 def test_an_unreachable_database_is_a_migration_error_that_hides_the_url(tmp_path: Path) -> None:

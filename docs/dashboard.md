@@ -157,6 +157,8 @@ cd frontend && npm ci && npm run dev    # the page, proxying /api to it
 
 A run recorded with a spec carries what it exercised of that spec. The run page has a "Spec coverage" panel above its results (operations, documented responses, parameters, body fields and security schemes, each as covered of total with a percent, and the items not covered under a collapsed "Not covered" line), and the service's history page shows the latest run's operations and responses percentages and one pair per run. A run without a spec, and runs recorded before coverage existed, show a dash and a note instead.
 
+A run given `--coverage` (a report of the service's own code, see `docs/writing-coverage-sources.md`) also has a "Code coverage" panel on its page: lines and branches as covered of total with a percent, and the files with the most lines not run in a collapsed list. It says that it shows that code ran, not that a test checked what it did. When the report could not be read the panel gives the reason instead. The history page has a "Code lines run" column per run and, when the latest run has the figure, a tile; a run without it shows a dash and no panel. Every value, file names included, is drawn as text.
+
 ## Troubleshooting
 
 - **The page is empty.** No run has been recorded or imported yet. `curl http://localhost:8080/api/services` shows what the API holds.

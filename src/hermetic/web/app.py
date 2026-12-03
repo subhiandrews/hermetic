@@ -429,8 +429,10 @@ def create_app(
         service: Annotated[str, _SERVICE], run_id: Annotated[str, _RUN_ID]
     ) -> RunCoverage:
         """What the run exercised of the spec: operations, documented responses, parameters,
-        request body fields and security schemes, with the items it left uncovered. A field is
-        null when the run recorded none of that kind (an older run, or no spec was given)."""
+        request body fields and security schemes, with the items it left uncovered (`spec`); and
+        how much of the service's own code ran, from the report the run was told to read
+        (`code`, with its reason when the report could not be read). A field is null when the
+        run recorded none of that kind (an older run, no spec was given, or no `--coverage`)."""
         return store.coverage(service, run_id)
 
     @app.get("/healthz", include_in_schema=False)

@@ -290,6 +290,22 @@ def test_the_narrow_reads_of_an_id_no_run_can_have_are_not_found_without_asking(
         store.coverage(service, run_id)
 
 
+def test_the_code_coverage_of_a_run_is_read_from_the_coverage_reply() -> None:
+    body = (
+        '{"spec": null, "code": {"source": "lcov:x", "lines_covered": 1, "lines_total": 2,'
+        ' "files": [{"path": "a", "lines_covered": 1, "lines_total": 2}]}}'
+    )
+    found = store_over(answer(200, body)).coverage("default", "r1")
+    assert found.spec is None
+    assert found.code is not None and found.code.files[0].path == "a"
+
+
+def test_a_code_coverage_that_cannot_be_is_refused() -> None:
+    body = '{"spec": null, "code": {"source": "x", "lines_covered": 5, "lines_total": 2}}'
+    with pytest.raises(RunStoreError, match="not valid"):
+        store_over(answer(200, body)).coverage("default", "r1")
+
+
 def test_a_coverage_reply_that_is_not_a_coverage_is_refused() -> None:
     store = store_over(answer(200, '{"spec": "marker"}'))
     with pytest.raises(RunStoreError, match="not valid") as raised:

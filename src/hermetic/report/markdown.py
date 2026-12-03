@@ -6,7 +6,7 @@ import re
 
 import typer
 
-from hermetic.coverage.models import Axis, SpecCoverage, percent
+from hermetic.coverage.models import Axis, CodeCoverage, SpecCoverage, lines_percent, percent
 from hermetic.history.models import (
     Cause,
     CauseGroup,
@@ -226,6 +226,53 @@ def _spec_coverage(coverage: SpecCoverage) -> list[str]:
     return lines
 
 
+CODE_COVERAGE_CAVEAT = (
+    "This shows which lines ran while the tests did, not that any test checked what they did."
+)
+
+
+def code_coverage_lines(code: CodeCoverage) -> list[str]:
+    """What a run's code coverage says, one plain line each (the reports escape them): the
+    source and what wrote the report, the lines, the branches, and the files with the most lines
+    left unexecuted. The html report uses the same words."""
+    named = f" ({code.tool})" if code.tool else ""
+    if code.error is not None:
+        return [f"Source: {code.source}", f"Not collected: {code.error}"]
+    share = lines_percent(code)
+    shown = "" if share is None else f" ({share:g}%)"
+    lines = [
+        f"Source: {code.source}{named}",
+        f"Lines executed: {code.lines_covered} of {code.lines_total}{shown}",
+    ]
+    if code.branches_covered is not None and code.branches_total is not None:
+        branch = (
+            f" ({round(100 * code.branches_covered / code.branches_total, 1):g}%)"
+            if code.branches_total
+            else ""
+        )
+        lines.append(f"Branches taken: {code.branches_covered} of {code.branches_total}{branch}")
+    return lines
+
+
+def code_coverage_files(code: CodeCoverage) -> list[str]:
+    """The per-file rows, as `path: 3 of 10 lines`, and how many more the record left out."""
+    rows = [f"{f.path}: {f.lines_covered} of {f.lines_total} lines" for f in code.files]
+    if code.files_omitted:
+        rows.append(f"and {code.files_omitted} more files")
+    return rows
+
+
+def _code_coverage(code: CodeCoverage) -> list[str]:
+    lines = ["", "## Code coverage", ""]
+    lines += [f"- {_escape(line)}" for line in code_coverage_lines(code)]
+    if code.error is None:
+        lines += ["", CODE_COVERAGE_CAVEAT]
+    if code.files:
+        lines += ["", "Files with the most lines not executed:", ""]
+        lines += [f"- {_escape(row)}" for row in code_coverage_files(code)]
+    return lines
+
+
 def _outage(outage: Outage) -> list[str]:
     lines = ["", f"### During {_escape(outage.test_id)}"]
     if outage.operation_id:
@@ -266,6 +313,8 @@ def render_markdown(record: RunRecord) -> str:
         lines += ["", f"**Auth:** {_escape(notice)}"]
     if record.spec_coverage:
         lines += _spec_coverage(record.spec_coverage)
+    if record.code_coverage:
+        lines += _code_coverage(record.code_coverage)
     if record.cause_groups:
         # First: a run of many failures is read by the few reasons behind them, a security
         # finding before any of them.

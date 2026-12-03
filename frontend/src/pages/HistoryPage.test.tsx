@@ -62,9 +62,34 @@ describe("History", () => {
     expect(tile).toHaveTextContent("100% of documented responses");
     const rows = screen.getAllByRole("row").slice(1);
     const cells = (row: HTMLElement) => within(row).getAllByRole("cell").map((cell) => cell.textContent);
-    expect(cells(rows[0] as HTMLElement).slice(-3, -1)).toEqual(["62.5%", "100%"]);
+    expect(cells(rows[0] as HTMLElement).slice(-4, -2)).toEqual(["62.5%", "100%"]);
     // no coverage, an older server's summary without the field, and a value out of range: dashes
-    for (const row of rows.slice(1)) expect(cells(row).slice(-3, -1)).toEqual(["–", "–"]);
+    for (const row of rows.slice(1)) expect(cells(row).slice(-4, -2)).toEqual(["–", "–"]);
+  });
+
+  it("shows the share of code lines run in the latest run and in each run", async () => {
+    stubApi({
+      "/api/services/petclinic/runs$": () => [
+        run({ run_id: "new", lines_percent: 81.3 }),
+        run({ run_id: "old", lines_percent: null }),
+        run({ run_id: "bad", lines_percent: 240 }),
+      ],
+    });
+    renderApp("/services/petclinic");
+    const tile = await screen.findByRole("region", { name: "Latest code coverage" });
+    expect(tile).toHaveTextContent("81.3%");
+    const rows = screen.getAllByRole("row").slice(1);
+    const lines = (row: HTMLElement) => within(row).getAllByRole("cell").map((cell) => cell.textContent).slice(-2, -1);
+    expect(lines(rows[0] as HTMLElement)).toEqual(["81.3%"]);
+    expect(lines(rows[1] as HTMLElement)).toEqual(["–"]);
+    expect(lines(rows[2] as HTMLElement)).toEqual(["–"]);
+  });
+
+  it("shows no code coverage tile when the latest run has none", async () => {
+    stubApi({ "/api/services/petclinic/runs$": () => [run({ run_id: "new" })] });
+    renderApp("/services/petclinic");
+    await screen.findByRole("region", { name: "Latest pass rate" });
+    expect(screen.queryByRole("region", { name: "Latest code coverage" })).toBeNull();
   });
 
   it("says when a service has no runs or does not exist", async () => {
