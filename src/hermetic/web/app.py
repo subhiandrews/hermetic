@@ -18,8 +18,12 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from hermetic.history import (
+    Cause,
     Exchange,
+    FailedCurls,
     GenerationUsage,
+    ResultNotFoundError,
+    ResultsPage,
     RunNotFoundError,
     RunRecord,
     RunStore,
@@ -28,9 +32,11 @@ from hermetic.history import (
     ServiceSummary,
     SuiteChange,
     TestResult,
+    TestStatus,
     is_valid_run_id,
     summarize,
 )
+from hermetic.history.models import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT
 from hermetic.net import LOOPBACK_NAMES
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -139,6 +145,10 @@ def create_app(
         _harden(response, request.url.path)
         return response
 
+    @app.exception_handler(ResultNotFoundError)
+    async def result_not_found(request: Request, exc: ResultNotFoundError) -> JSONResponse:
+        return JSONResponse({"detail": "result not found"}, status_code=404)
+
     @app.exception_handler(RunNotFoundError)
     async def not_found(request: Request, exc: RunNotFoundError) -> JSONResponse:
         return JSONResponse({"detail": "run not found"}, status_code=404)
@@ -214,6 +224,38 @@ def create_app(
     def get_run(service: str, run_id: str) -> RunRecord:
         # A run id is only unique within its service, so the service is part of the address.
         return store.get(service, run_id)
+
+    @app.get("/api/services/{service}/runs/{run_id}/results")
+    def get_run_results(
+        service: str,
+        run_id: str,
+        status: Annotated[list[TestStatus] | None, Query()] = None,
+        cause: Cause | None = None,
+        limit: Annotated[int, Query(ge=1, le=MAX_RESULT_LIMIT)] = DEFAULT_RESULT_LIMIT,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> ResultsPage:
+        """A page of the run's results without their payloads. `status` may repeat (the UI's
+        "failed" tab is failed and error); `counts` covers the whole run, `total` the filter."""
+        return store.results(
+            service, run_id, statuses=status, cause=cause, limit=limit, offset=offset
+        )
+
+    @app.get("/api/services/{service}/runs/{run_id}/results/{test_id:path}")
+    def get_run_result(service: str, run_id: str, test_id: str) -> TestResult:
+        # A test id holds "::" and may hold "/" (a file path), hence the path converter.
+        return store.result(service, run_id, test_id)
+
+    @app.get("/api/services/{service}/runs/{run_id}/curls")
+    def get_run_curls(service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
+        """The curl commands of the run's failed and errored tests, capped (see FailedCurls)."""
+        return store.curls(service, run_id, cause)
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz(response: Response) -> dict[str, str]:
+        """Liveness only: the process is up. It reads no store, so a database outage does not
+        restart the server; there is nothing here to cache."""
+        response.headers["Cache-Control"] = "no-store"
+        return {"status": "ok"}
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:

@@ -4,25 +4,33 @@ import json
 import logging
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
 
 from hermetic.history import (
+    Cause,
+    FailedCurls,
     FileRunStore,
+    ResultsPage,
     RunNotFoundError,
     RunRecord,
+    RunStore,
     RunStoreError,
     RunSummary,
     ServiceSummary,
     SuiteChange,
+    TestResult,
+    TestStatus,
     summarize,
 )
-from hermetic.history.models import RECENT_RUNS
+from hermetic.history.models import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT, RECENT_RUNS
+from hermetic.history.results import failed_curls, find_result, results_page
 from hermetic.web import LOOPBACK_HOSTS, create_app
 from hermetic.web.app import (
     DEFAULT_RUN_LIMIT,
@@ -55,6 +63,30 @@ class MemoryStore:
             raise RunNotFoundError(run_id)
         return record
 
+    def results(
+        self,
+        service: str,
+        run_id: str,
+        *,
+        statuses: Sequence[TestStatus] | None = None,
+        cause: Cause | None = None,
+        limit: int,
+        offset: int = 0,
+    ) -> ResultsPage:
+        return results_page(
+            self.get(service, run_id).results,
+            statuses=statuses,
+            cause=cause,
+            limit=limit,
+            offset=offset,
+        )
+
+    def result(self, service: str, run_id: str, test_id: str) -> TestResult:
+        return find_result(self.get(service, run_id).results, test_id)
+
+    def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
+        return failed_curls(self.get(service, run_id).results, cause)
+
     def list(self, service: str | None = None) -> Summaries:
         summaries = [
             summarize(record)
@@ -80,6 +112,24 @@ class BrokenStore:
         raise RunStoreError(SECRET)
 
     def get(self, service: str, run_id: str) -> RunRecord:
+        raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
+
+    def results(
+        self,
+        service: str,
+        run_id: str,
+        *,
+        statuses: Sequence[TestStatus] | None = None,
+        cause: Cause | None = None,
+        limit: int,
+        offset: int = 0,
+    ) -> ResultsPage:
+        raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
+
+    def result(self, service: str, run_id: str, test_id: str) -> TestResult:
+        raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
+
+    def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
         raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
 
     def list(self, service: str | None = None) -> Summaries:
@@ -607,3 +657,215 @@ def test_ingest_replies_carry_the_security_headers_and_the_host_check_applies() 
     evil = post_run(client, make_record("r2"), headers={**BEARER, "host": "evil.example"})
     assert evil.status_code == 421
     assert client.get("/api/services/default/runs/r2").status_code == 404
+
+
+TEST_ID = "tests/test_a.py::test_boom[a/b c%]"
+
+
+def results_client(store: RunStore | None = None) -> TestClient:
+    record = make_record(
+        "r1",
+        results=[
+            make_result("passed", test_id="tests/test_a.py::test_ok"),
+            make_result(
+                "failed",
+                test_id=TEST_ID,
+                curl="curl http://svc/boom",
+                cause="service",
+                warnings=["slow"],
+                logs=[{"source": "docker:api", "text": SECRET}],
+            ),
+            make_result("error", test_id="t::err", curl="curl http://svc/err", cause="test"),
+            make_result("skipped", test_id="t::skip"),
+        ],
+    )
+    memory = MemoryStore(record)
+    return TestClient(create_app(store or memory), base_url="http://localhost")
+
+
+def test_results_are_listed_without_payloads_and_with_counts() -> None:
+    response = results_client().get("/api/services/default/runs/r1/results")
+    body = response.json()
+    assert response.status_code == 200
+    assert (body["total"], body["offset"], body["limit"]) == (4, 0, DEFAULT_RESULT_LIMIT)
+    assert body["counts"] == {"passed": 1, "failed": 1, "error": 1, "skipped": 1}
+    assert [item["position"] for item in body["items"]] == [0, 1, 2, 3]
+    assert SECRET not in response.text
+    for item in body["items"]:
+        assert not {"exchanges", "logs", "curl", "warnings"} & set(item)
+    assert body["items"][1]["cause"] == "service"
+
+
+def test_results_take_a_repeated_status_a_cause_and_a_page() -> None:
+    client = results_client()
+    failing = client.get(
+        "/api/services/default/runs/r1/results", params={"status": ["failed", "error"]}
+    ).json()
+    assert [item["test_id"] for item in failing["items"]] == [TEST_ID, "t::err"]
+    assert failing["total"] == 2 and failing["counts"]["passed"] == 1
+    caused = client.get("/api/services/default/runs/r1/results", params={"cause": "test"}).json()
+    assert [item["test_id"] for item in caused["items"]] == ["t::err"]
+    page = client.get(
+        "/api/services/default/runs/r1/results", params={"limit": 1, "offset": 3}
+    ).json()
+    assert [item["test_id"] for item in page["items"]] == ["t::skip"] and page["total"] == 4
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"status": "weird"},
+        {"status": ["failed", "weird"]},
+        {"cause": "weird"},
+        {"limit": 0},
+        {"limit": MAX_RESULT_LIMIT + 1},
+        {"limit": "x"},
+        {"offset": -1},
+        {"offset": "x"},
+    ],
+)
+def test_results_refuse_a_bad_filter_without_echoing_it(params: dict[str, Any]) -> None:
+    response = results_client().get("/api/services/default/runs/r1/results", params=params)
+    assert response.status_code == 422
+
+
+def test_the_largest_results_page_is_allowed() -> None:
+    response = results_client().get(
+        "/api/services/default/runs/r1/results", params={"limit": MAX_RESULT_LIMIT}
+    )
+    assert response.status_code == 200 and response.json()["limit"] == MAX_RESULT_LIMIT
+
+
+def test_one_result_is_read_by_a_test_id_with_slashes_and_colons() -> None:
+    client = results_client()
+    for address in (
+        quote(TEST_ID, safe=""),  # a client that encodes everything, as HttpRunStore does
+        quote(TEST_ID, safe="/:"),  # one that keeps the slashes
+    ):
+        response = client.get(f"/api/services/default/runs/r1/results/{address}")
+        assert response.status_code == 200
+        assert response.json()["test_id"] == TEST_ID
+        assert response.json()["curl"] == "curl http://svc/boom"
+        assert response.json()["logs"][0]["text"] == SECRET  # the payload is here
+
+
+def test_the_routes_do_not_shadow_each_other() -> None:
+    client = results_client()
+    # "results" and "curls" alone are the lists, whatever a test is called
+    assert "items" in client.get("/api/services/default/runs/r1/results").json()
+    assert "items" in client.get("/api/services/default/runs/r1/curls").json()
+    assert client.get("/api/services/default/runs/r1").json()["run_id"] == "r1"
+
+
+@pytest.mark.parametrize(
+    "path,detail",
+    [
+        ("/api/services/default/runs/nope/results", "run not found"),
+        ("/api/services/nope/runs/r1/results", "run not found"),
+        ("/api/services/default/runs/..%2Fx/results", None),
+        ("/api/services/default/runs/index/results", "run not found"),
+        ("/api/services/default/runs/nope/results/t%3A%3Aerr", "run not found"),
+        ("/api/services/default/runs/r1/results/missing", "result not found"),
+        ("/api/services/default/runs/r1/results/%3Cscript%3E", "result not found"),
+        ("/api/services/default/runs/nope/curls", "run not found"),
+    ],
+)
+def test_a_missing_run_or_result_is_a_404_that_quotes_nothing(
+    path: str, detail: str | None
+) -> None:
+    response = results_client().get(path)
+    assert response.status_code == 404
+    if detail is not None:
+        assert response.json() == {"detail": detail}
+    assert "script" not in response.text and "nope" not in response.text
+
+
+def test_the_curls_of_failed_tests_come_with_their_cause() -> None:
+    client = results_client()
+    body = client.get("/api/services/default/runs/r1/curls").json()
+    assert body == {
+        "items": [
+            {"test_id": TEST_ID, "cause": "service", "curl": "curl http://svc/boom"},
+            {"test_id": "t::err", "cause": "test", "curl": "curl http://svc/err"},
+        ],
+        "total": 2,
+        "truncated": False,
+    }
+    only = client.get("/api/services/default/runs/r1/curls", params={"cause": "test"}).json()
+    assert [item["test_id"] for item in only["items"]] == ["t::err"]
+    assert (
+        client.get("/api/services/default/runs/r1/curls", params={"cause": "x"}).status_code == 422
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/services/default/runs/r1/results",
+        "/api/services/default/runs/r1/results/t%3A%3Aerr",
+        "/api/services/default/runs/r1/curls",
+    ],
+)
+def test_a_broken_store_is_a_500_that_leaks_nothing_on_the_new_routes(path: str) -> None:
+    client = TestClient(create_app(BrokenStore()), base_url="http://localhost")
+    response = client.get(path)
+    assert response.status_code == 500
+    assert response.json() == {"detail": "the run history could not be read"}
+    assert SECRET not in response.text
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/services/default/runs/r1/results",
+        "/api/services/default/runs/r1/results/t%3A%3Aerr",
+        "/api/services/default/runs/r1/curls",
+        "/api/services/default/runs/nope/curls",
+    ],
+)
+def test_the_new_routes_carry_the_headers_and_are_not_cached(path: str) -> None:
+    response = results_client().get(path)
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Content-Security-Policy"].startswith("default-src 'self'")
+
+
+def test_the_new_routes_refuse_an_unexpected_host() -> None:
+    client = TestClient(create_app(MemoryStore()), base_url="http://evil.test")
+    assert client.get("/api/services/default/runs/r1/results").status_code == 421
+    assert client.get("/healthz").status_code == 421
+
+
+def test_the_new_routes_are_in_the_schema() -> None:
+    paths = results_client().get("/api/openapi.json").json()["paths"]
+    assert "/api/services/{service}/runs/{run_id}/results" in paths
+    assert "/api/services/{service}/runs/{run_id}/results/{test_id}" in paths
+    assert "/api/services/{service}/runs/{run_id}/curls" in paths
+
+
+def test_the_file_store_serves_the_new_routes(tmp_path: Path) -> None:
+    store = FileRunStore(tmp_path / "runs")
+    store.save(make_record("r1", results=[make_result("failed", test_id="a/b.py::t", curl="c")]))
+    client = TestClient(create_app(store), base_url="http://localhost")
+    assert client.get("/api/services/default/runs/r1/results").json()["total"] == 1
+    assert client.get("/api/services/default/runs/r1/results/a%2Fb.py%3A%3At").status_code == 200
+    assert client.get("/api/services/default/runs/r1/results/a/b.py::t").status_code == 200
+    assert client.get("/api/services/default/runs/r1/curls").json()["items"][0]["curl"] == "c"
+
+
+def test_healthz_is_liveness_only() -> None:
+    client = TestClient(create_app(BrokenStore()), base_url="http://localhost")
+    response = client.get("/healthz")
+    assert response.status_code == 200 and response.json() == {"status": "ok"}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"  # the store is never read
+
+
+@pytest.mark.parametrize("host", ["localhost:8000", "127.0.0.1:8000", "[::1]:8000"])
+def test_healthz_answers_on_loopback_for_a_container_health_check(host: str) -> None:
+    client = TestClient(create_app(MemoryStore()), base_url="http://localhost")
+    assert client.get("/healthz", headers={"Host": host}).status_code == 200
+
+
+def test_healthz_is_not_in_the_schema() -> None:
+    assert "/healthz" not in results_client().get("/api/openapi.json").json()["paths"]

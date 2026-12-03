@@ -6,25 +6,40 @@ to this file. A store pointed at a database that was not initialised says so.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, cast
 
 from pydantic import ValidationError
 from sqlalchemy import Engine, Select, create_engine, delete, func, select
 from sqlalchemy.exc import ArgumentError, IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.pool import StaticPool
 
 from hermetic.history.models import (
+    MAX_CURLS,
     RECENT_RUNS,
+    Cause,
+    FailedCurl,
+    FailedCurls,
+    ResultsPage,
+    ResultSummary,
     RunRecord,
     RunSummary,
     ServiceSummary,
+    StatusCounts,
+    TestResult,
+    TestStatus,
     summarize,
 )
+from hermetic.history.results import FAILING, capped_curls
 from hermetic.history.sql_models import PayloadRow, RunRow, ServiceRow, TestResultRow
-from hermetic.history.store import RunNotFoundError, RunStoreError, is_valid_run_id
+from hermetic.history.store import (
+    ResultNotFoundError,
+    RunNotFoundError,
+    RunStoreError,
+    is_valid_run_id,
+)
 from hermetic.service import is_valid_service
 
 Summaries = list[RunSummary]  # aliases: `list` is shadowed by the method inside the class
@@ -117,6 +132,10 @@ def _scrub(value: Any) -> Any:
     if isinstance(value, list):
         return [_scrub(item) for item in value]
     return value
+
+
+def _columns(row: Any, names: tuple[str, ...]) -> dict[str, Any]:
+    return {name: getattr(row, name) for name in names}
 
 
 def _summary(row: Any) -> RunSummary:
@@ -224,6 +243,124 @@ class SqlRunStore:
             return RunRecord.model_validate(data)
         except ValidationError:  # its text quotes the data
             raise RunStoreError(f"run {run_id} is corrupt") from None
+
+    def results(
+        self,
+        service: str,
+        run_id: str,
+        *,
+        statuses: Sequence[TestStatus] | None = None,
+        cause: Cause | None = None,
+        limit: int,
+        offset: int = 0,
+    ) -> ResultsPage:
+        with _database(f"read results of run {run_id}"), Session(self._engine) as session:
+            run_pk = self._run_pk(session, service, run_id)
+            by_status = session.execute(
+                select(TestResultRow.status, func.count())
+                .where(TestResultRow.run_pk == run_pk)
+                .group_by(TestResultRow.status)
+            ).all()
+            counted = {row[0]: row[1] for row in by_status}
+            filters = [TestResultRow.run_pk == run_pk]
+            if statuses:
+                filters.append(TestResultRow.status.in_(statuses))
+            if cause is not None:
+                filters.append(TestResultRow.cause == cause)
+            total = session.scalar(select(func.count()).select_from(TestResultRow).where(*filters))
+            rows = session.execute(
+                select(TestResultRow)
+                .where(*filters)
+                .order_by(TestResultRow.position)
+                .limit(limit)
+                .offset(offset)
+            ).scalars()  # the payload relationship is lazy and never touched
+            try:
+                items = [
+                    ResultSummary.model_validate(
+                        {"position": row.position, **_columns(row, _RESULT_COLUMNS)}
+                    )
+                    for row in rows
+                ]
+            except ValidationError:  # its text quotes the data
+                raise RunStoreError(f"run {run_id} is corrupt") from None
+        return ResultsPage(
+            items=items,
+            total=total or 0,
+            offset=offset,
+            limit=limit,
+            counts=StatusCounts(
+                passed=counted.get("passed", 0),
+                failed=counted.get("failed", 0),
+                error=counted.get("error", 0),
+                skipped=counted.get("skipped", 0),
+            ),
+        )
+
+    def result(self, service: str, run_id: str, test_id: str) -> TestResult:
+        with _database(f"read result of run {run_id}"), Session(self._engine) as session:
+            run_pk = self._run_pk(session, service, run_id)
+            row = session.scalars(
+                select(TestResultRow)
+                .where(TestResultRow.run_pk == run_pk, TestResultRow.test_id == test_id)
+                .options(joinedload(TestResultRow.payload))
+                .order_by(TestResultRow.position)
+                .limit(1)
+            ).one_or_none()
+            if row is None:
+                raise ResultNotFoundError("no such result")
+            data = {
+                **_columns(row, _RESULT_COLUMNS),
+                **_columns(row.payload, _PAYLOAD_COLUMNS),
+            }
+        try:
+            return TestResult.model_validate(data)
+        except ValidationError:
+            raise RunStoreError(f"run {run_id} is corrupt") from None
+
+    def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
+        with _database(f"read curls of run {run_id}"), Session(self._engine) as session:
+            run_pk = self._run_pk(session, service, run_id)
+            filters = [
+                TestResultRow.run_pk == run_pk,
+                TestResultRow.status.in_(FAILING),
+                PayloadRow.curl.is_not(None),
+                PayloadRow.curl != "",
+            ]
+            if cause is not None:
+                filters.append(TestResultRow.cause == cause)
+            total = session.scalar(
+                select(func.count())
+                .select_from(TestResultRow)
+                .join(PayloadRow, PayloadRow.result_id == TestResultRow.id)
+                .where(*filters)
+            )
+            rows = session.execute(
+                select(TestResultRow.test_id, TestResultRow.cause, PayloadRow.curl)
+                .join(PayloadRow, PayloadRow.result_id == TestResultRow.id)
+                .where(*filters)
+                .order_by(TestResultRow.position)
+                .limit(MAX_CURLS)
+            ).all()
+        try:
+            found = [
+                FailedCurl.model_validate({"test_id": t, "cause": c, "curl": u}) for t, c, u in rows
+            ]
+        except ValidationError:
+            raise RunStoreError(f"run {run_id} is corrupt") from None
+        return capped_curls(found, total or 0)
+
+    def _run_pk(self, session: Session, service: str, run_id: str) -> int:
+        """The row id of the run, or RunNotFoundError (also for an id no run can have)."""
+        if is_valid_service(service) and is_valid_run_id(run_id):
+            found = session.scalar(
+                select(RunRow.id)
+                .join(ServiceRow, ServiceRow.id == RunRow.service_id)
+                .where(ServiceRow.name == service, RunRow.run_id == run_id)
+            )
+            if found is not None:
+                return found
+        raise RunNotFoundError(f"no run {run_id!r} for service {service!r}")
 
     def list(self, service: str | None = None) -> Summaries:
         if service is not None and not is_valid_service(service):

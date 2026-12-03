@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -15,7 +16,7 @@ from hermetic.history import (
     RunStoreError,
     open_store,
 )
-from tests.factories import make_record
+from tests.factories import make_record, make_result
 
 TOKEN = "tok-3f9a"
 
@@ -218,3 +219,70 @@ def test_open_store_picks_the_store_from_the_location(
         open_store("http://hist.example")  # the token from the environment is not sent in clear
     monkeypatch.setenv(API_TOKEN_ENV, "")
     assert isinstance(open_store("http://hist.example"), HttpRunStore)  # empty means none
+
+
+def test_a_results_reply_for_another_page_than_asked_is_refused() -> None:
+    body = '{"items": [], "total": 0, "offset": 5, "limit": 10, "counts": {}}'
+    with pytest.raises(RunStoreError, match="different page"):
+        store_over(answer(200, body)).results("default", "r1", limit=10, offset=0)
+
+
+def test_a_result_reply_for_another_test_than_asked_is_refused() -> None:
+    other = make_result("passed", test_id="t::other").model_dump_json()
+    with pytest.raises(RunStoreError, match="different result"):
+        store_over(answer(200, other)).result("default", "r1", "t::asked")
+
+
+@pytest.mark.parametrize("call", ["results", "result", "curls"])
+def test_a_reply_that_is_not_what_the_route_returns_is_refused(call: str) -> None:
+    store = store_over(answer(200, '{"secret": "marker"}'))
+    reads: dict[str, Callable[[], object]] = {
+        "results": lambda: store.results("default", "r1", limit=1),
+        "result": lambda: store.result("default", "r1", "t"),
+        "curls": lambda: store.curls("default", "r1"),
+    }
+    with pytest.raises(RunStoreError, match="not valid") as raised:
+        reads[call]()
+    assert "marker" not in str(raised.value)
+
+
+def test_the_results_request_carries_each_filter_as_a_query_parameter() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        page = '{"items": [], "total": 0, "offset": 3, "limit": 7, "counts": {}}'
+        return httpx.Response(200, text=page)
+
+    store_over(httpx.MockTransport(handler)).results(
+        "alpha", "r1", statuses=["failed", "error"], cause="test", limit=7, offset=3
+    )
+    (request,) = seen
+    assert request.url.raw_path.startswith(b"/api/services/alpha/runs/r1/results?")
+    assert request.url.params.get_list("status") == ["failed", "error"]
+    assert request.url.params["cause"] == "test" and request.url.params["limit"] == "7"
+
+
+def test_a_test_id_is_one_encoded_path_segment() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, text=make_result("passed", test_id="a/b::c").model_dump_json())
+
+    store_over(httpx.MockTransport(handler)).result("default", "r1", "a/b::c")
+    assert seen[0].url.raw_path.endswith(b"/results/a%2Fb%3A%3Ac")
+
+
+@pytest.mark.parametrize("service,run_id", [("../x", "r1"), ("default", "a/b"), ("default", "")])
+def test_the_narrow_reads_of_an_id_no_run_can_have_are_not_found_without_asking(
+    service: str, run_id: str
+) -> None:
+    def never(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("must not be asked")
+
+    store = store_over(httpx.MockTransport(never))
+    with pytest.raises(RunNotFoundError):
+        store.results(service, run_id, limit=1)
+    with pytest.raises(RunNotFoundError):
+        store.curls(service, run_id)

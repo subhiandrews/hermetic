@@ -16,6 +16,8 @@ from fastapi.testclient import TestClient
 from hermetic.history import (
     FileRunStore,
     HttpRunStore,
+    ResultNotFoundError,
+    ResultsPage,
     RunNotFoundError,
     RunRecord,
     RunStore,
@@ -26,7 +28,7 @@ from hermetic.history import (
 )
 from hermetic.history.file_store import _ServiceDir
 from hermetic.history.migrate import upgrade
-from hermetic.history.models import RECENT_RUNS
+from hermetic.history.models import MAX_CURL_CHARS, MAX_CURLS, RECENT_RUNS, TestStatus
 from hermetic.web import create_app
 from tests.factories import make_record, make_result
 
@@ -537,3 +539,200 @@ def test_a_run_file_that_vanishes_mid_scan_is_skipped(
     # the directory listing names a file that is gone by the time it is read
     monkeypatch.setattr(_ServiceDir, "_run_ids", lambda self: ["r1", "ghost"])
     assert [s.run_id for s in store.list()] == ["r1"]
+
+
+def results_record(**overrides: object) -> RunRecord:
+    """Ten results in a fixed order: ids with `::` and `/`, every status, causes and curls."""
+    results = [
+        make_result("passed", test_id="tests/test_a.py::test_ok"),
+        make_result(
+            "failed",
+            test_id="tests/test_a.py::test_boom[a/b c%]",
+            message="boom",
+            curl="curl -X GET http://svc/boom",
+            cause="service",
+            cause_detail="GET /boom answered 500",
+            cause_operation="boom",
+            cause_status=500,
+            cause_signature="KeyError",
+            trace_id="a" * 32,
+            started_at="2026-01-01T00:00:00+00:00",
+            finished_at="2026-01-01T00:00:01+00:00",
+            warnings=["slow"],
+            exchanges=[
+                {
+                    "method": "GET",
+                    "url": "http://svc/boom",
+                    "request_headers": {},
+                    "request_body": None,
+                    "status_code": 500,
+                    "response_headers": {},
+                    "response_body": "x" * 50,
+                    "duration_ms": 2.0,
+                }
+            ],
+            logs=[{"source": "docker:api", "text": "trace"}],
+        ),
+        make_result("skipped", test_id="tests/test_b.py::test_skip", message="not yet"),
+        make_result(
+            "error",
+            test_id="tests/test_b.py::test_setup",
+            curl="curl http://svc/setup",
+            cause="test",
+        ),
+        make_result("failed", test_id="tests/test_c.py::test_no_curl", cause="service"),
+        make_result("passed", test_id="tests/test_c.py::test_ok2"),
+        make_result(
+            "failed",
+            test_id="tests/test_c.py::test_expect",
+            curl="curl http://svc/expect",
+            cause="expectation",
+        ),
+        make_result("passed", test_id="tests/test_d.py::test_ok3"),
+        make_result("failed", test_id="tests/test_d.py::test_unlabelled", curl="curl http://u"),
+        make_result("skipped", test_id="tests/test_d.py::test_skip2"),
+    ]
+    return make_record("r1", results=results, **overrides)
+
+
+def names(page: ResultsPage) -> list[str]:
+    return [item.test_id.rsplit("::", 1)[-1] for item in page.items]
+
+
+def test_results_page_is_in_run_order_without_payloads(store: RunStore) -> None:
+    record = results_record()
+    store.save(record)
+    page = store.results("default", "r1", limit=100)
+    assert [item.position for item in page.items] == list(range(10))
+    assert [item.test_id for item in page.items] == [r.test_id for r in record.results]
+    assert (page.total, page.offset, page.limit) == (10, 0, 100)
+    assert (page.counts.passed, page.counts.failed, page.counts.error, page.counts.skipped) == (
+        3,
+        4,
+        1,
+        2,
+    )
+    boom = page.items[1]
+    assert boom.message == "boom" and boom.cause == "service" and boom.cause_status == 500
+    assert boom.cause_signature == "KeyError" and boom.trace_id == "a" * 32
+    assert boom.cause_operation == "boom" and boom.cause_detail == "GET /boom answered 500"
+    assert boom.started_at == "2026-01-01T00:00:00+00:00"
+    assert not {"exchanges", "logs", "curl", "warnings"} & set(boom.model_dump())
+
+
+def test_results_filter_by_status_and_cause_and_count_the_whole_run(store: RunStore) -> None:
+    store.save(results_record())
+    failing = store.results("default", "r1", statuses=["failed", "error"], limit=100)
+    assert names(failing) == [
+        "test_boom[a/b c%]",
+        "test_setup",
+        "test_no_curl",
+        "test_expect",
+        "test_unlabelled",
+    ]
+    assert failing.total == 5 and failing.counts.passed == 3  # counts ignore the filter
+    skipped = store.results("default", "r1", statuses=["skipped"], limit=100)
+    assert names(skipped) == ["test_skip", "test_skip2"]
+    service = store.results("default", "r1", cause="service", limit=100)
+    assert names(service) == ["test_boom[a/b c%]", "test_no_curl"] and service.total == 2
+    both = store.results("default", "r1", statuses=["error"], cause="service", limit=100)
+    assert both.items == [] and both.total == 0 and both.counts.error == 1
+    assert store.results("default", "r1", statuses=[], limit=100).total == 10  # empty: any
+
+
+def test_results_are_paged(store: RunStore) -> None:
+    store.save(results_record())
+    failing: list[TestStatus] = ["failed", "error"]
+    pages = [
+        store.results("default", "r1", statuses=failing, limit=2, offset=offset)
+        for offset in (0, 2, 4, 40)
+    ]
+    assert [len(p.items) for p in pages] == [2, 2, 1, 0]
+    assert all(p.total == 5 for p in pages)
+    assert [i.position for p in pages for i in p.items] == [1, 3, 4, 6, 8]
+    assert (pages[1].offset, pages[1].limit) == (2, 2)
+
+
+def test_results_of_a_run_without_results(store: RunStore) -> None:
+    store.save(make_record("empty"))
+    page = store.results("default", "empty", limit=10)
+    assert page.items == [] and page.total == 0 and page.counts.passed == 0
+
+
+@pytest.mark.parametrize(
+    "service,run_id", [("default", "nope"), ("beta", "r1"), ("../x", "r1"), ("default", "../x")]
+)
+def test_results_of_a_missing_run_are_not_found(store: RunStore, service: str, run_id: str) -> None:
+    store.save(results_record())
+    with pytest.raises(RunNotFoundError):
+        store.results(service, run_id, limit=10)
+    with pytest.raises(RunNotFoundError):
+        store.result(service, run_id, "tests/test_a.py::test_ok")
+    with pytest.raises(RunNotFoundError):
+        store.curls(service, run_id)
+
+
+def test_one_result_comes_back_in_full(store: RunStore) -> None:
+    record = results_record()
+    store.save(record)
+    for expected in record.results:
+        assert store.result("default", "r1", expected.test_id) == expected
+    boom = store.result("default", "r1", "tests/test_a.py::test_boom[a/b c%]")
+    assert boom.exchanges[0].response_body == "x" * 50 and boom.logs[0].text == "trace"
+    assert boom.curl == "curl -X GET http://svc/boom" and boom.warnings == ["slow"]
+
+
+@pytest.mark.parametrize("test_id", ["", "nope", "tests/test_a.py::TEST_OK", "tests/test_a.py"])
+def test_a_result_the_run_does_not_have_is_not_found(store: RunStore, test_id: str) -> None:
+    store.save(results_record())
+    with pytest.raises(ResultNotFoundError):
+        store.result("default", "r1", test_id)
+
+
+def test_curls_are_those_of_failed_and_errored_tests_that_have_one(store: RunStore) -> None:
+    store.save(results_record())
+    found = store.curls("default", "r1")
+    assert [(c.test_id.rsplit("::", 1)[-1], c.cause, c.curl) for c in found.items] == [
+        ("test_boom[a/b c%]", "service", "curl -X GET http://svc/boom"),
+        ("test_setup", "test", "curl http://svc/setup"),
+        ("test_expect", "expectation", "curl http://svc/expect"),
+        ("test_unlabelled", None, "curl http://u"),
+    ]
+    assert found.total == 4 and found.truncated is False
+    by_cause = store.curls("default", "r1", "service")
+    assert [c.curl for c in by_cause.items] == ["curl -X GET http://svc/boom"]
+    assert by_cause.total == 1
+    assert store.curls("default", "r1", "schema").items == []
+
+
+def test_curls_of_a_passing_run_are_empty(store: RunStore) -> None:
+    store.save(make_record("ok", results=[make_result("passed", curl="curl http://x")]))
+    found = store.curls("default", "ok")
+    assert (found.items, found.total, found.truncated) == ([], 0, False)
+
+
+def test_curls_are_capped_in_number_and_say_so(store: RunStore) -> None:
+    count = MAX_CURLS + 5
+    results = [
+        make_result("failed", test_id=f"t::{n:04d}", curl=f"curl http://x/{n}")
+        for n in range(count)
+    ]
+    store.save(make_record("many", results=results))
+    found = store.curls("default", "many")
+    assert len(found.items) == MAX_CURLS and found.total == count and found.truncated is True
+    assert found.items[0].test_id == "t::0000"
+    assert found.items[-1].test_id == f"t::{MAX_CURLS - 1:04d}"
+
+
+def test_curls_are_capped_in_size_and_stay_a_prefix(store: RunStore) -> None:
+    big = "c" * (MAX_CURL_CHARS // 2 + 1)
+    results = [
+        make_result("failed", test_id="t::a", curl="curl a"),
+        make_result("failed", test_id="t::b", curl=big),
+        make_result("failed", test_id="t::c", curl=big),
+        make_result("failed", test_id="t::d", curl="curl d"),  # small, but after one left out
+    ]
+    store.save(make_record("big", results=results))
+    found = store.curls("default", "big")
+    assert [c.test_id for c in found.items] == ["t::a", "t::b"]
+    assert found.total == 4 and found.truncated is True

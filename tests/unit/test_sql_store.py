@@ -181,6 +181,9 @@ def test_an_uninitialised_database_says_how_to_initialise_it(tmp_path: Path) -> 
         lambda: store.list(),
         lambda: store.services(),
         lambda: store.get("default", "r1"),
+        lambda: store.results("default", "r1", limit=10),
+        lambda: store.result("default", "r1", "t"),
+        lambda: store.curls("default", "r1"),
         lambda: store.save(make_record()),
     ):
         with pytest.raises(RunStoreError, match="hermetic db upgrade"):
@@ -202,6 +205,37 @@ def test_a_row_that_is_no_longer_a_valid_run_is_reported_corrupt(url: str) -> No
     with pytest.raises(RunStoreError, match="corrupt") as raised:
         store.get("default", "r1")
     assert "bogus" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "column,value,read",
+    [
+        ("status", "bogus", lambda s: s.results("default", "r1", limit=10)),
+        ("status", "bogus", lambda s: s.result("default", "r1", "t::failed")),
+        ("cause", "bogus", lambda s: s.curls("default", "r1")),
+    ],
+)
+def test_a_result_row_that_is_not_valid_is_reported_corrupt_by_the_narrow_reads(
+    url: str, column: str, value: str, read: Callable[[SqlRunStore], object]
+) -> None:
+    store = SqlRunStore(url)
+    store.save(make_record("r1", results=[make_result("failed", test_id="t::failed", curl="c")]))
+    with make_engine(url).begin() as connection:
+        connection.execute(text(f"UPDATE test_results SET {column} = '{value}'"))
+    with pytest.raises(RunStoreError, match="corrupt") as raised:
+        read(store)
+    assert value not in str(raised.value)
+
+
+def test_paging_and_counting_results_never_read_the_payload_table(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(make_record("r1", results=[make_result("failed", curl="c"), make_result("passed")]))
+    with make_engine(url).begin() as connection:
+        connection.execute(text("DROP TABLE test_result_payloads"))
+    page = store.results("default", "r1", statuses=["failed"], limit=10)
+    assert page.total == 1 and page.counts.passed == 1
+    with pytest.raises(RunStoreError):  # the single result and the curls do need it
+        store.result("default", "r1", "t::failed")
 
 
 def test_an_in_memory_database_is_shared_by_every_connection() -> None:

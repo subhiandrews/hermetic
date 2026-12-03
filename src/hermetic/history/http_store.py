@@ -2,13 +2,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from hermetic.history.models import RunRecord, RunSummary, ServiceSummary
-from hermetic.history.store import RunNotFoundError, RunStoreError, is_valid_run_id
+from hermetic.history.models import (
+    Cause,
+    FailedCurls,
+    ResultsPage,
+    RunRecord,
+    RunSummary,
+    ServiceSummary,
+    TestResult,
+    TestStatus,
+)
+from hermetic.history.store import (
+    ResultNotFoundError,
+    RunNotFoundError,
+    RunStoreError,
+    is_valid_run_id,
+)
 from hermetic.net import LOOPBACK_NAMES, is_header_token
 from hermetic.redact import redact_url
 from hermetic.service import is_valid_service
@@ -87,6 +103,40 @@ class HttpRunStore:
             raise RunStoreError(f"{self._where} sent a different run than the one asked for")
         return record
 
+    def results(
+        self,
+        service: str,
+        run_id: str,
+        *,
+        statuses: Sequence[TestStatus] | None = None,
+        cause: Cause | None = None,
+        limit: int,
+        offset: int = 0,
+    ) -> ResultsPage:
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if statuses:
+            params["status"] = list(statuses)
+        if cause is not None:
+            params["cause"] = cause
+        page = self._read(self._run_path(service, run_id) + "/results", ResultsPage, params)
+        if (page.limit, page.offset) != (limit, offset):  # not the page that was asked for
+            raise RunStoreError(f"{self._where} sent a different page than the one asked for")
+        return page
+
+    def result(self, service: str, run_id: str, test_id: str) -> TestResult:
+        path = f"{self._run_path(service, run_id)}/results/{quote(test_id, safe='')}"
+        try:
+            result = self._read(path, TestResult)
+        except RunNotFoundError as exc:  # the server's 404 does not say which of the two
+            raise ResultNotFoundError("no such result") from exc
+        if result.test_id != test_id:  # not the result that was asked for
+            raise RunStoreError(f"{self._where} sent a different result than the one asked for")
+        return result
+
+    def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
+        params = {"cause": cause} if cause is not None else None
+        return self._read(self._run_path(service, run_id) + "/curls", FailedCurls, params)
+
     def list(self, service: str | None = None) -> Summaries:
         if service is not None and not is_valid_service(service):  # nothing can be filed there
             return []
@@ -100,13 +150,37 @@ class HttpRunStore:
         self._check(response)
         return self._parse(_SERVICES, response)
 
+    def _run_path(self, service: str, run_id: str) -> str:
+        if not (is_valid_service(service) and is_valid_run_id(run_id)):  # nothing can have it
+            raise RunNotFoundError(f"no run {run_id!r} for service {service!r}")
+        return f"/api/services/{_segment(service)}/runs/{_segment(run_id)}"
+
+    def _read[T: BaseModel](
+        self, path: str, model: type[T], params: dict[str, Any] | None = None
+    ) -> T:
+        response = self._send("GET", path, params=params)
+        if response.status_code == 404:
+            raise RunNotFoundError("not found")
+        self._check(response)
+        try:
+            return model.model_validate_json(response.content)
+        except ValidationError as exc:
+            raise RunStoreError(f"{self._where} sent a reply that is not valid") from exc
+
     def _send(
-        self, method: str, path: str, *, body: str | None = None, limit: int | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        body: str | None = None,
+        limit: int | None = None,
+        params: dict[str, Any] | None = None,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
         if body is not None:
             headers["Content-Type"] = "application/json"
-        params = {"limit": limit} if limit is not None else None
+        if limit is not None:
+            params = {"limit": limit}
         try:
             return self._client.request(method, path, content=body, params=params, headers=headers)
         except httpx.HTTPError as exc:  # the message can quote the URL, so only the kind is kept

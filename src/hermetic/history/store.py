@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Protocol
 
-from hermetic.history.models import RunRecord, RunSummary, ServiceSummary
+from hermetic.history.models import (
+    Cause,
+    FailedCurls,
+    ResultsPage,
+    RunRecord,
+    RunSummary,
+    ServiceSummary,
+    TestResult,
+    TestStatus,
+)
 
 # A run id becomes a file name and a URL segment, so it must not be able to name a path. "index"
 # is reserved for the file store's index, in any case.
@@ -31,6 +41,10 @@ class RunNotFoundError(RunStoreError):
     """No run with that id exists."""
 
 
+class ResultNotFoundError(RunNotFoundError):
+    """The run exists, but has no result with that test id."""
+
+
 Summaries = list[RunSummary]  # aliases: `list` is shadowed by the method inside the protocol
 Services = list[ServiceSummary]
 
@@ -53,4 +67,31 @@ class RunStore(Protocol):
 
     def services(self) -> Services:
         """Return each service that has runs, with its latest run, sorted by service id."""
+        ...
+
+    def results(
+        self,
+        service: str,
+        run_id: str,
+        *,
+        statuses: Sequence[TestStatus] | None = None,
+        cause: Cause | None = None,
+        limit: int,
+        offset: int = 0,
+    ) -> ResultsPage:
+        """Return a page of the run's results without their payloads (exchanges, logs, curl,
+        warnings), in the order the run recorded them, of any of `statuses` and of `cause`
+        when those are given (None, or no statuses: any), with the count of each status in the
+        whole run. Raise RunNotFoundError for a run that does not exist. `limit` and `offset` are
+        the caller's to validate; a store only slices."""
+        ...
+
+    def result(self, service: str, run_id: str, test_id: str) -> TestResult:
+        """Return one result in full, or raise ResultNotFoundError (a RunNotFoundError, so a
+        missing run is the same error)."""
+        ...
+
+    def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
+        """Return the curl commands of the run's failed and errored tests that have one, of
+        `cause` when given, capped (see FailedCurls). Raise RunNotFoundError."""
         ...

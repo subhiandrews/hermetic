@@ -7,16 +7,29 @@ from hermetic.history.file_store import FileRunStore
 from hermetic.history.http_store import HttpRunStore
 from hermetic.history.models import (
     AuthUse,
+    Cause,
     Exchange,
+    FailedCurl,
+    FailedCurls,
+    ResultsPage,
+    ResultSummary,
     RunRecord,
     RunSummary,
     ServiceSummary,
+    StatusCounts,
     SuiteChange,
     TestResult,
+    TestStatus,
     summarize,
 )
 from hermetic.history.sql_store import SqlRunStore, is_database_url
-from hermetic.history.store import RunNotFoundError, RunStore, RunStoreError, is_valid_run_id
+from hermetic.history.store import (
+    ResultNotFoundError,
+    RunNotFoundError,
+    RunStore,
+    RunStoreError,
+    is_valid_run_id,
+)
 from hermetic.usage import GenerationUsage
 
 API_TOKEN_ENV = "HERMETIC_API_TOKEN"
@@ -37,10 +50,16 @@ def open_store(location: Path | str) -> RunStore:
 __all__ = [
     "API_TOKEN_ENV",
     "AuthUse",
+    "Cause",
     "Exchange",
+    "FailedCurl",
+    "FailedCurls",
     "FileRunStore",
     "GenerationUsage",
     "HttpRunStore",
+    "ResultNotFoundError",
+    "ResultSummary",
+    "ResultsPage",
     "RunNotFoundError",
     "RunRecord",
     "RunStore",
@@ -48,8 +67,10 @@ __all__ = [
     "RunSummary",
     "ServiceSummary",
     "SqlRunStore",
+    "StatusCounts",
     "SuiteChange",
     "TestResult",
+    "TestStatus",
     "is_valid_run_id",
     "open_store",
     "summarize",
