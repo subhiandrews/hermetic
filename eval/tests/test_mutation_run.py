@@ -14,12 +14,14 @@ from eval.mutation.run import (
     KILLED,
     NOT_EXERCISED,
     SURVIVED,
+    Evaluation,
     Execution,
     RunnerError,
     build_baseline,
     classify,
     evaluate,
     main,
+    render,
     summarize,
 )
 from eval.tests.upstream import SPEC, serve_upstream
@@ -74,6 +76,37 @@ def test_a_missing_or_skipped_test_does_not_count_as_a_kill() -> None:
     baseline = build_baseline([passed("t1", "t2")] * 2)
     result = classify(M1, baseline, Execution({"t1": "skipped"}, fired=1))
     assert result.verdict == SURVIVED
+
+
+def test_a_failure_without_a_change_is_not_a_kill() -> None:
+    baseline = build_baseline([passed("t1", "t2")] * 2)
+    result = classify(M1, baseline, Execution(passed("t1", failed=("t2",)), reached=1, fired=0))
+    assert result.verdict == NOT_EXERCISED and result.killed_by == []
+
+
+def test_a_proxy_error_makes_the_mutant_errored_and_the_text_is_escaped() -> None:
+    baseline = build_baseline([passed("t1", "t2")] * 2)
+    run = Execution(
+        passed("t1", failed=("t2",)), reached=1, fired=1, proxy_errors=("ReadTimeout: <b>|x",)
+    )
+    result = classify(M1, baseline, run)
+    assert result.verdict == ERRORED and result.killed_by == []
+    assert result.error is not None and "ReadTimeout" in result.error
+    assert summarize([result])["recall"] is None
+    data = {
+        "service": "s", "seed": 0, "cost_usd": 0, "sanity": None, "problems": [],
+        "control": {"runs": 2, "tests": 2, "passing": ["t1", "t2"], "failing": [], "flaky": [],
+                    "proxy_errors": []},
+        "summary": summarize([result]),
+    }  # fmt: skip
+    evaluation = Evaluation(baseline, [], [result], None, [])
+    text = render(data, evaluation)
+    assert "ReadTimeout: \\<b\\>\\|x" in text
+
+
+def test_a_failure_with_a_change_and_no_proxy_error_is_a_kill() -> None:
+    baseline = build_baseline([passed("t1")] * 2)
+    assert classify(M1, baseline, Execution(passed(failed=("t1",)), fired=1)).verdict == KILLED
 
 
 class Fake:

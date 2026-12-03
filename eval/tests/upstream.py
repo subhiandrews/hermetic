@@ -124,6 +124,16 @@ def build_app(seen: list[Seen]) -> Any:
             return JSONResponse({"detail": "no"}, status_code=401)
         return JSONResponse({"ok": True})
 
+    @app.get("/api/cookie")
+    def cookie() -> Response:
+        return Response("{}", media_type="application/json", headers={"Set-Cookie": "sid=abc"})
+
+    @app.get("/api/raw")
+    def raw() -> Response:
+        response = Response("{}", media_type="application/json")
+        response.raw_headers.append((b"x-raw", b"caf\xc3\xa9"))
+        return response
+
     @app.get("/api/redirect")
     def redirect() -> Response:
         return Response(status_code=302, headers={"Location": "/api/items"})

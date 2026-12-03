@@ -78,7 +78,28 @@ class Mutant:
             raise MutationError(f"mutant {mutant_id!r}: `params` must be an object")
         if (operator == ALL_500) != (operation_id is None):
             raise MutationError(f"mutant {mutant_id!r}: only all_500 may have no operation")
+        _check_params(mutant_id, operator, params)
         return Mutant(mutant_id, operation_id, operator, params)
+
+
+_NEEDS: dict[str, tuple[str, type, range | None]] = {
+    "flip_status": ("status", int, range(100, 600)),
+    "remove_auth_check": ("status", int, range(200, 300)),
+    "drop_field": ("field", str, None),
+    "retype_field": ("field", str, None),
+}
+
+
+def _check_params(mutant_id: str, operator: str, params: dict[str, Any]) -> None:
+    """The parameter the operator reads must be there, of the right type and in range."""
+    if operator not in _NEEDS:
+        return
+    key, kind, allowed = _NEEDS[operator]
+    value = params.get(key)
+    if not isinstance(value, kind) or isinstance(value, bool):
+        raise MutationError(f"mutant {mutant_id!r}: {operator} needs `{key}` ({kind.__name__})")
+    if allowed is not None and value not in allowed:
+        raise MutationError(f"mutant {mutant_id!r}: `{key}` {value} is out of range")
 
 
 class Operator(Protocol):

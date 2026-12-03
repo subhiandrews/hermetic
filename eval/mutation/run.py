@@ -112,14 +112,17 @@ class MutantResult:
 
 
 def classify(mutant: Mutant, baseline: Baseline, run: Execution) -> MutantResult:
-    """Killed by the control-passing tests that now fail; else survived, or not exercised."""
+    """Errored when the proxy failed; not exercised when it changed nothing; else killed by the
+    control-passing tests that now fail, or survived."""
+    if run.proxy_errors:  # the proxy failed: a failing test may be its doing, not the mutant's
+        shown = "; ".join(sorted(set(run.proxy_errors))[:3])
+        return MutantResult(
+            mutant, ERRORED, [], run.reached, run.fired, f"proxy error: {printable(shown)[:300]}"
+        )
+    if not run.fired:  # nothing was changed, so no failure can be put down to the mutant
+        return MutantResult(mutant, NOT_EXERCISED, [], run.reached, run.fired)
     killed_by = sorted(t for t in baseline.stable_pass if run.statuses.get(t) in _FAILED)
-    if killed_by:
-        verdict = KILLED
-    elif run.fired:
-        verdict = SURVIVED
-    else:
-        verdict = NOT_EXERCISED
+    verdict = KILLED if killed_by else SURVIVED
     return MutantResult(mutant, verdict, killed_by, run.reached, run.fired)
 
 

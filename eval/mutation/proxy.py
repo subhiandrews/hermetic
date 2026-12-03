@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import http.cookiejar
 import json
 import socket
 import sys
@@ -41,18 +42,21 @@ Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
 Send = Callable[[MutableMapping[str, Any]], Awaitable[None]]
 
-MAX_BODY = 16 * 1024 * 1024  # a request or a response past this is refused (see Known limits)
+MAX_BODY = (
+    16 * 1024 * 1024
+)  # a request or a response past this is refused (see eval/README.md, Limits)
+Headers = list[tuple[bytes, bytes]]  # kept as bytes end to end, so none is re-encoded
 _HOP_BY_HOP = frozenset(
     {
-        "connection",
-        "keep-alive",
-        "proxy-authenticate",
-        "proxy-authorization",
-        "proxy-connection",
-        "te",
-        "trailer",
-        "transfer-encoding",
-        "upgrade",
+        b"connection",
+        b"keep-alive",
+        b"proxy-authenticate",
+        b"proxy-authorization",
+        b"proxy-connection",
+        b"te",
+        b"trailer",
+        b"transfer-encoding",
+        b"upgrade",
     }
 )
 _NO_BODY = frozenset({204, 304})
@@ -94,12 +98,12 @@ def split_target(target: str) -> tuple[str, str]:
     return f"{parts.scheme}://{parts.netloc}", parts.path.rstrip("/")
 
 
-def _forwarded(headers: list[tuple[str, str]], *, drop: frozenset[str]) -> list[tuple[str, str]]:
+def _forwarded(headers: Headers, *, drop: frozenset[bytes]) -> Headers:
     named = {
         token.strip().lower()
         for name, value in headers
-        if name.lower() == "connection"
-        for token in value.split(",")
+        if name.lower() == b"connection"
+        for token in value.split(b",")
     }
     skip = _HOP_BY_HOP | named | drop
     return [(name, value) for name, value in headers if name.lower() not in skip]
@@ -126,9 +130,14 @@ class ProxyApp:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
-                # No redirects, no proxies from the environment, no cookie jar shared by clients.
+                # No redirects, no proxies from the environment, and a cookie jar whose policy
+                # allows no domain: it stores nothing, so one caller's session is never replayed
+                # on another's request.
                 self._client = httpx.AsyncClient(
                     follow_redirects=False, trust_env=False, timeout=60.0
+                )
+                self._client.cookies.jar.set_policy(
+                    http.cookiejar.DefaultCookiePolicy(allowed_domains=[])
                 )
                 await send({"type": "lifespan.startup.complete"})
             else:
@@ -150,9 +159,9 @@ class ProxyApp:
             self.stats.errors.append("request body over the proxy's limit")
             await self._reply(send, 413, b"request body too large", head=head)
             return
-        headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]]
+        headers: Headers = [(bytes(k), bytes(v)) for k, v in scope["headers"]]
         had_body = any(
-            name.lower() in ("content-length", "transfer-encoding") for name, _ in headers
+            name.lower() in (b"content-length", b"transfer-encoding") for name, _ in headers
         )
         query = scope.get("query_string", b"").decode("latin-1")
         url = self._origin + raw_path + (f"?{query}" if query else "")
@@ -160,7 +169,7 @@ class ProxyApp:
             upstream = await self._forward(
                 scope["method"],
                 url,
-                _forwarded(headers, drop=frozenset({"host", "content-length"})),
+                _forwarded(headers, drop=frozenset({b"host", b"content-length"})),
                 body if had_body else None,
             )
         except _TooLarge:
@@ -186,7 +195,7 @@ class ProxyApp:
         self,
         operation: Any,
         status: int,
-        headers: list[tuple[str, str]],
+        headers: Headers,
         content: bytes,
     ) -> Replacement | None:
         mutant = self._mutant
@@ -196,13 +205,22 @@ class ProxyApp:
             operation is None or operation.operation_id != mutant.operation_id
         ):
             return None
-        content_type = next((v for k, v in headers if k.lower() == "content-type"), "")
+        content_type = next(
+            (v.decode("latin-1") for k, v in headers if k.lower() == b"content-type"), ""
+        )
         seen = Observed(status, content_type, content)
         operator = OPERATORS[mutant.operator]
         if not operator.applicable(operation, seen, mutant.params):
             return None
+        try:
+            replacement = operator.apply(operation, seen, mutant.params)
+        except Exception as exc:  # recorded: the run is then reported as errored
+            self.stats.errors.append(
+                f"mutant {mutant.operator} failed to apply: {type(exc).__name__}"
+            )
+            return None
         self.stats.fired += 1
-        return operator.apply(operation, seen, mutant.params)
+        return replacement
 
     @staticmethod
     async def _read_body(receive: Receive) -> bytes:
@@ -221,8 +239,8 @@ class ProxyApp:
                 return b"".join(chunks)
 
     async def _forward(
-        self, method: str, url: str, headers: list[tuple[str, str]], body: bytes | None
-    ) -> tuple[int, list[tuple[str, str]], bytes]:
+        self, method: str, url: str, headers: Headers, body: bytes | None
+    ) -> tuple[int, Headers, bytes]:
         assert self._client is not None
         request = self._client.build_request(method, url, headers=headers, content=body)
         response = await self._client.send(request, stream=True)
@@ -236,7 +254,7 @@ class ProxyApp:
                 chunks.append(chunk)
         finally:
             await response.aclose()
-        return response.status_code, list(response.headers.multi_items()), b"".join(chunks)
+        return response.status_code, list(response.headers.raw), b"".join(chunks)
 
     @staticmethod
     async def _reply(send: Send, status: int, text: bytes, *, head: bool) -> None:
@@ -256,7 +274,7 @@ class ProxyApp:
     async def _emit(
         send: Send,
         status: int,
-        headers: list[tuple[str, str]],
+        headers: Headers,
         content: bytes,
         replacement: Replacement | None,
         *,
@@ -265,32 +283,32 @@ class ProxyApp:
         # The body arrives decoded, so its encoding and length are no longer the upstream's.
         out = [
             (n, v)
-            for n, v in _forwarded(headers, drop=frozenset({"content-encoding"}))
-            if n.lower() != "content-length"
+            for n, v in _forwarded(headers, drop=frozenset({b"content-encoding"}))
+            if n.lower() != b"content-length"
         ]
-        upstream_length = next((v for n, v in headers if n.lower() == "content-length"), None)
+        upstream_length = next((v for n, v in headers if n.lower() == b"content-length"), None)
         if replacement is not None:
             status, content = replacement.status, replacement.body
             if replacement.content_type is not None:
-                out = [(n, v) for n, v in out if n.lower() != "content-type"]
+                out = [(n, v) for n, v in out if n.lower() != b"content-type"]
                 if replacement.content_type:
-                    out.append(("content-type", replacement.content_type))
+                    out.append((b"content-type", replacement.content_type.encode("latin-1")))
         bodiless = status in _NO_BODY or status < 200
         if bodiless:
             content = b""
         if head and replacement is None and upstream_length is not None:
-            length: str | None = upstream_length  # a HEAD answer states the length of the body
+            length: bytes | None = upstream_length  # a HEAD answer states the length of the body
         elif bodiless:
             length = None
         else:
-            length = str(len(content))
+            length = str(len(content)).encode()
         if length is not None:
-            out.append(("content-length", length))
+            out.append((b"content-length", length))
         await send(
             {
                 "type": "http.response.start",
                 "status": status,
-                "headers": [(n.lower().encode("latin-1"), v.encode("latin-1")) for n, v in out],
+                "headers": [(n.lower(), v) for n, v in out],
             }
         )
         await send({"type": "http.response.body", "body": b"" if head else content})

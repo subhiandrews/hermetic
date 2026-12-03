@@ -182,18 +182,18 @@ def test_a_response_over_the_limit_is_refused_and_recorded(
 
 def test_hop_by_hop_headers_are_not_forwarded() -> None:
     headers = [
-        ("Connection", "keep-alive, X-Private"),
-        ("X-Private", "1"),
-        ("Keep-Alive", "timeout=5"),
-        ("Transfer-Encoding", "chunked"),
-        ("Upgrade", "h2c"),
-        ("Host", "proxy"),
-        ("X-Keep", "yes"),
-        ("Set-Cookie", "a=1"),
-        ("Set-Cookie", "b=2"),
+        (b"Connection", b"keep-alive, X-Private"),
+        (b"X-Private", b"1"),
+        (b"Keep-Alive", b"timeout=5"),
+        (b"Transfer-Encoding", b"chunked"),
+        (b"Upgrade", b"h2c"),
+        (b"Host", b"proxy"),
+        (b"X-Keep", b"yes"),
+        (b"Set-Cookie", b"a=1"),
+        (b"Set-Cookie", b"b=2"),
     ]
-    kept = _forwarded(headers, drop=frozenset({"host"}))
-    assert kept == [("X-Keep", "yes"), ("Set-Cookie", "a=1"), ("Set-Cookie", "b=2")]
+    kept = _forwarded(headers, drop=frozenset({b"host"}))
+    assert kept == [(b"X-Keep", b"yes"), (b"Set-Cookie", b"a=1"), (b"Set-Cookie", b"b=2")]
 
 
 @pytest.mark.parametrize(
@@ -232,3 +232,35 @@ def test_main_reports_a_bad_plan_in_one_line(
     code = main(["--target", "http://127.0.0.1:1/api", "--spec", str(spec), "--mutant", "x"])
     assert code == 2
     assert capsys.readouterr().err.startswith("error: --mutant needs --plan")
+
+
+def test_a_set_cookie_is_passed_on_but_never_replayed(upstream: Upstream, routes: Routes) -> None:
+    upstream.seen.clear()
+    with through(upstream, routes, None) as proxy:
+        first = httpx.get(f"{proxy.url}/cookie")
+        with httpx.Client() as client:  # a client of its own, so only the proxy could replay it
+            client.get(f"{proxy.url}/items")
+            client.get(f"{proxy.url}/secure")
+    assert first.headers["set-cookie"] == "sid=abc"
+    assert all("cookie" not in seen.headers for seen in upstream.seen)
+
+
+def test_non_ascii_header_values_round_trip_as_bytes(upstream: Upstream, routes: Routes) -> None:
+    upstream.seen.clear()
+    with through(upstream, routes, None) as proxy:
+        answer = httpx.get(f"{proxy.url}/raw", headers=[(b"x-name", "caf\u00e9".encode())])
+    assert answer.status_code == 200
+    assert (b"x-raw", "caf\u00e9".encode()) in answer.headers.raw
+    assert upstream.seen[0].headers["x-name"] == "caf\u00e9"
+    assert proxy.stats.errors == []
+
+
+def test_an_operator_that_cannot_apply_is_an_error_not_a_firing(
+    upstream: Upstream, routes: Routes
+) -> None:
+    broken = Mutant("m", "getItem", "flip_status", {})  # built by hand: from_json would refuse it
+    with through(upstream, routes, broken) as proxy:
+        answer = httpx.get(f"{proxy.url}/items/1")
+    assert answer.status_code == 200  # the real answer, not an unrecorded 500
+    assert proxy.stats.fired == 0
+    assert len(proxy.stats.errors) == 1 and "flip_status" in proxy.stats.errors[0]

@@ -187,3 +187,23 @@ def test_mutant_from_json_rejects_malformed(raw: object) -> None:
 def test_mutant_round_trips() -> None:
     mutant = Mutant("getItem:flip_status:ab", "getItem", "flip_status", {"status": 404})
     assert Mutant.from_json(mutant.to_json()) == mutant
+
+
+@pytest.mark.parametrize(
+    ("operator", "params"),
+    [
+        ("flip_status", {}),
+        ("flip_status", {"status": "404"}),
+        ("flip_status", {"status": True}),
+        ("flip_status", {"status": 99}),
+        ("remove_auth_check", {"status": 404}),
+        ("drop_field", {}),
+        ("retype_field", {"field": 3}),
+    ],
+)
+def test_mutant_params_are_checked_against_the_operator(
+    operator: str, params: dict[str, object]
+) -> None:
+    raw = {"id": "x", "operation_id": "getItem", "operator": operator, "params": params}
+    with pytest.raises(MutationError):
+        Mutant.from_json(raw)
