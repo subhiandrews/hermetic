@@ -49,11 +49,17 @@ export function timeAgo(iso: string, now: Date = new Date()): string {
   return plural(days, "day");
 }
 
+/**
+ * "30 ms", "2.5 s", "4m 12s". The total is rounded to each display unit before it is split, so no
+ * unit shows its own overflow ("1000 ms", "60.0 s", "1m 60s").
+ */
 export function formatMs(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)} s`;
-  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
+  const wholeMs = Math.round(ms);
+  if (wholeMs < 1000) return `${wholeMs} ms`;
+  const tenths = Math.round(ms / 100);
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 export function total(run: RunSummary): number {
