@@ -50,6 +50,18 @@ jobs:
       - run: uv export --frozen --no-dev --no-emit-project -o requirements.txt
       - run: uvx 'pip-audit==2.10.1' --disable-pip -r requirements.txt
 
+  # The same for the dashboard's npm dependencies (the ones that ship, not the dev tools).
+  npm-audit:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - run: npm audit --omit=dev --audit-level=moderate
+        working-directory: frontend
+
   # Static analysis of the workflows themselves (injection, excessive permissions, unpinned actions).
   workflows:
     runs-on: ubuntu-latest
