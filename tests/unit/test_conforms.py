@@ -191,7 +191,11 @@ def test_a_body_that_is_not_json_where_only_json_is_declared(tmp_path: Path) -> 
     said = "the body is not JSON, though the spec declares only JSON for it"
     assert body_violation(op, 404, "text/plain", "not found") == said
     assert body_violation(op, 404, JSON, "<html>") == said
-    assert body_violation(op, 404, JSON, "") == said
+    for blank in ("", "   ", "\n\t", "﻿", "﻿ "):  # nothing to judge, not "not JSON"
+        assert body_violation(op, 404, JSON, blank) is None
+    # A leading byte order mark is ignored, as RFC 8259 section 8.1 lets a parser do.
+    assert body_violation(op, 404, JSON, "﻿<html>") == said
+    assert body_violation(op, 404, JSON, "﻿{}") == body_violation(op, 404, JSON, "{}")
     both = operation(tmp_path, declared(JSON, "text/plain"))
     assert body_violation(both, 404, "text/plain", "not found") is None
     wild = operation(tmp_path, declared("*/*"))

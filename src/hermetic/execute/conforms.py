@@ -172,12 +172,15 @@ def body_violation(
     """
     if body is None or body == NESTED_BODY or _NOT_WHOLE.search(body):
         return None
+    text = body.removeprefix("﻿")  # RFC 8259 section 8.1: a parser may ignore a BOM
+    if not text.strip():
+        return None  # blank: no body to judge, as the response field check reads it
     schemas = json_schemas(operation, status)
     if not schemas:
         return None
     labelled = is_json(content_type)
     try:
-        value = json.loads(body)
+        value = json.loads(text)
     except json.JSONDecodeError:
         if only_json(operation, status):
             return "the body is not JSON, though the spec declares only JSON for it"
