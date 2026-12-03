@@ -1,0 +1,2121 @@
+{
+  "components": {
+    "schemas": {
+      "AuthUse": {
+        "description": "A credential a run sent: its kind and the environment variables it was read from.\n\nNever the value: a record is kept, shared and shown.",
+        "properties": {
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "scheme": {
+            "enum": [
+              "bearer",
+              "basic",
+              "header",
+              "query",
+              "oauth2-password",
+              "oauth2-client",
+              "login"
+            ],
+            "title": "Scheme",
+            "type": "string"
+          },
+          "token_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Origin"
+          },
+          "variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Variables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scheme",
+          "variables"
+        ],
+        "title": "AuthUse",
+        "type": "object"
+      },
+      "CauseGroup": {
+        "description": "Tests of a run that most likely went wrong for one reason, as the reports list them.\n\nFor `test`, `operation` is the setup operation that refused and `status` its answer; for\nthe others, `status` is the answer (None: no answer came) from `operations` operations.\nA `service` group is split further by `signature`, the error the service logged.",
+        "properties": {
+          "cause": {
+            "enum": [
+              "unprotected",
+              "test",
+              "service",
+              "undocumented",
+              "schema",
+              "expectation"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "operations": {
+            "title": "Operations",
+            "type": "integer"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "test_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Test Ids",
+            "type": "array"
+          },
+          "tests": {
+            "title": "Tests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cause",
+          "status",
+          "operations",
+          "tests",
+          "test_ids"
+        ],
+        "title": "CauseGroup",
+        "type": "object"
+      },
+      "Exchange": {
+        "description": "One HTTP request and, if one arrived, its response. Secrets are already redacted.",
+        "properties": {
+          "anonymous": {
+            "default": false,
+            "title": "Anonymous",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "no_response": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dropped",
+                  "unreachable",
+                  "timeout",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Response"
+          },
+          "request_body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Body"
+          },
+          "request_body_complete": {
+            "default": true,
+            "title": "Request Body Complete",
+            "type": "boolean"
+          },
+          "request_headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Request Headers",
+            "type": "object"
+          },
+          "response_body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Body"
+          },
+          "response_headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Response Headers",
+            "type": "object"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "url",
+          "request_headers",
+          "request_body",
+          "status_code",
+          "response_headers",
+          "response_body",
+          "duration_ms"
+        ],
+        "title": "Exchange",
+        "type": "object"
+      },
+      "FailedCurl": {
+        "description": "The curl command that reproduces one failed or errored test.",
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unprotected",
+                  "test",
+                  "service",
+                  "undocumented",
+                  "schema",
+                  "expectation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "curl": {
+            "title": "Curl",
+            "type": "string"
+          },
+          "test_id": {
+            "title": "Test Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test_id",
+          "cause",
+          "curl"
+        ],
+        "title": "FailedCurl",
+        "type": "object"
+      },
+      "FailedCurls": {
+        "description": "The curl commands of a run's failed and errored tests, in the order the run recorded them.\n\nCut at MAX_CURLS commands or MAX_CURL_CHARS characters: `total` counts every one that\nmatched, so `truncated` (fewer items than total) says whether any were left out.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FailedCurl"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "truncated"
+        ],
+        "title": "FailedCurls",
+        "type": "object"
+      },
+      "GenerationUsage": {
+        "description": "What authoring the tests of a run took, as the Agent SDK reported it.\n\nThe cost is the SDK's own estimate, not an invoice. `models` are the models that answered,\nwhich shows what an alias such as `sonnet` resolved to. A call that failed or got no reply\n(one that timed out, say) is in none of these figures. A run record can arrive through the\nweb API, so no figure may be negative, infinite or not a number.",
+        "properties": {
+          "cached_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "retries": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Retries",
+            "type": "integer"
+          },
+          "seconds": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Seconds",
+            "type": "number"
+          }
+        },
+        "title": "GenerationUsage",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LineMark": {
+        "description": "A line of an excerpt that carries the trace id of a test of the run.",
+        "properties": {
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "test_id": {
+            "title": "Test Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "test_id"
+        ],
+        "title": "LineMark",
+        "type": "object"
+      },
+      "LogExcerpt": {
+        "description": "What a log source held for the time one failing test ran. Known secrets are masked.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "marks": {
+            "items": {
+              "$ref": "#/components/schemas/LineMark"
+            },
+            "title": "Marks",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "text"
+        ],
+        "title": "LogExcerpt",
+        "type": "object"
+      },
+      "Outage": {
+        "description": "A stretch of a run in which the target did not answer, and the request it began with.\n\nThe trace of a crash: what was being asked when the service went quiet, how far the\nsilence reached, and what the service printed around it.",
+        "properties": {
+          "answered_again_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered Again At"
+          },
+          "curl": {
+            "title": "Curl",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failed_tests": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Tests",
+            "type": "array"
+          },
+          "logs": {
+            "items": {
+              "$ref": "#/components/schemas/LogExcerpt"
+            },
+            "title": "Logs",
+            "type": "array"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "request": {
+            "$ref": "#/components/schemas/Exchange"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "test_id": {
+            "title": "Test Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "unanswered": {
+            "title": "Unanswered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "test_id",
+          "operation_id",
+          "request",
+          "curl",
+          "unanswered",
+          "failed",
+          "failed_tests",
+          "started_at",
+          "answered_again_at"
+        ],
+        "title": "Outage",
+        "type": "object"
+      },
+      "Problem": {
+        "description": "The body of an error answer.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "Problem",
+        "type": "object"
+      },
+      "ResultSummary": {
+        "description": "A TestResult without its payload: no exchanges, logs, curl or warnings.\n\nWhat a list of one run's results needs, so a page of them stays small however large the\nrequests and responses of the tests were. `position` is the result's place in the run.",
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unprotected",
+                  "test",
+                  "service",
+                  "undocumented",
+                  "schema",
+                  "expectation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "cause_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Detail"
+          },
+          "cause_operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Operation"
+          },
+          "cause_signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Signature"
+          },
+          "cause_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Status"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "error",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test_id": {
+            "title": "Test Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          }
+        },
+        "required": [
+          "position",
+          "test_id",
+          "operation_id",
+          "status",
+          "duration_ms",
+          "message"
+        ],
+        "title": "ResultSummary",
+        "type": "object"
+      },
+      "ResultsPage": {
+        "description": "One page of a run's results, in the order the run recorded them.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/StatusCounts"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResultSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "offset",
+          "limit",
+          "counts"
+        ],
+        "title": "ResultsPage",
+        "type": "object"
+      },
+      "RunRecord": {
+        "properties": {
+          "auth": {
+            "items": {
+              "$ref": "#/components/schemas/AuthUse"
+            },
+            "title": "Auth",
+            "type": "array"
+          },
+          "cause_groups": {
+            "items": {
+              "$ref": "#/components/schemas/CauseGroup"
+            },
+            "title": "Cause Groups",
+            "type": "array"
+          },
+          "cause_groups_omitted": {
+            "default": 0,
+            "title": "Cause Groups Omitted",
+            "type": "integer"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SuiteChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "doc_hashes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Doc Hashes",
+            "type": "object"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenerationUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outages": {
+            "items": {
+              "$ref": "#/components/schemas/Outage"
+            },
+            "title": "Outages",
+            "type": "array"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/TestResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "service": {
+            "default": "default",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Service",
+            "type": "string"
+          },
+          "service_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Version"
+          },
+          "spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Hash"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "tool_version": {
+            "title": "Tool Version",
+            "type": "string"
+          },
+          "unauthenticated": {
+            "default": false,
+            "title": "Unauthenticated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "started_at",
+          "finished_at",
+          "target",
+          "spec_hash",
+          "doc_hashes",
+          "prompt_version",
+          "tool_version",
+          "results"
+        ],
+        "title": "RunRecord",
+        "type": "object"
+      },
+      "RunSummary": {
+        "description": "The index entry for a run: enough to list it without reading the full record.",
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "dropped": {
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "modified": {
+            "title": "Modified",
+            "type": "integer"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "service": {
+            "default": "default",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Service",
+            "type": "string"
+          },
+          "service_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Version"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "spec_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Hash"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "started_at",
+          "target",
+          "spec_hash",
+          "passed",
+          "failed",
+          "errors",
+          "skipped",
+          "added",
+          "modified",
+          "dropped"
+        ],
+        "title": "RunSummary",
+        "type": "object"
+      },
+      "ServiceSummary": {
+        "description": "One service in the history: how many runs it has and the most recent one.",
+        "properties": {
+          "latest": {
+            "$ref": "#/components/schemas/RunSummary"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "runs",
+          "latest"
+        ],
+        "title": "ServiceSummary",
+        "type": "object"
+      },
+      "StatusCounts": {
+        "description": "How many of a run's results have each status (the whole run, whatever the filter).",
+        "properties": {
+          "error": {
+            "default": 0,
+            "title": "Error",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "passed": {
+            "default": 0,
+            "title": "Passed",
+            "type": "integer"
+          },
+          "skipped": {
+            "default": 0,
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "title": "StatusCounts",
+        "type": "object"
+      },
+      "SuiteChange": {
+        "description": "A test added, modified or dropped since the previous run, and why.",
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "kind": {
+            "enum": [
+              "added",
+              "modified",
+              "dropped"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "test_id": {
+            "title": "Test Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "test_id",
+          "reason"
+        ],
+        "title": "SuiteChange",
+        "type": "object"
+      },
+      "TestResult": {
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unprotected",
+                  "test",
+                  "service",
+                  "undocumented",
+                  "schema",
+                  "expectation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "cause_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Detail"
+          },
+          "cause_operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Operation"
+          },
+          "cause_signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Signature"
+          },
+          "cause_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause Status"
+          },
+          "curl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curl"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "exchanges": {
+            "items": {
+              "$ref": "#/components/schemas/Exchange"
+            },
+            "title": "Exchanges",
+            "type": "array"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "logs": {
+            "items": {
+              "$ref": "#/components/schemas/LogExcerpt"
+            },
+            "title": "Logs",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "error",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test_id": {
+            "title": "Test Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "test_id",
+          "operation_id",
+          "status",
+          "duration_ms",
+          "message",
+          "exchanges",
+          "curl"
+        ],
+        "title": "TestResult",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "The server's `HERMETIC_API_TOKEN`.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "The run history behind the Hermetic dashboard: services, their runs, the results of a run and\nthe curl commands that reproduce its failures. Everything under `/api` is JSON.\n\nReading is open to whoever can reach the server. Sending a run (`POST`) needs the bearer token\nthe server was started with (`HERMETIC_API_TOKEN`); without one, ingest is off. Every response\ncarries `Cache-Control: no-store` and the security headers; a request whose `Host` header is\nnot on the server's allowed list is refused with 421.\n",
+    "summary": "Services, runs, results and failure curls recorded by `hermetic run`.",
+    "title": "Hermetic run history API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/runs": {
+      "get": {
+        "description": "Run summaries across all services, newest first, capped at `limit`.",
+        "operationId": "listRuns",
+        "parameters": [
+          {
+            "description": "The most runs to return, newest first.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "The most runs to return, newest first.",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunSummary"
+                  },
+                  "title": "Response Listruns",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "List the newest runs of every service",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/services": {
+      "get": {
+        "description": "Every service with its run count, its latest run and its newest runs (`recent`,\nnewest first, at most 20), which is what the dashboard's trend is drawn from. The list\nis not paginated.",
+        "operationId": "listServices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceSummary"
+                  },
+                  "title": "Response Listservices",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "List services with their newest runs",
+        "tags": [
+          "services"
+        ]
+      }
+    },
+    "/api/services/{service}/runs": {
+      "get": {
+        "description": "The service's run summaries, newest first, capped at `limit`. An unknown service\ngives an empty list.",
+        "operationId": "listServiceRuns",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The most runs to return, newest first.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "The most runs to return, newest first.",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunSummary"
+                  },
+                  "title": "Response Listserviceruns",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "List a service's runs",
+        "tags": [
+          "runs"
+        ]
+      },
+      "post": {
+        "description": "Store a run record under `service`. Needs `Authorization: Bearer <token>`. The\nrecord's `service` must equal the address and its `run_id` must be valid. Answers with\nthe run's summary.",
+        "operationId": "ingestRun",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRecord"
+              }
+            }
+          },
+          "description": "A run record, as `hermetic run` writes it (at most 10 MiB).",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The bearer token is missing or wrong."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN`."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is larger than 10 MiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not a valid run record, the run's `service` differs from the address, or the `run_id` is not valid. For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send a run to the server",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/services/{service}/runs/{run_id}": {
+      "get": {
+        "description": "The full record: every result with its exchanges and logs, the suite changes and\noutages. Large; the dashboard reads `/results` instead.",
+        "operationId": "getRun",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run id, unique only within its service.",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run id, unique only within its service.",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such run for that service."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Get a whole run",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/services/{service}/runs/{run_id}/curls": {
+      "get": {
+        "description": "The curl commands of the run's failed and errored tests, capped (see FailedCurls).",
+        "operationId": "getRunCurls",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run id, unique only within its service.",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run id, unique only within its service.",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keep only failures with this cause.",
+            "in": "query",
+            "name": "cause",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unprotected",
+                    "test",
+                    "service",
+                    "undocumented",
+                    "schema",
+                    "expectation"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep only failures with this cause.",
+              "title": "Cause"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailedCurls"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such run for that service."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Get the curl commands of a run's failures",
+        "tags": [
+          "failures"
+        ]
+      }
+    },
+    "/api/services/{service}/runs/{run_id}/results": {
+      "get": {
+        "description": "A page of the run's results without their payloads. `status` may repeat (the UI's\n\"failed\" tab is failed and error); `counts` covers the whole run, `total` the filter.",
+        "operationId": "listRunResults",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run id, unique only within its service.",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run id, unique only within its service.",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keep only results with this status; repeat the parameter for several.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "error",
+                      "skipped"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep only results with this status; repeat the parameter for several.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Keep only failures with this cause.",
+            "in": "query",
+            "name": "cause",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unprotected",
+                    "test",
+                    "service",
+                    "undocumented",
+                    "schema",
+                    "expectation"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep only failures with this cause.",
+              "title": "Cause"
+            }
+          },
+          {
+            "description": "The page size (default 100, max 500).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "The page size (default 100, max 500).",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many matching results to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "How many matching results to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultsPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such run for that service."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Page through a run's results",
+        "tags": [
+          "results"
+        ]
+      }
+    },
+    "/api/services/{service}/runs/{run_id}/results/{test_id}": {
+      "get": {
+        "description": "The test's full result: its exchanges (requests and responses), curl command,\nwarnings and service log excerpts.",
+        "operationId": "getRunResult",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run id, unique only within its service.",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run id, unique only within its service.",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The test id, such as `tests/test_a.py::test_b`; it may contain `/` and `::`, so it is the rest of the address.",
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "description": "The test id, such as `tests/test_a.py::test_b`; it may contain `/` and `::`, so it is the rest of the address.",
+              "title": "Test Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such run, or no such test in it."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Get one test's result",
+        "tags": [
+          "results"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "`hermetic serve` defaults",
+      "url": "http://127.0.0.1:8000"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Services and their newest runs.",
+      "name": "services"
+    },
+    {
+      "description": "Runs of a service, and sending a run to the server.",
+      "name": "runs"
+    },
+    {
+      "description": "The results of one run and of one test.",
+      "name": "results"
+    },
+    {
+      "description": "Reproduction commands for a run's failed tests.",
+      "name": "failures"
+    }
+  ]
+}
