@@ -1,0 +1,46 @@
+# Dashboard API
+
+The HTTP API behind the dashboard, served by `hermetic serve`. The machine-readable spec is [openapi.json](openapi.json) (OpenAPI 3.1), generated from the app by `scripts/export-openapi.py`; a unit test fails when it is stale. A running server also serves it at `/api/openapi.json`. Interactive docs are off because they load script from a CDN, which the server's policy forbids; open the file in any OpenAPI viewer. Product context: [prd-dashboard.md](../prd-dashboard.md).
+
+Reading needs no credential. Ingest needs `Authorization: Bearer <token>`, the value of `HERMETIC_API_TOKEN` the server was started with; without one the endpoint answers 403. Errors are `{"detail": "..."}`. A `Host` header the server does not allow gets 421, and a `POST` body over 10 MiB gets 413.
+
+| Method | Path | Purpose | Auth |
+|---|---|---|---|
+| GET | `/api/services` | Every service with its run count, latest run and newest 20 runs | none |
+| GET | `/api/runs` | Newest runs across all services (`limit`, default 200, max 10000) | none |
+| GET | `/api/services/{service}/runs` | A service's runs, newest first (`limit`) | none |
+| POST | `/api/services/{service}/runs` | Send a run record; answers 201 with its summary | bearer |
+| GET | `/api/services/{service}/runs/{run_id}` | The whole run record | none |
+| GET | `/api/services/{service}/runs/{run_id}/results` | A page of results without payloads (`status` repeatable, `cause`, `limit` 1 to 500, default 100, `offset`) | none |
+| GET | `/api/services/{service}/runs/{run_id}/results/{test_id}` | One test's full result; `test_id` may contain `/` and `::` | none |
+| GET | `/api/services/{service}/runs/{run_id}/curls` | Curl commands of failed and errored tests (`cause`), at most 500 | none |
+| GET | `/healthz` | Liveness only (not in the spec) | none |
+
+`status` is one of `passed`, `failed`, `error`, `skipped`. `cause` is one of `unprotected`, `test`, `service`, `undocumented`, `schema`, `expectation`. A run id is unique only within its service.
+
+```bash
+BASE=http://127.0.0.1:8000
+
+# services and their trends
+curl -s "$BASE/api/services"
+
+# a service's newest five runs
+curl -s "$BASE/api/services/petstore/runs?limit=5"
+
+# the failed and errored results of a run, 50 at a time
+curl -s -G "$BASE/api/services/petstore/runs/RUN_ID/results" \
+  --data-urlencode status=failed --data-urlencode status=error --data-urlencode limit=50
+
+# one test (its id is the rest of the path)
+curl -s "$BASE/api/services/petstore/runs/RUN_ID/results/tests/test_pets.py::test_get_pet"
+
+# the curl commands of the security findings
+curl -s "$BASE/api/services/petstore/runs/RUN_ID/curls?cause=unprotected"
+
+# send a run (what `hermetic run --history-dir <server address>` does)
+curl -s -X POST "$BASE/api/services/petstore/runs" \
+  -H "Authorization: Bearer $HERMETIC_API_TOKEN" \
+  -H "Content-Type: application/json" --data-binary @run.json
+```
+
+Regenerate the spec after changing `src/hermetic/web/app.py` or the history models with `uv run python scripts/export-openapi.py`. Changes are additive within a version (see Database in `docs/architecture.md`).
