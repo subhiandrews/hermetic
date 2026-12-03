@@ -91,10 +91,13 @@ How it works:
    operation becomes the documented success), `server_error` (a 2xx becomes a 500), `empty_body`,
    and `wrong_content_type` (a JSON 2xx becomes `text/plain`). They act on the response the service
    really sent, since the true response is only known at run time.
-3. **Verdict.** A mutant is **killed** when a test that passed in every control run fails (or
-   errors) with it; **survived** when none does and the mutant changed at least one response;
-   **not exercised** when it never changed one (no request reached the operation, or no response
-   suited the operator). Not exercised mutants are listed and left out of the recall.
+3. **Verdict.** A mutant is **killed** when it changed at least one response and a test that
+   passed in every control run fails (or errors); **survived** when it changed one and no such
+   test fails; **not exercised** when it never changed a response (no request reached the
+   operation, or no response suited the operator), even if a test failed, since the mutant cannot
+   be blamed; **errored** when the proxy itself failed during the run (an unreachable or slow
+   target, a body over the cap, a mutant that could not be applied), with the error shown. Not
+   exercised and errored mutants are listed and left out of the recall.
    **Fault recall** = killed / (killed + survived), overall, per operator and per operation.
 
 `--sanity` also runs `all_500`, which makes every response a 500. A suite that passes anything must
