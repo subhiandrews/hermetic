@@ -1,0 +1,110 @@
+import { describe, expect, it, vi } from "vitest";
+import { copyText } from "./clipboard";
+import { formatMs, formatStarted, formatWhen, passRate, timeAgo } from "./format";
+import { groupByCause } from "./causes";
+import { currentTheme, savedTheme } from "./theme";
+import { result, run } from "../test/helpers";
+
+describe("copyText", () => {
+  it("uses the async clipboard when there is one", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    expect(await copyText("abc")).toBe(true);
+    expect(writeText).toHaveBeenCalledWith("abc");
+  });
+
+  it("falls back to a textarea when the clipboard is missing, and cleans up", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    let copiedValue = "";
+    document.execCommand = vi.fn(() => {
+      copiedValue = (document.querySelector("textarea") as HTMLTextAreaElement).value;
+      return true;
+    });
+    const button = document.createElement("button");
+    document.body.append(button);
+    button.focus();
+    expect(await copyText("curl one")).toBe(true);
+    expect(copiedValue).toBe("curl one");
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    button.remove();
+  });
+
+  it("falls back when the clipboard refuses, and says when nothing worked", async () => {
+    const writeText = vi.fn(() => Promise.reject(new Error("denied")));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    document.execCommand = vi.fn(() => false);
+    expect(await copyText("x")).toBe(false);
+    document.execCommand = vi.fn(() => {
+      throw new Error("unsupported");
+    });
+    expect(await copyText("x")).toBe(false);
+    expect(document.querySelector("textarea")).toBeNull();
+  });
+});
+
+describe("format", () => {
+  const now = new Date(2026, 11, 2, 12, 0, 0);
+
+  it("says today, yesterday or the date", () => {
+    expect(formatWhen(new Date(2026, 11, 2, 9, 42).toISOString(), now)).toBe("Today, 09:42");
+    expect(formatWhen(new Date(2026, 11, 1, 17, 20).toISOString(), now)).toBe("Yesterday, 17:20");
+    expect(formatWhen(new Date(2026, 10, 30, 16, 48).toISOString(), now)).toMatch(/30.*16:48/);
+    expect(formatWhen("not a date", now)).toBe("not a date");
+    expect(formatStarted("nope")).toBe("nope");
+    expect(formatStarted(new Date(2026, 11, 2, 9, 42, 31).toISOString())).toMatch(/09:42:31/);
+  });
+
+  it("says how long ago", () => {
+    const ago = (ms: number) => timeAgo(new Date(now.getTime() - ms).toISOString(), now);
+    expect(ago(5_000)).toBe("Just now");
+    expect(ago(60_000)).toBe("1 minute ago");
+    expect(ago(12 * 60_000)).toBe("12 minutes ago");
+    expect(ago(3 * 3_600_000)).toBe("3 hours ago");
+    expect(timeAgo(new Date(2026, 11, 1, 1).toISOString(), now)).toBe("Yesterday");
+    expect(timeAgo(new Date(2026, 10, 30, 20).toISOString(), now)).toBe("2 days ago");
+    expect(timeAgo("bad", now)).toBe("bad");
+  });
+
+  it("formats durations", () => {
+    expect(formatMs(30.4)).toBe("30 ms");
+    expect(formatMs(2500)).toBe("2.5 s");
+    expect(formatMs(252_000)).toBe("4m 12s");
+  });
+
+  it("rounds a pass rate down", () => {
+    expect(passRate(run({ passed: 1999, failed: 1, errors: 0, skipped: 0 }))).toBe(99);
+    expect(passRate(run({ passed: 0, failed: 0, errors: 0, skipped: 0 }))).toBeNull();
+  });
+});
+
+describe("groupByCause", () => {
+  it("puts security first, then the biggest, and unknown last", () => {
+    const groups = groupByCause([
+      result({ test_id: "a", cause: null }),
+      result({ test_id: "b", cause: "schema" }),
+      result({ test_id: "c", cause: "service" }),
+      result({ test_id: "d", cause: "service" }),
+      result({ test_id: "e", cause: "unprotected" }),
+    ]);
+    expect(groups.map((g) => g.cause)).toEqual(["unprotected", "service", "schema", null]);
+  });
+});
+
+describe("theme", () => {
+  it("ignores a stored value that is not a theme and follows the system otherwise", () => {
+    window.localStorage.setItem("hermetic-theme", "pink");
+    expect(savedTheme()).toBeNull();
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    expect(currentTheme()).toBe("dark");
+    vi.stubGlobal("matchMedia", undefined);
+    expect(currentTheme()).toBe("light");
+  });
+
+  it("survives blocked storage", () => {
+    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    expect(savedTheme()).toBeNull();
+  });
+});
