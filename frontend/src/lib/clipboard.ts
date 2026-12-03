@@ -24,17 +24,16 @@ export async function copyText(text: string): Promise<boolean> {
  * `ClipboardItem` it waits for the text and uses `copyText`. A rejected promise propagates.
  */
 export async function copyPending(pending: Promise<string | null>): Promise<boolean | null> {
-  let text: string | null = null;
-  const resolved = pending.then((value) => {
-    text = value;
-    return value;
-  });
+  const resolved = pending;
   const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
   if (clipboard?.write && typeof ClipboardItem !== "undefined") {
     const blob = resolved.then((value) => {
       if (value === null) throw new Error("nothing to copy");
       return new Blob([value], { type: "text/plain" });
     });
+    // If ClipboardItem or write throws below, nothing else consumes this promise; failures
+    // are reported through `resolved`, so mark it handled.
+    blob.catch(() => undefined);
     let written: Promise<void> | undefined;
     try {
       written = clipboard.write([new ClipboardItem({ "text/plain": blob })]);
@@ -50,8 +49,8 @@ export async function copyPending(pending: Promise<string | null>): Promise<bool
       }
     }
   }
-  await resolved;
-  return text === null ? null : copyText(text);
+  const value = await resolved;
+  return value === null ? null : copyText(value);
 }
 
 function copyWithTextarea(text: string): boolean {

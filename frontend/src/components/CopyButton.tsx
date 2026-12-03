@@ -53,9 +53,9 @@ export function CopyButton({ label, payload, variant = "outline", icon = true }:
       void copyText(result.text).then((ok) => finish(ok ? "copied" : "failed"));
       return;
     }
-    let found: CopyPayload | null = null;
+    const found: { payload: CopyPayload | null } = { payload: null };
     const text = result.then((payloadResult) => {
-      found = payloadResult;
+      found.payload = payloadResult;
       return payloadResult?.text ?? null;
     });
     copyPending(text).then(
@@ -64,7 +64,7 @@ export function CopyButton({ label, payload, variant = "outline", icon = true }:
           finish("empty");
           return;
         }
-        if (found) setDone((found as CopyPayload).done);
+        if (found.payload) setDone(found.payload.done);
         finish(outcome ? "copied" : "failed");
       },
       () => finish("failed"),

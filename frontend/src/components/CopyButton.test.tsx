@@ -21,7 +21,13 @@ function deferred<T>() {
 
 const blobWrite = () => vi.fn((items: FakeClipboardItem[]) => items[0]!.items["text/plain"]!.then(() => undefined));
 
+const unhandled = vi.fn();
+
 afterEach(() => {
+  process.off("unhandledRejection", unhandled);
+  unhandled.mockClear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   setClipboard(undefined);
 });
@@ -60,10 +66,11 @@ describe("CopyButton", () => {
 
   it("falls back to a textarea when there is no clipboard", async () => {
     setClipboard(undefined);
-    document.execCommand = vi.fn(() => true);
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
     render(<CopyButton label="Copy" payload={async () => ({ text: "abc", done: "Copied" })} />);
     await userEvent.click(screen.getByRole("button", { name: "Copy" }));
-    await waitFor(() => expect(document.execCommand).toHaveBeenCalledWith("copy"));
+    await waitFor(() => expect(execCommand).toHaveBeenCalledWith("copy"));
     await waitFor(() => expect(screen.getAllByText("Copied ✓").length).toBeGreaterThan(0));
   });
 
@@ -80,7 +87,6 @@ describe("CopyButton", () => {
   it("shows failure and recovers when the payload rejects", async () => {
     setClipboard({ write: blobWrite() });
     vi.stubGlobal("ClipboardItem", FakeClipboardItem);
-    const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
     vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<CopyButton label="Copy" payload={() => Promise.reject(new Error("network"))} />);
@@ -91,8 +97,17 @@ describe("CopyButton", () => {
     });
     expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled();
     expect(unhandled).not.toHaveBeenCalled();
-    process.off("unhandledRejection", unhandled);
-    vi.useRealTimers();
+  });
+
+  it("does not leave the blob promise unhandled when the write throws synchronously", async () => {
+    setClipboard({ write: vi.fn(() => { throw new Error("sync"); }), writeText: vi.fn(() => Promise.resolve()) });
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+    process.on("unhandledRejection", unhandled);
+    render(<CopyButton label="Copy" payload={() => Promise.reject(new Error("network"))} />);
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(screen.getAllByText("Copy failed").length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(unhandled).not.toHaveBeenCalled();
   });
 
   it("says nothing to copy for a null payload, and keeps the truncated label", async () => {
