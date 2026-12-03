@@ -21,8 +21,15 @@ matches in the spec, and the statuses that operation declares. First match wins:
    was refused (4xx): the test could not set up what it needed. A skipped test counts too,
    since such tests often skip when their setup fails.
 4. `undocumented`: the last answer has a status the spec does not declare for its operation.
-5. `expectation`: a failed test whose last answer has a status the spec declares, so the spec
-   allows it and the test expected something else: a person decides which is right.
+5. `schema`: a failed test whose last answer has a status the spec declares, but whose body
+   certainly does not match the schema the spec declares for that status (a required field
+   missing, a value of the wrong type), or is not JSON where the spec declares only JSON. Read
+   from the recorded body, its content type and the spec by `execute/conforms.py`, which says
+   nothing wherever the schema or the body is unclear, and never from a test's text. The
+   service answered with a status it declared, but not in the shape it declared.
+6. `expectation`: a failed test whose last answer has a status the spec declares and a body
+   that fits it, or that cannot be told: the spec allows it and the test expected something
+   else, so a person decides which is right.
 
 Anything else (a skip that tells nothing, a test that made no request) has no cause. Groups of
 `unprotected` are listed first, whatever their size (`FIRST_CAUSE`).
@@ -36,6 +43,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
+from hermetic.execute.conforms import body_violation
 from hermetic.history.models import (
     FIRST_CAUSE,
     RESPONSE_CHECK_PREFIX,
@@ -57,7 +65,8 @@ _ORDER: dict[Cause, int] = {
     "service": 1,
     "test": 2,
     "undocumented": 3,
-    "expectation": 4,
+    "schema": 4,
+    "expectation": 5,
 }
 # Scheme types whose credential travels in the request itself (a header, a query parameter or a
 # cookie), so a request from the anonymous client is known to have gone without it.
@@ -186,6 +195,16 @@ def _cause(
         detail = f"{shown} answered {status}, a status the spec does not declare for it"
         return "undocumented", detail, name, status
     if result.status == "failed":
+        content_type = next(
+            (v for k, v in last.response_headers.items() if k.lower() == "content-type"), ""
+        )
+        broken = body_violation(operation, status, content_type, last.response_body)
+        if broken is not None:
+            detail = (
+                f"{shown} answered {status} with a body the spec's {status} schema does not "
+                f"allow: {broken}"
+            )
+            return "schema", detail, name, status
         detail = f"{shown} answered {status}, which the spec declares: check what the test expected"
         return "expectation", detail, name, status
     return None

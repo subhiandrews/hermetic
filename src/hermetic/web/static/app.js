@@ -338,6 +338,7 @@ const CAUSE_TITLES = {
   service: "Service",
   test: "Test could not set up",
   undocumented: "Undocumented status",
+  schema: "Body does not match the declared schema",
   expectation: "Declared status the test did not expect",
 };
 const CAUSE_SHORT = {
@@ -345,6 +346,7 @@ const CAUSE_SHORT = {
   service: "service",
   test: "test setup",
   undocumented: "undocumented status",
+  schema: "body does not match the declared schema",
   expectation: "check the expectation",
 };
 // Listed first whatever its size, as `FIRST_CAUSE` in history/models.py: a security finding.

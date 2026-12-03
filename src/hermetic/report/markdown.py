@@ -97,6 +97,7 @@ CAUSE_TITLES: dict[Cause, str] = {
     "service": "Service",
     "test": "Test could not set up",
     "undocumented": "Undocumented status",
+    "schema": "Body does not match the declared schema",
     "expectation": "Declared status the test did not expect",
 }
 CAUSE_SHORT: dict[Cause, str] = {  # beside a failure's status in its heading
@@ -104,6 +105,7 @@ CAUSE_SHORT: dict[Cause, str] = {  # beside a failure's status in its heading
     "service": "service",
     "test": "test setup",
     "undocumented": "undocumented status",
+    "schema": "body does not match the declared schema",
     "expectation": "check the expectation",
 }
 

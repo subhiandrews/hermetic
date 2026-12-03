@@ -11,7 +11,7 @@ from hermetic.usage import GenerationUsage
 
 TestStatus = Literal["passed", "failed", "error", "skipped"]
 NoResponse = Literal["dropped", "unreachable", "timeout", "other"]
-Cause = Literal["unprotected", "test", "service", "undocumented", "expectation"]
+Cause = Literal["unprotected", "test", "service", "undocumented", "schema", "expectation"]
 # Listed before every other cause, whatever its size: a protected operation that served a request
 # without the run's credential is a security finding, not one more failure among many.
 FIRST_CAUSE: Cause = "unprotected"
@@ -96,7 +96,8 @@ class TestResult(_Frozen):
     # Whose fault a failed, errored or skipped test most likely is, read from its requests against
     # the spec (`execute/causes.py`): `unprotected` (an operation the spec protects answered 2xx
     # to a request sent with no credential or a junk one), `test` (it could not set up),
-    # `service` (a 5xx or no answer), `undocumented` (a status the spec does not declare) or
+    # `service` (a 5xx or no answer), `undocumented` (a status the spec does not declare),
+    # `schema` (a declared status whose body does not match the schema declared for it) or
     # `expectation` (a declared status the test did not expect). None without a spec, when
     # nothing tells, and in older records. `cause_operation` and `cause_status` are what the
     # reports group by: the operation that answered and its status (None when no answer came).
