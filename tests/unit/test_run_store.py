@@ -22,13 +22,13 @@ from hermetic.history import (
     RunRecord,
     RunStore,
     RunStoreError,
-    SqlRunStore,
     SuiteChange,
     summarize,
 )
 from hermetic.history.file_store import _ServiceDir
 from hermetic.history.migrate import upgrade
 from hermetic.history.models import MAX_CURL_CHARS, MAX_CURLS, RECENT_RUNS, TestStatus
+from hermetic.history.sql_store import SqlRunStore
 from hermetic.web import create_app
 from tests.factories import make_record, make_result
 

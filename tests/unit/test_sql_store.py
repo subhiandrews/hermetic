@@ -11,7 +11,8 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import func, select, text
 
-from hermetic.history import RunRecord, RunStoreError, SqlRunStore, open_store
+from hermetic.history import RunRecord, RunStoreError, open_store
+from hermetic.history.location import is_database_url
 from hermetic.history.migrate import (
     MigrationError,
     current_revision,
@@ -19,7 +20,7 @@ from hermetic.history.migrate import (
     upgrade,
 )
 from hermetic.history.sql_models import Base, PayloadRow, RunRow, ServiceRow, TestResultRow
-from hermetic.history.sql_store import is_database_url, make_engine, sqlalchemy_url
+from hermetic.history.sql_store import SqlRunStore, make_engine, sqlalchemy_url
 from tests.factories import make_record, make_result
 
 

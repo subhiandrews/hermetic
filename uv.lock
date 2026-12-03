@@ -461,18 +461,22 @@ wheels = [
 name = "hermetic-agent"
 source = { editable = "." }
 dependencies = [
-    { name = "alembic" },
     { name = "claude-agent-sdk" },
-    { name = "fastapi" },
     { name = "httpx" },
     { name = "openapi-spec-validator" },
-    { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pytest" },
     { name = "pyyaml" },
     { name = "referencing" },
-    { name = "sqlalchemy" },
     { name = "typer" },
+]
+
+[package.optional-dependencies]
+dashboard = [
+    { name = "alembic" },
+    { name = "fastapi" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
 
@@ -486,20 +490,21 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "alembic", specifier = ">=1.14" },
+    { name = "alembic", marker = "extra == 'dashboard'", specifier = ">=1.14" },
     { name = "claude-agent-sdk", specifier = ">=0.2.188" },
-    { name = "fastapi", specifier = ">=0.165.0" },
+    { name = "fastapi", marker = "extra == 'dashboard'", specifier = ">=0.165.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "openapi-spec-validator", specifier = ">=0.9.0" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
+    { name = "psycopg", extras = ["binary"], marker = "extra == 'dashboard'", specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "referencing", specifier = ">=0.37.0" },
-    { name = "sqlalchemy", specifier = ">=2.0.36" },
+    { name = "sqlalchemy", marker = "extra == 'dashboard'", specifier = ">=2.0.36" },
     { name = "typer", specifier = ">=0.12" },
-    { name = "uvicorn", specifier = ">=0.54.0" },
+    { name = "uvicorn", marker = "extra == 'dashboard'", specifier = ">=0.54.0" },
 ]
+provides-extras = ["dashboard"]
 
 [package.metadata.requires-dev]
 dev = [

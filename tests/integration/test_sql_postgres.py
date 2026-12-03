@@ -12,10 +12,11 @@ from collections.abc import Iterator
 
 import pytest
 
-from hermetic.history import ResultNotFoundError, RunNotFoundError, SqlRunStore
+from hermetic.history import ResultNotFoundError, RunNotFoundError
 from hermetic.history.migrate import MigrationError, current_revision, head_revision, upgrade
 from hermetic.history.models import Cause, TestStatus
 from hermetic.history.results import failed_curls, results_page
+from hermetic.history.sql_store import SqlRunStore
 from tests.factories import make_record, make_result
 from tests.integration.helpers import require_docker
 from tests.unit.test_run_store import results_record

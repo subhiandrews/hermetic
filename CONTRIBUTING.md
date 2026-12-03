@@ -8,7 +8,7 @@ Thanks for helping. Hermetic is MIT-licensed; by contributing you agree your con
 2. Fork, branch from `main`, and keep each pull request focused.
 3. Run the checks locally before pushing:
    ```bash
-   uv sync --group dev
+   uv sync --group dev --all-extras
    uv run ruff check . && uv run ruff format --check .
    uv run mypy
    uv run pytest --cov

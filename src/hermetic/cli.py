@@ -48,6 +48,7 @@ from hermetic.history import (
     SuiteChange,
     open_store,
 )
+from hermetic.history.extras import DashboardExtraError, needs_dashboard_extra
 from hermetic.ingest import IngestError, ServiceModel
 from hermetic.ingest import ingest as run_ingest
 from hermetic.logs import LogSourceError, load_log_sources
@@ -1046,9 +1047,15 @@ def serve(
     ] = None,
 ) -> None:
     """Serve the run history as the dashboard's API; with HERMETIC_API_TOKEN, accept runs."""
-    import uvicorn  # only `serve` needs the server, so the other commands skip its import cost
+    # Only `serve` needs the server (the dashboard extra), so the other commands skip its import.
+    try:
+        with needs_dashboard_extra():
+            import uvicorn
 
-    from hermetic.web import WILDCARD, create_app, hostname
+            from hermetic.web import WILDCARD, create_app, hostname
+    except DashboardExtraError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from None
 
     if any(not hostname(entry) for entry in allowed_host or []):
         typer.echo("error: --allowed-host needs a host name, not an empty value", err=True)
