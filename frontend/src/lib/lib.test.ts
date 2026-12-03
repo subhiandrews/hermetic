@@ -72,6 +72,32 @@ describe("format", () => {
     expect(formatMs(252_000)).toBe("4m 12s");
   });
 
+  it("rolls durations over at unit boundaries", () => {
+    expect(formatMs(0)).toBe("0 ms");
+    expect(formatMs(999)).toBe("999 ms");
+    expect(formatMs(999.4)).toBe("999 ms");
+    expect(formatMs(999.5)).toBe("1.0 s");
+    expect(formatMs(999.6)).toBe("1.0 s");
+    expect(formatMs(59_949)).toBe("59.9 s");
+    expect(formatMs(59_950)).toBe("1m 0s");
+    expect(formatMs(59_999)).toBe("1m 0s");
+    expect(formatMs(60_000)).toBe("1m 0s");
+    expect(formatMs(59_500)).toBe("59.5 s");
+    expect(formatMs(119_600)).toBe("2m 0s");
+    expect(formatMs(119_400)).toBe("1m 59s");
+    // There is no hour unit, so minutes keep counting.
+    expect(formatMs(3_599_600)).toBe("60m 0s");
+  });
+
+  it("never prints a unit at or past its limit", () => {
+    for (let ms = 0; ms < 200_000; ms += 7.3) {
+      const out = formatMs(ms);
+      expect(out, `${ms}`).not.toMatch(/(^|\s)1000 ms/);
+      expect(out, `${ms}`).not.toMatch(/(^|\s)60(\.0)? s/);
+      expect(out, `${ms}`).not.toMatch(/ 60s$/);
+    }
+  });
+
   it("rounds a pass rate down", () => {
     expect(passRate(run({ passed: 1999, failed: 1, errors: 0, skipped: 0 }))).toBe(99);
     expect(passRate(run({ passed: 0, failed: 0, errors: 0, skipped: 0 }))).toBeNull();
