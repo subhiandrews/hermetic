@@ -29,9 +29,11 @@ describe("the app never turns run data into markup or code", () => {
     "outerHTML",
     "insertAdjacentHTML",
     "srcdoc",
+    "srcDoc",
     "document.write",
     "eval(",
     "new Function",
+    "Function(",
     "createContextualFragment",
   ])("does not use %s", (forbidden) => {
     for (const path of sources) {

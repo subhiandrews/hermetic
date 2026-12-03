@@ -17,8 +17,18 @@ const NO_MARKUP = [
   { selector: "Identifier[name='outerHTML']", message: "Never build markup from strings." },
   { selector: "Identifier[name='insertAdjacentHTML']", message: "Never build markup from strings." },
   { selector: "Identifier[name='srcdoc']", message: "Never build markup from strings." },
+  { selector: "Identifier[name='srcDoc']", message: "Never build markup from strings." },
+  // The React form of the attribute is a JSXIdentifier, which `Identifier` does not match.
+  { selector: "JSXAttribute[name.name='srcDoc']", message: "Never build markup from strings." },
+  {
+    selector:
+      "MemberExpression[computed=true][property.value=/^(innerHTML|outerHTML|insertAdjacentHTML|srcdoc|srcDoc)$/]",
+    message: "Never build markup from strings.",
+  },
   { selector: "CallExpression[callee.name='eval']", message: "No eval." },
   { selector: "NewExpression[callee.name='Function']", message: "No new Function." },
+  { selector: "CallExpression[callee.name='Function']", message: "No Function()." },
+  { selector: "CallExpression[callee.property.name='eval']", message: "No window.eval." },
   {
     selector: "MemberExpression[object.name='document'][property.name='write']",
     message: "No document.write.",
