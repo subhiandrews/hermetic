@@ -6,9 +6,13 @@ without an import cycle.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MAX_UNCOVERED = 50  # uncovered items listed per axis; `uncovered_omitted` counts the rest
+MAX_FILES = 50  # per-file rows of a code coverage; `files_omitted` counts the rest
+MAX_FILE_NAME_CHARS = 200
+MAX_TOOL_CHARS = 100
+MAX_ERROR_CHARS = 300
 
 
 class _Frozen(BaseModel):
@@ -56,6 +60,61 @@ def percent(axis: Axis) -> float | None:
     return None if axis.total == 0 else round(100 * axis.covered / axis.total, 1)
 
 
+class FileCoverage(_Frozen):
+    """The lines of one source file a run executed, as the service's own report counts them."""
+
+    path: str
+    lines_covered: int = Field(ge=0)
+    lines_total: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _covered_within_total(self) -> FileCoverage:
+        if self.lines_covered > self.lines_total:
+            raise ValueError("lines_covered exceeds lines_total")
+        return self
+
+
+class CodeCoverage(_Frozen):
+    """How much of the service's own code ran while the suite did, read from a report the
+    service wrote (see `coverage/sources.py`).
+
+    It shows that code ran, not that anything checked what it did. When the source failed,
+    `error` says why and the counts are zero: the run is still recorded.
+    """
+
+    source: str  # `KIND:WHERE`, as the run was told to read it
+    tool: str | None = None  # what wrote the report, as it names itself (coverage.py, JaCoCo, ...)
+    lines_covered: int = Field(default=0, ge=0)
+    lines_total: int = Field(default=0, ge=0)
+    branches_covered: int | None = Field(default=None, ge=0)  # None when the report has none
+    branches_total: int | None = Field(default=None, ge=0)
+    # The files with the most lines left unexecuted first, at most MAX_FILES.
+    files: list[FileCoverage] = Field(default_factory=list)
+    files_omitted: int = Field(default=0, ge=0)
+    error: str | None = None
+
+    @model_validator(mode="after")
+    def _counts_are_consistent(self) -> CodeCoverage:
+        if self.lines_covered > self.lines_total:
+            raise ValueError("lines_covered exceeds lines_total")
+        if (self.branches_covered is None) != (self.branches_total is None):
+            raise ValueError("branches_covered and branches_total go together")
+        if (
+            self.branches_covered is not None
+            and self.branches_total is not None
+            and self.branches_covered > self.branches_total
+        ):
+            raise ValueError("branches_covered exceeds branches_total")
+        return self
+
+
+def lines_percent(coverage: CodeCoverage) -> float | None:
+    """The share of lines executed, 0 to 100; None when the source failed or counted no line."""
+    if coverage.error is not None or coverage.lines_total == 0:
+        return None
+    return round(100 * coverage.lines_covered / coverage.lines_total, 1)
+
+
 class RunCoverage(_Frozen):
     """Everything the dashboard shows about what a run covered, one field per kind.
 
@@ -64,3 +123,4 @@ class RunCoverage(_Frozen):
     """
 
     spec: SpecCoverage | None = None
+    code: CodeCoverage | None = None
