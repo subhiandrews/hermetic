@@ -16,7 +16,7 @@ from hermetic.coverage.models import (
     FileCoverage,
     lines_percent,
 )
-from hermetic.coverage.reports import BUILTIN_COVERAGE_SOURCES, LcovReport
+from hermetic.coverage.reports import LcovReport
 from hermetic.coverage.sources import (
     CoverageSourceError,
     bounded,
