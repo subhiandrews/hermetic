@@ -4,6 +4,9 @@
 #   echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > docker/.env   # once; letters and digits only
 #   docker compose -f docker/docker-compose.dashboard.yml up --build
 #
+# That builds from this clone. Without --build, `up` uses the published images (HERMETIC_VERSION
+# picks the tag, default latest), so the file plus a .env is enough, with no clone.
+#
 # then open http://localhost:8080. Load existing history with `hermetic db import`. The install
 # guide (configuration, upgrades, backups, connecting the CLI) is docs/dashboard.md.
 # This is not the laptop file (docker-compose.yml), which runs the CLI with the Docker socket
@@ -32,9 +35,11 @@ services:
 
   # Creates the tables or brings them up to date, then exits. Safe to run again.
   migrate:
+    image: ghcr.io/subhiandrews/hermetic-dashboard-api:${HERMETIC_VERSION:-latest}
     build:
       context: ..
       dockerfile: docker/Dockerfile
+      target: dashboard
     command: ["db", "upgrade"]
     environment:
       HERMETIC_DATABASE_URL: *database-url
@@ -44,9 +49,11 @@ services:
     restart: "no"
 
   backend:
+    image: ghcr.io/subhiandrews/hermetic-dashboard-api:${HERMETIC_VERSION:-latest}
     build:
       context: ..
       dockerfile: docker/Dockerfile
+      target: dashboard
     # Inside the compose network it must listen on every interface. Only the frontend publishes a
     # port. Another host name than localhost needs `--allowed-host <name>` here.
     command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
@@ -70,6 +77,7 @@ services:
       retries: 20
 
   frontend:
+    image: ghcr.io/subhiandrews/hermetic-dashboard-web:${HERMETIC_VERSION:-latest}
     build:
       context: ../frontend
     restart: unless-stopped

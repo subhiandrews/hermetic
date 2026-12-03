@@ -18,7 +18,9 @@ pip install hermetic-agent    # once published; the command it installs is `herm
 docker run --rm ghcr.io/subhiandrews/hermetic --help
 ```
 
-**The dashboard** shows the recorded runs, for a team. It is its own set of containers (a web page, an API and a PostgreSQL database) and is installed on a server, not with the CLI. See [Dashboard](#dashboard) below and [`docs/dashboard.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/dashboard.md).
+`pip install hermetic-agent` is the CLI alone, without the server and database libraries. `hermetic serve` and `hermetic db` need `pip install "hermetic-agent[dashboard]"`, and say so if they are run without it.
+
+**The dashboard** shows the recorded runs, for a team. It is its own set of containers (a web page, an API and a PostgreSQL database) and is installed on a server, not with the CLI. Its images are published on release tags as `ghcr.io/subhiandrews/hermetic-dashboard-api` and `ghcr.io/subhiandrews/hermetic-dashboard-web`. See [Dashboard](#dashboard) below and [`docs/dashboard.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/dashboard.md).
 
 By default a run is recorded in `.hermetic/runs/` on the machine that ran it, so the CLI is complete without a dashboard.
 
@@ -65,7 +67,7 @@ echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > docker/.env      # once; l
 docker compose -f docker/docker-compose.dashboard.yml up --build -d --wait   # then open http://localhost:8080
 ```
 
-That needs only Docker Compose, not the CLI. The page is empty until runs arrive: record them from the CLI with `hermetic run --history-dir <dashboard url>`, or copy in existing ones with `hermetic db import`. The install guide, [`docs/dashboard.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/dashboard.md), also covers connecting the CLI, configuration, using your own PostgreSQL, upgrades, backups and running without Docker.
+That builds the images from the clone. On a server, `docs/dashboard.md` shows how to install from the published images with only the compose file and a `.env`, no clone. Either way it needs only Docker Compose, not the CLI. The page is empty until runs arrive: record them from the CLI with `hermetic run --history-dir <dashboard url>`, or copy in existing ones with `hermetic db import`. The install guide, [`docs/dashboard.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/dashboard.md), also covers connecting the CLI, configuration, using your own PostgreSQL, upgrades, backups and running without Docker.
 
 The port is published on loopback only and reads are not authenticated yet, so keep it off a shared network. How it is built is in [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Database, Dashboard, Central history).
 

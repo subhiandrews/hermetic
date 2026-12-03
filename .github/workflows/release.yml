@@ -29,8 +29,17 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   image:
+    # Three images, all tagged the same way: the CLI, the dashboard API (the CLI with the
+    # dashboard extra) and the dashboard web page.
     needs: [check-version, ci]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: hermetic, context: ., file: docker/Dockerfile, target: cli }
+          - { name: hermetic-dashboard-api, context: ., file: docker/Dockerfile, target: dashboard }
+          - { name: hermetic-dashboard-web, context: frontend, file: frontend/Dockerfile, target: "" }
     permissions:
       contents: read
       packages: write
@@ -48,22 +57,23 @@ jobs:
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
-          file: docker/Dockerfile
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # Own cache scope: never reuse layers written by the PR/CI docker job.
-          cache-from: type=gha,scope=release
-          cache-to: type=gha,scope=release,mode=max
+          cache-from: type=gha,scope=release-${{ matrix.name }}
+          cache-to: type=gha,scope=release-${{ matrix.name }},mode=max
 
   # Build in a job without id-token: the build backend executes code, and must not be able
   # to mint the PyPI OIDC token. The publish job only uploads the finished artifacts.

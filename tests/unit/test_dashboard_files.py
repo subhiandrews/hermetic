@@ -87,6 +87,29 @@ def test_the_backend_reads_its_database_from_the_environment_not_its_command_lin
 
 @pytest.mark.parametrize("name", ["frontend/Dockerfile", "docker/Dockerfile"])
 def test_images_are_pinned_by_digest(name: str) -> None:
-    froms = re.findall(r"^FROM (\S+)", (ROOT / name).read_text(), re.M)
+    text = (ROOT / name).read_text()
+    stages = set(re.findall(r"^FROM \S+ AS (\S+)", text, re.M))
+    froms = [image for image in re.findall(r"^FROM (\S+)", text, re.M) if image not in stages]
     assert froms
     assert all("@sha256:" in image for image in froms)
+
+
+def test_the_dockerfile_builds_a_cli_image_and_a_dashboard_image() -> None:
+    text = (ROOT / "docker/Dockerfile").read_text()
+    assert re.findall(r"^FROM \S+ AS (\S+)", text, re.M)[-2:] == ["dashboard", "cli"]
+    assert text.count("--require-hashes") >= 3  # the build and both installs
+    assert "--extra dashboard" in text
+
+
+def test_every_service_has_a_published_image_and_a_local_build() -> None:
+    for name, service in compose()["services"].items():
+        if name != "postgres":
+            assert service["image"].startswith("ghcr.io/subhiandrews/hermetic-dashboard-")
+            assert service["image"].endswith(":${HERMETIC_VERSION:-latest}")
+            assert "build" in service
+
+
+def test_the_release_publishes_the_three_images() -> None:
+    text = (ROOT / ".github/workflows/release.yml").read_text()
+    for image in ("hermetic", "hermetic-dashboard-api", "hermetic-dashboard-web"):
+        assert f"name: {image}," in text
