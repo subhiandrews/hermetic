@@ -11,6 +11,7 @@ from hermetic.history.store import RunStore, RunStoreError
 class ImportResult:
     runs: int
     services: int
+    skipped: int = 0
 
 
 def import_runs(source: RunStore, destination: RunStore) -> ImportResult:
@@ -20,12 +21,14 @@ def import_runs(source: RunStore, destination: RunStore) -> ImportResult:
     does not keep the rest of the history from being imported."""
     services: set[str] = set()
     runs = 0
+    skipped = 0
     for summary in source.list():
         try:
             record = source.get(summary.service, summary.run_id)
         except RunStoreError:
+            skipped += 1
             continue
         destination.save(record)
         services.add(summary.service)
         runs += 1
-    return ImportResult(runs=runs, services=len(services))
+    return ImportResult(runs=runs, services=len(services), skipped=skipped)

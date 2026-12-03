@@ -3,7 +3,8 @@
 The migrations in `migrations/versions` are the schema of record; these classes are how the
 store reads and writes it, and a test checks that the two agree. The shape is a narrow core that
 lists and filters read (`services`, `runs`, `test_results`) and a side table the detail view alone
-reads (`test_result_payloads`: exchanges, logs, curl), so a list never touches the large data.
+reads (`test_result_payloads`: exchanges, logs, curl, warnings), so a list never touches the
+large data.
 
 Every change to these tables must be additive (a new table, or a new column that is nullable or
 has a default); see "Database" in docs/architecture.md.

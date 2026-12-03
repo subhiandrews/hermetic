@@ -277,6 +277,12 @@ def test_a_plain_postgresql_url_means_the_installed_driver(location: str, expect
     assert sqlalchemy_url(location) == expected
 
 
+def test_a_url_for_an_unsupported_database_is_refused_not_taken_for_a_directory() -> None:
+    with pytest.raises(RunStoreError) as raised:
+        open_store("mysql://user:hunter2@host/db")
+    assert "hunter2" not in str(raised.value)
+
+
 @pytest.mark.parametrize(
     ("location", "is_database"),
     [

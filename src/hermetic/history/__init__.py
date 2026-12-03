@@ -44,6 +44,8 @@ def open_store(location: Path | str) -> RunStore:
         return SqlRunStore(where)
     if where.lower().startswith(("http://", "https://")):
         return HttpRunStore(where, token=os.environ.get(API_TOKEN_ENV) or None)
+    if "://" in where:  # another database: make_engine refuses the scheme without quoting it
+        return SqlRunStore(where)
     return FileRunStore(Path(location))
 
 

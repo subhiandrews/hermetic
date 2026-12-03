@@ -100,5 +100,15 @@ def test_a_run_that_is_listed_but_unreadable_does_not_stop_the_import(tmp_path: 
     with pytest.raises(RunStoreError):
         files.get("alpha", "a2")
     result = import_runs(files, SqlRunStore(url))
-    assert (result.runs, result.services) == (2, 2)
+    assert (result.runs, result.services, result.skipped) == (2, 2, 1)
     assert {s.run_id for s in SqlRunStore(url).list()} == {"a1", "b1"}
+
+
+def test_the_import_says_how_many_runs_it_could_not_read(tmp_path: Path) -> None:
+    write_history(tmp_path / "runs")
+    (tmp_path / "runs" / "alpha" / "a2.json").write_text("{not json")
+    url = database(tmp_path)
+    upgrade(url)
+    result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
+    assert result.exit_code == 0 and "imported 2 runs" in result.output
+    assert "skipped 1 runs" in result.output
