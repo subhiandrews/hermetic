@@ -146,5 +146,7 @@ and `tests/unit/test_code_coverage_in_a_run.py` show a fake source in place of a
   the service started unless `begin` could reset it. The built-in readers cannot reset a file, so
   startup and earlier traffic are in the numbers.
 - **Stale files.** The built-in readers refuse a report whose size and modification time are the same at
-  `collect` as at `begin`, so one left by an earlier run is not mistaken for this run's. A source of
+  `collect` as at `begin`, so one left by an earlier run is not mistaken for this run's. They open the
+  file once, without following a symbolic link and without waiting on a pipe, and check and read that
+  one descriptor, so a link or pipe put at the path is refused, never read. A source of
   your own should do something comparable.

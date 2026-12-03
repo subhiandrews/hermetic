@@ -11,6 +11,7 @@ external DTD it names.
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import stat
@@ -81,24 +82,42 @@ class ReportFile:
             raise CoverageSourceError(f"the {self.tool} report is inconsistent: {exc}") from None
 
     def _read(self) -> bytes:
-        info = self._stat()
-        if info is None:
+        """The report's bytes, from one descriptor that is checked and read.
+
+        Opened once, without following a link and without blocking (a FIFO would otherwise hang
+        the open), and every check is made on that descriptor, so nothing swapped in after the
+        check can be what is read.
+        """
+        try:
+            fd = os.open(self._path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
             raise CoverageSourceError(
                 f"no {self.tool} report at {self._where}: the service must write it before the "
                 "run ends (see docs/writing-coverage-sources.md)"
-            )
-        if not stat.S_ISREG(info.st_mode):
-            raise CoverageSourceError(f"{self._where} is not a regular file")
-        if self._stamp(info) == self._before:
-            raise CoverageSourceError(
-                f"the report at {self._where} was not written during the run: it is the one "
-                "that was there before it began"
-            )
+            ) from None
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise CoverageSourceError(f"{self._where} is a symbolic link, not read") from None
+            raise CoverageSourceError(f"cannot read {self._where}: {exc.strerror}") from None
         try:
-            with self._path.open("rb") as handle:
-                data = handle.read(MAX_REPORT_BYTES + 1)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise CoverageSourceError(f"{self._where} is not a regular file")
+            if self._stamp(info) == self._before:
+                raise CoverageSourceError(
+                    f"the report at {self._where} was not written during the run: it is the one "
+                    "that was there before it began"
+                )
+            data = b""
+            while len(data) <= MAX_REPORT_BYTES:
+                chunk = os.read(fd, min(1 << 20, MAX_REPORT_BYTES + 1 - len(data)))
+                if not chunk:
+                    break
+                data += chunk
         except OSError as exc:
             raise CoverageSourceError(f"cannot read {self._where}: {exc.strerror}") from None
+        finally:
+            os.close(fd)
         if len(data) > MAX_REPORT_BYTES:
             raise CoverageSourceError(
                 f"the report at {self._where} is larger than {MAX_REPORT_BYTES >> 20} MiB"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 from pathlib import Path
 
@@ -398,11 +399,62 @@ def test_a_report_that_cannot_be_opened_says_why(
     source.begin()
     path.write_text(LCOV + LCOV)
 
-    def refuse(self: Path, *args: object, **kwargs: object) -> None:
+    def refuse(*args: object, **kwargs: object) -> int:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "open", refuse)
+    monkeypatch.setattr("hermetic.coverage.reports.os.open", refuse)
     with pytest.raises(CoverageSourceError, match=r"cannot read .*: Permission denied"):
+        source.collect()
+
+
+def test_a_report_that_fails_while_being_read_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "r.lcov"
+    path.write_text(LCOV)
+
+    def fail(*args: object) -> bytes:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr("hermetic.coverage.reports.os.read", fail)
+    with pytest.raises(CoverageSourceError, match=r"cannot read .*: Input/output error"):
+        LcovReport(str(path)).collect()
+
+
+def test_a_symbolic_link_is_never_followed(tmp_path: Path) -> None:
+    secret = tmp_path / "host.lcov"
+    secret.write_text(LCOV)
+    link = tmp_path / "r.lcov"
+    link.symlink_to(secret)
+    source = LcovReport(str(link))
+    source.begin()
+    with pytest.raises(CoverageSourceError, match="is a symbolic link, not read") as raised:
+        source.collect()
+    assert "SF:" not in str(raised.value)
+    link.unlink()
+    link.symlink_to(tmp_path / "nowhere")  # a dangling link is refused the same way
+    with pytest.raises(CoverageSourceError, match="is a symbolic link, not read"):
+        source.collect()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_named_pipe_is_refused_without_waiting_for_a_writer(tmp_path: Path) -> None:
+    fifo = tmp_path / "r.lcov"
+    os.mkfifo(fifo)
+    source = LcovReport(str(fifo))
+    source.begin()  # does not open it
+    with pytest.raises(CoverageSourceError, match="is not a regular file"):
+        source.collect()
+
+
+def test_a_report_swapped_for_a_link_after_begin_is_not_read(tmp_path: Path) -> None:
+    path = tmp_path / "r.lcov"
+    path.write_text(LCOV)
+    source = LcovReport(str(path))
+    source.begin()
+    path.unlink()
+    path.symlink_to(tmp_path)  # a link to a directory, or a host file, in its place
+    with pytest.raises(CoverageSourceError, match="symbolic link"):
         source.collect()
 
 
