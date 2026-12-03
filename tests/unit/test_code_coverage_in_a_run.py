@@ -222,6 +222,49 @@ def test_the_runs_credentials_are_masked_in_what_a_source_says(
     assert "tok-1234567890" not in found.error and "tok-1234567890" not in result.output
 
 
+@pytest.mark.parametrize("field", ["error", "tool", "path"])
+def test_the_runs_credentials_are_masked_in_a_result_a_source_returns(
+    server: str,
+    tmp_path: Path,
+    fake: type[Fake],
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+) -> None:
+    secret = "tok-1234567890"
+    monkeypatch.setenv("COV_TOKEN", secret)
+    files = [FileCoverage(path=f"/{secret}/a.py" if field == "path" else "a.py",
+                          lines_covered=1, lines_total=2)]  # fmt: skip
+    fake.returns = CodeCoverage(
+        source="x",
+        tool=f"T {secret}" if field == "tool" else "T",
+        lines_covered=0 if field == "error" else 1,
+        lines_total=0 if field == "error" else 2,
+        files=[] if field == "error" else files,
+        error=f"login failed with {secret}" if field == "error" else None,
+    )
+    history = tmp_path / "h"
+    result = runner.invoke(
+        app,
+        [
+            "run", str(write_suite(tmp_path, OK)), "--target", server, "--service", "svc",
+            "--auth", "bearer=COV_TOKEN", "--history-dir", str(history), "--coverage", "fake=x",
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    record = recorded(history)
+    assert record.code_coverage is not None
+    store = FileRunStore(history)
+    served = store.coverage("svc", record.run_id).model_dump_json()
+    for text in (
+        record.model_dump_json(),
+        render_markdown(record),
+        render_html(record),
+        served,
+        result.output,
+    ):
+        assert secret not in text
+
+
 def test_without_the_option_there_is_no_coverage_and_no_section(
     server: str, tmp_path: Path
 ) -> None:

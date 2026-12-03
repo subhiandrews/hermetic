@@ -190,7 +190,7 @@ def test_the_run_names_the_source_and_bounds_what_it_returned() -> None:
         files=files,
         files_omitted=3,
     )
-    kept = bounded("kube:x", got)
+    kept = bounded("kube:x", got, set())
     assert kept.source == "kube:x"
     assert kept.tool is not None and kept.tool.startswith("T\\x1b[2Jt")
     assert len(kept.tool) == MAX_TOOL_CHARS
@@ -205,20 +205,53 @@ def test_a_path_with_control_characters_is_escaped_for_the_record() -> None:
     got = CodeCoverage(
         source="x", files=[FileCoverage(path="a\x1b[31m\nb", lines_covered=0, lines_total=1)]
     )
-    assert bounded("x", got).files[0].path == "a\\x1b[31m\\nb"
+    assert bounded("x", got, set()).files[0].path == "a\\x1b[31m\\nb"
 
 
 def test_an_error_a_plugin_put_in_its_result_is_escaped_too() -> None:
-    kept = bounded("x", CodeCoverage(source="x", error="\x07" + "e" * 400))
+    kept = bounded("x", CodeCoverage(source="x", error="\x07" + "e" * 400), set())
     assert kept.error is not None and kept.error.startswith("\\x07e") and len(kept.error) == 300
 
 
 def test_what_is_not_a_code_coverage_is_refused() -> None:
     with pytest.raises(ValueError, match="returned dict, not a CodeCoverage"):
-        bounded("x", {"lines_covered": 1})
+        bounded("x", {"lines_covered": 1}, set())
 
 
 def test_a_model_built_without_validation_is_checked_all_the_same() -> None:
     forged = CodeCoverage.model_construct(source="x", lines_covered=9, lines_total=1)
     with pytest.raises(ValidationError):
-        bounded("x", forged)
+        bounded("x", forged, set())
+
+
+def test_a_result_with_an_error_records_no_counts_branches_or_files() -> None:
+    got = CodeCoverage(
+        source="x",
+        lines_covered=3,
+        lines_total=4,
+        branches_covered=1,
+        branches_total=2,
+        files=[FileCoverage(path="a.py", lines_covered=3, lines_total=4)],
+        files_omitted=2,
+        error="gave up",
+    )
+    kept = bounded("kube:x", got, set())
+    assert kept.error == "gave up" and kept.source == "kube:x"
+    assert (kept.lines_covered, kept.lines_total) == (0, 0)
+    assert kept.branches_covered is None and kept.branches_total is None
+    assert kept.files == [] and kept.files_omitted == 0
+
+
+def test_the_runs_credentials_are_masked_in_every_text_of_a_result() -> None:
+    secret = "tok-1234567890"
+    got = CodeCoverage(
+        source="x",
+        tool=f"T {secret}",
+        lines_covered=1,
+        lines_total=2,
+        files=[FileCoverage(path=f"/{secret}/a.py", lines_covered=1, lines_total=2)],
+    )
+    kept = bounded("x", got, {secret})
+    assert secret not in kept.model_dump_json()
+    failed_result = bounded("x", CodeCoverage(source="x", tool=secret, error=f"bad {secret}"), {secret})
+    assert secret not in failed_result.model_dump_json()

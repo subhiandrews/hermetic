@@ -77,7 +77,7 @@ class _CodeCoverage:
 
     def collect(self) -> CodeCoverage:
         try:
-            return bounded(self._label, self._source.collect())
+            return bounded(self._label, self._source.collect(), self._secrets)
         except Exception as exc:  # a third-party source can fail in any way
             return self._failure("collect", exc)
 

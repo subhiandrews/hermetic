@@ -20,6 +20,7 @@ from hermetic.coverage.models import (
     CodeCoverage,
     FileCoverage,
 )
+from hermetic.redact import MaskWith, mask_prose
 from hermetic.text import printable
 
 ENTRY_POINT_GROUP = "hermetic.coverage"
@@ -99,9 +100,11 @@ def failed(label: str, reason: str) -> CodeCoverage:
     return CodeCoverage(source=label, error=said(reason) or "no reason given")
 
 
-def bounded(label: str, got: object) -> CodeCoverage:
-    """What a source returned, made fit to record: the run's own label for the source, text
-    escaped and cut, files ordered by lines left unexecuted and capped.
+def bounded(label: str, got: object, secrets: MaskWith) -> CodeCoverage:
+    """What a source returned, made fit to record: the run's own label for the source, the run's
+    credentials masked and text escaped and cut (the same rule as for an exception's text), files
+    ordered by lines left unexecuted and capped. A result that carries an `error` records no
+    counts, branches or files, whatever the source put there.
 
     Raises ValueError for anything that is not a CodeCoverage or whose counts are impossible; the
     caller records that as a failure of the source.
@@ -110,10 +113,17 @@ def bounded(label: str, got: object) -> CodeCoverage:
         raise ValueError(f"collect() returned {type(got).__name__}, not a CodeCoverage")
     # Rebuilt, so a model built without validation is checked all the same.
     got = CodeCoverage.model_validate(got.model_dump())
+
+    def clean(text: str, limit: int) -> str:
+        return printable(mask_prose(text, secrets))[:limit]
+
+    tool = clean(got.tool, MAX_TOOL_CHARS) if got.tool is not None else None
+    if got.error is not None:
+        return CodeCoverage(source=label, tool=tool, error=said(mask_prose(got.error, secrets)))
     files = sorted(got.files, key=lambda f: (f.lines_covered - f.lines_total, f.path))
     kept = [
         FileCoverage(
-            path=printable(f.path)[:MAX_FILE_NAME_CHARS],
+            path=clean(f.path, MAX_FILE_NAME_CHARS),
             lines_covered=f.lines_covered,
             lines_total=f.lines_total,
         )
@@ -122,9 +132,8 @@ def bounded(label: str, got: object) -> CodeCoverage:
     return got.model_copy(
         update={
             "source": label,
-            "tool": printable(got.tool)[:MAX_TOOL_CHARS] if got.tool is not None else None,
+            "tool": tool,
             "files": kept,
             "files_omitted": got.files_omitted + max(0, len(files) - MAX_FILES),
-            "error": said(got.error) if got.error is not None else None,
         }
     )
