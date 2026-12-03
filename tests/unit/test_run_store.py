@@ -102,6 +102,25 @@ def test_list_is_newest_first_with_counts(store: RunStore) -> None:
     assert (summaries[0].added, summaries[0].modified, summaries[0].dropped) == (1, 1, 1)
 
 
+def test_spec_coverage_and_its_headline_survive_every_store(store: RunStore) -> None:
+    covered = {
+        "operations": {"covered": 1, "total": 4, "uncovered": ["GET /a"]},
+        "responses": {"covered": 3, "total": 4},
+        "parameters": {"covered": 0, "total": 0},
+        "body_fields": {"covered": 0, "total": 0},
+        "security": {"covered": 0, "total": 0},
+    }
+    with_coverage = make_record("with", spec_coverage=covered)
+    store.save(with_coverage)
+    store.save(make_record("without"))
+    assert store.get("default", "with") == with_coverage
+    assert store.get("default", "with").spec_coverage is not None
+    assert store.get("default", "without").spec_coverage is None
+    by_id = {summary.run_id: summary for summary in store.list()}
+    assert (by_id["with"].operations_percent, by_id["with"].responses_percent) == (25.0, 75.0)
+    assert (by_id["without"].operations_percent, by_id["without"].responses_percent) == (None, None)
+
+
 def test_saving_the_same_run_id_replaces_it(store: RunStore) -> None:
     store.save(make_record("r1", results=[make_result("failed")]))
     store.save(make_record("r1", results=[make_result("passed")]))
@@ -347,6 +366,19 @@ def test_file_layout_is_one_json_per_run_plus_index(tmp_path: Path) -> None:
     assert [p.name for p in root.iterdir()] == ["default"]
     assert sorted(p.name for p in (root / "default").iterdir()) == ["index.json", "r1.json"]
     assert json.loads((root / "default" / "index.json").read_text())[0]["run_id"] == "r1"
+
+
+def test_an_index_from_before_spec_coverage_still_reads(tmp_path: Path) -> None:
+    root = tmp_path / "runs"
+    store = FileRunStore(root)
+    store.save(make_record("r1"))
+    index = root / "default" / "index.json"
+    entries = json.loads(index.read_text())
+    for entry in entries:
+        del entry["operations_percent"], entry["responses_percent"]
+    index.write_text(json.dumps(entries))
+    (summary,) = FileRunStore(root).list()
+    assert summary.operations_percent is None and summary.responses_percent is None
 
 
 @pytest.mark.parametrize("damage", [None, "not json", '[{"run_id": 1}]'])

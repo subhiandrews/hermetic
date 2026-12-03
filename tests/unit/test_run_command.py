@@ -79,6 +79,54 @@ def test_run_with_spec_records_hashes(server: str, tmp_path: Path) -> None:
     assert json.loads((history / "svc" / "index.json").read_text())[0]["run_id"] == summary.run_id
 
 
+def test_a_run_with_a_spec_records_what_it_covered_of_it(server: str, tmp_path: Path) -> None:
+    ok = {"get": {"operationId": "ok", "responses": {"200": {"description": "d"}}}}
+    other = {"get": {"operationId": "other", "responses": {"200": {"description": "d"}}}}
+    spec = tmp_path / "spec.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "openapi": "3.0.3",
+                "info": {"title": "svc", "version": "1"},
+                "paths": {"/ok": ok, "/other": other},
+            }
+        )
+    )
+    history = tmp_path / "h"
+    result = runner.invoke(
+        app,
+        [
+            "run", str(write_suite(tmp_path, "== 200")), "--target", server, "--service", "svc",
+            "--spec", str(spec), "--no-auth", "--history-dir", str(history),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert "## Spec coverage" in result.output
+    assert "Operations: 1 of 2 \\(50%\\)" in result.output
+    store = FileRunStore(history)
+    (summary,) = store.list()
+    coverage = store.get("svc", summary.run_id).spec_coverage
+    assert coverage is not None
+    assert coverage.operations.uncovered == ["GET /other"]
+    assert (summary.operations_percent, summary.responses_percent) == (50.0, 50.0)
+
+
+def test_a_run_without_a_spec_records_no_spec_coverage(server: str, tmp_path: Path) -> None:
+    history = tmp_path / "h"
+    result = runner.invoke(
+        app,
+        [
+            "run", str(write_suite(tmp_path, "== 200")), "--target", server, "--service", "svc",
+            "--history-dir", str(history),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert "Spec coverage" not in result.output
+    (summary,) = FileRunStore(history).list()
+    assert FileRunStore(history).get("svc", summary.run_id).spec_coverage is None
+    assert summary.operations_percent is None and summary.responses_percent is None
+
+
 def test_run_errors_exit_2(server: str, tmp_path: Path) -> None:
     suite = write_suite(tmp_path, "== 200")
     base = [
@@ -641,3 +689,34 @@ def test_a_run_with_a_mock_lets_a_test_switch_it(
     assert result.exit_code == 0, result.output
     assert mock_admin.paths("PUT") == ["/__admin/scenarios/getcart-1/state"]
     assert mock_admin.paths("POST") == ["/__admin/scenarios/reset"] * 2  # the start, then the test
+
+
+def test_a_failure_working_out_spec_coverage_does_not_lose_the_run(
+    server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("hermetic.runner.spec_coverage", broken)
+    spec = tmp_path / "spec.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "openapi": "3.0.3",
+                "info": {"title": "svc", "version": "1"},
+                "paths": {"/ok": {"get": {"responses": {"200": {"description": "ok"}}}}},
+            }
+        )
+    )
+    history = tmp_path / "h"
+    result = runner.invoke(
+        app,
+        [
+            "run", str(write_suite(tmp_path, "== 200")), "--target", server, "--service", "svc",
+            "--spec", str(spec), "--no-auth", "--history-dir", str(history),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    store = FileRunStore(history)
+    (summary,) = store.list()
+    assert store.get("svc", summary.run_id).spec_coverage is None

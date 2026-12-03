@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import func, select, text
@@ -15,6 +16,7 @@ from hermetic.history import RunRecord, RunStoreError, open_store
 from hermetic.history.location import is_database_url
 from hermetic.history.migrate import (
     MigrationError,
+    _config,
     current_revision,
     head_revision,
     upgrade,
@@ -319,6 +321,28 @@ def test_upgrading_twice_changes_nothing(url: str) -> None:
     store.save(rich_record())
     assert upgrade(url) == head_revision()
     assert store.get("default", "r1") == rich_record()  # the data is still there
+
+
+def test_a_run_saved_before_spec_coverage_reads_without_it(tmp_path: Path) -> None:
+    location = database(tmp_path)
+    command.upgrade(_config(location), "0001")
+    assert current_revision(location) == "0001"
+    with make_engine(location).begin() as connection:
+        connection.execute(text("INSERT INTO services (id, name) VALUES (1, 'default')"))
+        connection.execute(
+            text(
+                "INSERT INTO runs (service_id, run_id, started_at, finished_at, target, "
+                "tool_version, schema_version, unauthenticated, status, passed, failed, errors, "
+                "skipped, added, modified, dropped, cause_groups_omitted, doc_hashes, changes, "
+                "auth, outages, cause_groups) VALUES (1, 'old', 'a', 'b', 'http://svc', '0', 1, "
+                "0, 'passed', 0, 0, 0, 0, 0, 0, 0, 0, '{}', '[]', '[]', '[]', '[]')"
+            )
+        )
+    assert upgrade(location) == head_revision() == "0002"
+    store = SqlRunStore(location)
+    assert store.get("default", "old").spec_coverage is None
+    (summary,) = store.list()
+    assert summary.operations_percent is None and summary.responses_percent is None
 
 
 def test_an_unreachable_database_is_a_migration_error_that_hides_the_url(tmp_path: Path) -> None:

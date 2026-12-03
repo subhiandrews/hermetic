@@ -6,6 +6,7 @@ import re
 
 import typer
 
+from hermetic.coverage.models import Axis, SpecCoverage, percent
 from hermetic.history.models import (
     Cause,
     CauseGroup,
@@ -182,6 +183,49 @@ def outage_summary(outage: Outage) -> str:
     return f"{asked}{reach}{failed}{end}"
 
 
+def axis_line(label: str, axis: Axis) -> str:
+    """One line for an axis of the spec coverage: `Operations: 3 of 4 (75%)`. The html report
+    uses the same words."""
+    share = percent(axis)
+    shown = "" if share is None else f" ({share:g}%)"
+    unknown = f", {axis.unknown} not shown by the record" if axis.unknown else ""
+    return f"{label}: {axis.covered} of {axis.total}{shown}{unknown}"
+
+
+def coverage_axes(coverage: SpecCoverage) -> list[tuple[str, Axis]]:
+    """The axes of a spec coverage with their labels, in the order the reports show them."""
+    return [
+        ("Operations", coverage.operations),
+        ("Documented responses", coverage.responses),
+        ("Parameters", coverage.parameters),
+        *[
+            (f"Parameters in {name}", axis)
+            for name, axis in coverage.parameters_by_location.items()
+        ],
+        ("Request body fields", coverage.body_fields),
+        ("Security schemes tried without a credential", coverage.security),
+    ]
+
+
+def uncovered_note(axis: Axis) -> str:
+    """The uncovered items an axis lists, and how many more it holds."""
+    more = f" and {axis.uncovered_omitted} more" if axis.uncovered_omitted else ""
+    return ", ".join(axis.uncovered) + more
+
+
+def _spec_coverage(coverage: SpecCoverage) -> list[str]:
+    lines = ["", "## Spec coverage", ""]
+    lines += [f"- {_escape(axis_line(label, axis))}" for label, axis in coverage_axes(coverage)]
+    for label, axis in coverage_axes(coverage):
+        if axis.uncovered:
+            lines += ["", f"Not covered, {label.lower()}: {_escape(uncovered_note(axis))}"]
+    if coverage.undocumented:
+        more = coverage.undocumented_omitted
+        names = ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
+        lines += ["", f"Answered with a status the spec does not declare: {_escape(names)}"]
+    return lines
+
+
 def _outage(outage: Outage) -> list[str]:
     lines = ["", f"### During {_escape(outage.test_id)}"]
     if outage.operation_id:
@@ -220,6 +264,8 @@ def render_markdown(record: RunRecord) -> str:
     notice = auth_notice(record)
     if notice:
         lines += ["", f"**Auth:** {_escape(notice)}"]
+    if record.spec_coverage:
+        lines += _spec_coverage(record.spec_coverage)
     if record.cause_groups:
         # First: a run of many failures is read by the few reasons behind them, a security
         # finding before any of them.

@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
 from hermetic import __version__
+from hermetic.coverage.models import SpecCoverage
+from hermetic.coverage.spec import spec_coverage
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth
 from hermetic.execute.causes import group_causes, label_causes
-from hermetic.history import GenerationUsage, RunRecord, RunStore, RunStoreError, SuiteChange
+from hermetic.history import (
+    GenerationUsage,
+    RunRecord,
+    RunStore,
+    RunStoreError,
+    SuiteChange,
+    TestResult,
+)
 from hermetic.history.models import Outage
 from hermetic.ingest import ServiceModel
 from hermetic.logs import LogSource
@@ -23,6 +33,20 @@ from hermetic.security.response import ResponseCheck
 def new_run_id(now: datetime) -> str:
     """Sortable by time, with a random tail so two runs in one second do not collide."""
     return f"{now.astimezone(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
+
+
+_logger = logging.getLogger(__name__)
+
+
+def _coverage_or_none(
+    model: ServiceModel, results: list[TestResult], target: str
+) -> SpecCoverage | None:
+    """Spec coverage is informational: if it cannot be worked out, the run is still recorded."""
+    try:
+        return spec_coverage(model, results, target)
+    except Exception:  # informational: the run is still recorded
+        _logger.warning("spec coverage could not be worked out", exc_info=True)
+        return None
 
 
 def run_suite(
@@ -89,6 +113,7 @@ def run_suite(
         outages=outages,
         cause_groups=cause_groups,
         cause_groups_omitted=cause_groups_omitted,
+        spec_coverage=_coverage_or_none(model, results, target) if model else None,
     )
     try:
         store.save(record)

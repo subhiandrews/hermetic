@@ -18,6 +18,8 @@ Reading needs no credential. Ingest needs `Authorization: Bearer <token>`, the v
 
 `status` is one of `passed`, `failed`, `error`, `skipped`. `cause` is one of `unprotected`, `test`, `service`, `undocumented`, `schema`, `expectation`. A run id is unique only within its service.
 
+A run record and its summaries carry what the run covered of the spec. The record has `spec_coverage` (null without a spec, and in older records): for `operations`, `responses`, `parameters` (and `parameters_by_location`), `body_fields` and `security`, `covered` of `total` plus `unknown` and a capped `uncovered` list, and the statuses answered that the spec does not declare. Each summary (the list endpoints, the services page and the answer to a POST) has the headlines `operations_percent` and `responses_percent`, 0 to 100, or null when the run has no spec coverage or the spec declares none of that kind. Both are additive: a client that ignores them keeps working.
+
 ```bash
 BASE=http://127.0.0.1:8000
 

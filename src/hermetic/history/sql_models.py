@@ -82,6 +82,10 @@ class RunRow(Base):
     generation: Mapped[object | None] = mapped_column(Json)
     outages: Mapped[object] = mapped_column(Json)
     cause_groups: Mapped[object] = mapped_column(Json)
+    # Added by migration 0002; null for runs saved before it and for runs without a spec.
+    spec_coverage: Mapped[object | None] = mapped_column(Json)
+    operations_percent: Mapped[float | None] = mapped_column(Float)
+    responses_percent: Mapped[float | None] = mapped_column(Float)
 
     results: Mapped[list[TestResultRow]] = relationship(order_by="TestResultRow.position")
 

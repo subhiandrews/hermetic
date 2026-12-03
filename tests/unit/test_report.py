@@ -82,6 +82,49 @@ def test_html_escapes_everything_recorded() -> None:
     assert "http://svc/x &rarr;" not in page  # only the last exchange is shown per failure
 
 
+def coverage_record() -> RunRecord:
+    axis = {"covered": 1, "total": 3, "uncovered": ["GET /<b>", "POST /x"], "uncovered_omitted": 4}
+    return make_record(
+        "r1",
+        spec_coverage={
+            "operations": axis,
+            "responses": {"covered": 0, "total": 0},
+            "parameters": {"covered": 2, "total": 2},
+            "parameters_by_location": {"query": {"covered": 2, "total": 2}},
+            "body_fields": {"covered": 0, "total": 2, "unknown": 2},
+            "security": {"covered": 1, "total": 1},
+            "undocumented": ["GET /<i> -> 418"],
+            "undocumented_omitted": 3,
+        },
+    )
+
+
+def test_markdown_has_a_spec_coverage_section_with_the_recorded_text_escaped() -> None:
+    text = render_markdown(coverage_record())
+    assert "## Spec coverage" in text
+    assert r"- Operations: 1 of 3 \(33.3%\)" in text
+    assert "- Documented responses: 0 of 0" in text
+    assert r"- Parameters in query: 2 of 2 \(100%\)" in text
+    assert r"- Request body fields: 0 of 2 \(0%\), 2 not shown by the record" in text
+    assert "Not covered, operations: GET /\\<b\\>, POST /x and 4 more" in text
+    assert r"GET /\<i\> -\> 418 and 3 more" in text
+    assert "<b>" not in text and "<i>" not in text
+
+
+def test_markdown_without_spec_coverage_has_no_such_section() -> None:
+    assert "Spec coverage" not in render_markdown(make_record())
+    assert "Spec coverage" not in render_html(make_record())
+
+
+def test_html_has_a_spec_coverage_section_with_the_recorded_text_escaped() -> None:
+    page = render_html(coverage_record())
+    assert "<h2>Spec coverage</h2>" in page
+    assert "<li>Operations: 1 of 3 (33.3%)</li>" in page
+    assert "Not covered, operations: GET /&lt;b&gt;, POST /x and 4 more" in page
+    assert "GET /&lt;i&gt; -&gt; 418 and 3 more" in page
+    assert "<b>" not in page and "<i>" not in page
+
+
 def test_html_for_a_clean_run_has_no_failure_section() -> None:
     page = render_html(make_record())
     assert "Failures" not in page and "Suite changes" not in page
