@@ -118,7 +118,10 @@ They are in `hermetic.coverage.reports` if you want to reuse one, as above.
   raises (it need not be a `CoverageSourceError`), the run goes on: the exception is logged as a warning,
   its text is masked with the run's credentials, escaped and cut to 300 characters, and recorded on the
   run (`code_coverage.error`), and the reports say "Not collected". A source that failed in `begin` is
-  not asked to `collect`. The exit code is what the tests decided.
+  not asked to `collect`. The exit code is what the tests decided. Masking covers the run's configured
+  credentials and every token a login received, as of the moment the source speaks; it does not cover
+  values a test only learned from a response, which log sources do mask. A source must not quote
+  service output into its `error`, `tool` or file names.
 - **Bounds.** What `collect` returns must be a `CodeCoverage` (anything else is recorded as a failure).
   The run names the source itself, escapes the tool name and file names, cuts them (100 and 200
   characters), orders the files by lines left unexecuted and keeps 50 of them, counting the rest in
