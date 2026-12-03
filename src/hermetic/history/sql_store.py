@@ -64,6 +64,7 @@ _RUN_COLUMNS = (
     "outages",
     "cause_groups",
     "cause_groups_omitted",
+    "spec_coverage",
 )
 _RESULT_COLUMNS = (
     "test_id",
@@ -148,6 +149,8 @@ def _summary(row: Any) -> RunSummary:
         added=row.added,
         modified=row.modified,
         dropped=row.dropped,
+        operations_percent=row.operations_percent,
+        responses_percent=row.responses_percent,
     )
 
 
@@ -169,6 +172,8 @@ def _summaries() -> Select[Any]:
             RunRow.added,
             RunRow.modified,
             RunRow.dropped,
+            RunRow.operations_percent,
+            RunRow.responses_percent,
         )
         .join(ServiceRow, ServiceRow.id == RunRow.service_id)
         .order_by(RunRow.started_at.desc(), RunRow.run_id.desc()),
@@ -201,6 +206,8 @@ class SqlRunStore:
                 added=summary.added,
                 modified=summary.modified,
                 dropped=summary.dropped,
+                operations_percent=summary.operations_percent,
+                responses_percent=summary.responses_percent,
                 **{name: data[name] for name in _RUN_COLUMNS},
             )
             run.results = [

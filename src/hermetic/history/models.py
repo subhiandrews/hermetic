@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hermetic.coverage.models import SpecCoverage, percent
 from hermetic.service import DEFAULT_SERVICE, SERVICE_PATTERN
 from hermetic.usage import GenerationUsage
 
@@ -220,6 +221,9 @@ class RunRecord(_Frozen):
     # in older records.
     cause_groups: list[CauseGroup] = Field(default_factory=list)
     cause_groups_omitted: int = 0  # smaller groups past the cap; older records read as none
+    # What the run exercised of the spec (`coverage/spec.py`). None without a spec, and in older
+    # records.
+    spec_coverage: SpecCoverage | None = None
 
 
 class RunSummary(_Frozen):
@@ -238,6 +242,11 @@ class RunSummary(_Frozen):
     added: int
     modified: int
     dropped: int
+    # The headline of the run's spec coverage, 0 to 100: the share of the spec's operations
+    # answered, and of its documented (operation, status) pairs seen. None when the run has no
+    # spec coverage (no spec, an older record) or the spec declares none of it.
+    operations_percent: float | None = None
+    responses_percent: float | None = None
 
 
 class ServiceSummary(_Frozen):
@@ -260,6 +269,7 @@ def summarize(record: RunRecord) -> RunSummary:
     def changed(kind: ChangeKind) -> int:
         return sum(1 for change in record.changes if change.kind == kind)
 
+    coverage = record.spec_coverage
     return RunSummary(
         service=record.service,
         run_id=record.run_id,
@@ -274,6 +284,8 @@ def summarize(record: RunRecord) -> RunSummary:
         added=changed("added"),
         modified=changed("modified"),
         dropped=changed("dropped"),
+        operations_percent=percent(coverage.operations) if coverage else None,
+        responses_percent=percent(coverage.responses) if coverage else None,
     )
 
 

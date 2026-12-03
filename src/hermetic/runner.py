@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from hermetic import __version__
+from hermetic.coverage.spec import spec_coverage
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth
 from hermetic.execute.causes import group_causes, label_causes
@@ -89,6 +90,7 @@ def run_suite(
         outages=outages,
         cause_groups=cause_groups,
         cause_groups_omitted=cause_groups_omitted,
+        spec_coverage=spec_coverage(model, results, target) if model else None,
     )
     try:
         store.save(record)
