@@ -1,0 +1,18 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-02T12:00:00Z" },
+  "title": "Hermetic Dashboard v2 — UI design",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 820, "title": "1 · Services (home)", "expand": "fill", "is_interactive": true },
+    "History.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 960, "title": "2 · Service history", "expand": "fill", "is_interactive": true },
+    "Run.dc.html": { "x": 2720, "y": 0, "w": 1280, "h": 1120, "title": "3 · Run: failures first, all results one click away", "expand": "fill", "is_interactive": true },
+    "Test.dc.html": { "x": 4080, "y": 0, "w": 1280, "h": 1060, "title": "4 · Test detail", "expand": "fill", "is_interactive": true }
+  },
+  "order": ["Main.dc.html", "History.dc.html", "Run.dc.html", "Test.dc.html"],
+  "notes": {
+    "flow": { "x": 0, "y": -300, "text": "Hermetic dashboard: Services → History → Run → Test. Sample data. Every row is a link, so a failure is 3 clicks from the home screen.", "kind": "title1", "maxW": 5360 }
+  },
+  "designSystems": []
+}

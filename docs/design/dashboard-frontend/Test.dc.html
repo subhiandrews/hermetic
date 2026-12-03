@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hermetic: test detail</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F7F8FA;font-family:Inter,system-ui,sans-serif;color:#101828}
+a{color:inherit;text-decoration:none}
+a:focus-visible,button:focus-visible{outline:2px solid #4F46E5;outline-offset:2px}
+.crumb:hover{color:#3730A3;text-decoration:underline}
+pre{margin:0;font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+</helmet>
+<div>
+  <header style="background:#fff;border-bottom:1px solid #E4E7EC">
+    <div style="max-width:1200px;margin:0 auto;padding:0 32px;height:60px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+      <a href="Main.dc.html" aria-label="Hermetic home" style="display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:-0.01em">
+        <span style="width:28px;height:28px;border-radius:8px;background:#4F46E5;display:flex;align-items:center;justify-content:center">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+        </span>
+        Hermetic
+      </a>
+      <span style="font-size:13px;color:#667085">Sample data</span>
+    </div>
+  </header>
+
+  <main style="max-width:1200px;margin:0 auto;padding:24px 32px 64px;display:flex;flex-direction:column;gap:24px">
+    <nav aria-label="Breadcrumb" style="font-size:14px;color:#667085;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <a class="crumb" href="Main.dc.html" style="color:#475467">Services</a><span aria-hidden="true">/</span>
+      <a class="crumb" href="History.dc.html" style="color:#475467">petclinic</a><span aria-hidden="true">/</span>
+      <a class="crumb" href="Run.dc.html" style="color:#475467">Today, 09:42</a><span aria-hidden="true">/</span>
+      <span aria-current="page" style="color:#101828;font-weight:600">test_get_owner_by_id_matches_schema</span>
+    </nav>
+
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <h1 style="margin:0;font-size:22px;line-height:1.3;letter-spacing:-0.01em;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere">test_get_owner_by_id_matches_schema</h1>
+        <span style="display:inline-flex;align-items:center;gap:6px;background:#FEF3F2;color:#B42318;border:1px solid #FECDCA;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:600">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Failed
+        </span>
+        <span style="font-size:12px;font-weight:600;color:#3730A3;background:#EEF2FF;border:1px solid #C7D2FE;border-radius:6px;padding:2px 8px">schema</span>
+      </div>
+      <a href="Run.dc.html" style="font-size:14px;font-weight:600;color:#3730A3;display:inline-flex;align-items:center;gap:6px;min-height:44px">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Back to all failures in this run
+      </a>
+    </div>
+
+    <div style="display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap">
+      <div style="flex:999 1 620px;min-width:0;display:flex;flex-direction:column;gap:20px">
+
+        <section aria-label="What went wrong" style="background:#FEF3F2;border:1px solid #FECDCA;border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:6px">
+          <h2 style="margin:0;font-size:15px;color:#B42318">What went wrong</h2>
+          <p style="margin:0;font-size:15px;line-height:1.5;color:#101828">The spec declares <code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;background:#fff;border:1px solid #FECDCA;border-radius:4px;padding:1px 5px">telephone</code> as a string, but the service returned <code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;background:#fff;border:1px solid #FECDCA;border-radius:4px;padding:1px 5px">null</code>.</p>
+        </section>
+
+        <section aria-label="Reproduce with curl" style="background:#fff;border:1px solid #E4E7EC;border-radius:14px;box-shadow:0 1px 2px rgba(16,24,40,0.04);padding:20px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <h2 style="margin:0;font-size:15px">Reproduce with curl</h2>
+            <button onClick="{{ copy }}" style="min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #D0D5DD;background:#fff;color:#344054;font:600 13px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/></svg>{{copyLabel}}
+            </button>
+          </div>
+          <div style="background:#101828;color:#E4E7EC;border-radius:10px;padding:14px 16px"><pre>curl -X GET 'http://petclinic:8080/api/owners/7' \
+  -H 'Accept: application/json'</pre></div>
+        </section>
+
+        <section aria-label="Request and response" style="background:#fff;border:1px solid #E4E7EC;border-radius:14px;box-shadow:0 1px 2px rgba(16,24,40,0.04);overflow:hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid #E4E7EC">
+            <h2 style="margin:0;font-size:15px">Request and response</h2>
+          </div>
+          <div style="padding:20px;display:flex;flex-direction:column;gap:16px">
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <span style="font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#667085">Request</span>
+              <div style="background:#101828;color:#E4E7EC;border-radius:10px;padding:14px 16px"><pre>GET http://petclinic:8080/api/owners/7
+Accept: application/json</pre></div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <span style="font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#667085">Response · 200 OK · 182 ms</span>
+              <div style="background:#101828;color:#E4E7EC;border-radius:10px;padding:14px 16px">
+<pre>Content-Type: application/json
+
+{
+  "id": 7,
+  "firstName": "Jeff",
+  "lastName": "Black",
+  "address": "1450 Oak Blvd.",
+  "city": "Monona",</pre>
+<pre style="background:#7A271A;color:#FEE4E2;margin:0 -16px;padding:0 16px;border-left:3px solid #FDA29B;padding-left:13px">  "telephone": null,   ← expected string</pre>
+<pre>  "pets": []
+}</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-label="Service logs" style="background:#fff;border:1px solid #E4E7EC;border-radius:14px;box-shadow:0 1px 2px rgba(16,24,40,0.04);overflow:hidden">
+          <div style="padding:14px 20px;border-bottom:1px solid #E4E7EC;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+            <h2 style="margin:0;font-size:15px">Service logs around this request</h2>
+            <span style="font-size:13px;color:#667085">Matched by trace id</span>
+          </div>
+          <div style="padding:20px">
+            <div style="background:#101828;color:#E4E7EC;border-radius:10px;padding:14px 16px">
+<pre>09:42:31.204 INFO  OwnerController  GET /api/owners/7
+09:42:31.209 DEBUG OwnerRepository  findById(7)</pre>
+<pre style="background:#7A271A;color:#FEE4E2;margin:0 -16px;padding:0 16px;border-left:3px solid #FDA29B;padding-left:13px">09:42:31.231 WARN  OwnerMapper      telephone missing for owner 7, using null</pre>
+<pre>09:42:31.386 INFO  OwnerController  200 OK (182 ms)</pre>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <aside aria-label="Test details" style="flex:1 1 280px;min-width:260px;background:#fff;border:1px solid #E4E7EC;border-radius:14px;box-shadow:0 1px 2px rgba(16,24,40,0.04);padding:20px;display:flex;flex-direction:column;gap:16px">
+        <h2 style="margin:0;font-size:15px">Details</h2>
+        <dl style="margin:0;display:flex;flex-direction:column;gap:14px">
+          <div><dt style="font-size:12px;color:#667085;font-weight:600;letter-spacing:0.04em;text-transform:uppercase">Operation</dt><dd style="margin:4px 0 0;font-size:14px;font-weight:600">GET /owners/{ownerId}</dd></div>
+          <div><dt style="font-size:12px;color:#667085;font-weight:600;letter-spacing:0.04em;text-transform:uppercase">Cause</dt><dd style="margin:4px 0 0;font-size:14px">Schema mismatch</dd></div>
+          <div><dt style="font-size:12px;color:#667085;font-weight:600;letter-spacing:0.04em;text-transform:uppercase">Status code</dt><dd style="margin:4px 0 0;font-size:14px">200</dd></div>
+          <div><dt style="font-size:12px;color:#667085;font-weight:600;letter-spacing:0.04em;text-transform:uppercase">Duration</dt><dd style="margin:4px 0 0;font-size:14px">182 ms</dd></div>
+          <div><dt style="font-size:12px;color:#667085;font-weight:600;letter-spacing:0.04em;text-transform:uppercase">Started</dt><dd style="margin:4px 0 0;font-size:14px">Dec 2, 09:42:31</dd></div>
+          <div><dt style="font-size:12px;color:#667085;font-weight:600;letter-spacing:0.04em;text-transform:uppercase">Trace id</dt><dd style="margin:4px 0 0;font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere">4bf92f3577b34da6a3ce929d0e0e4736</dd></div>
+          <div><dt style="font-size:12px;color:#667085;font-weight:600;letter-spacing:0.04em;text-transform:uppercase">Run</dt><dd style="margin:4px 0 0;font-size:14px"><a class="crumb" href="Run.dc.html" style="color:#3730A3;font-weight:600">petclinic v3.2.1, today 09:42</a></dd></div>
+        </dl>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1060}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { copied: false };
+  }
+  renderVals() {
+    return {
+      copy: () => {
+        this.setState({ copied: true });
+        setTimeout(() => this.setState({ copied: false }), 2000);
+      },
+      copyLabel: this.state.copied ? 'Copied ✓' : 'Copy'
+    };
+  }
+}
+</script>
+</body>
+</html>
