@@ -66,6 +66,7 @@ _RUN_COLUMNS = (
     "cause_groups",
     "cause_groups_omitted",
     "spec_coverage",
+    "code_coverage",
 )
 _RESULT_COLUMNS = (
     "test_id",
@@ -152,6 +153,7 @@ def _summary(row: Any) -> RunSummary:
         dropped=row.dropped,
         operations_percent=row.operations_percent,
         responses_percent=row.responses_percent,
+        lines_percent=row.lines_percent,
     )
 
 
@@ -175,6 +177,7 @@ def _summaries() -> Select[Any]:
             RunRow.dropped,
             RunRow.operations_percent,
             RunRow.responses_percent,
+            RunRow.lines_percent,
         )
         .join(ServiceRow, ServiceRow.id == RunRow.service_id)
         .order_by(RunRow.started_at.desc(), RunRow.run_id.desc()),
@@ -209,6 +212,7 @@ class SqlRunStore:
                 dropped=summary.dropped,
                 operations_percent=summary.operations_percent,
                 responses_percent=summary.responses_percent,
+                lines_percent=summary.lines_percent,
                 **{name: data[name] for name in _RUN_COLUMNS},
             )
             run.results = [
@@ -356,10 +360,14 @@ class SqlRunStore:
     def coverage(self, service: str, run_id: str) -> RunCoverage:
         with _database(f"read coverage of run {run_id}"), Session(self._engine) as session:
             run_pk = self._run_pk(session, service, run_id)
-            # Only this column: the run's results are not loaded.
-            spec = session.scalar(select(RunRow.spec_coverage).where(RunRow.id == run_pk))
+            # Only these columns: the run's results are not loaded.
+            row = session.execute(
+                select(RunRow.spec_coverage, RunRow.code_coverage).where(RunRow.id == run_pk)
+            ).one()
         try:
-            return RunCoverage.model_validate({"spec": spec})
+            return RunCoverage.model_validate(
+                {"spec": row.spec_coverage, "code": row.code_coverage}
+            )
         except ValidationError:  # its text quotes the data
             raise RunStoreError(f"run {run_id} is corrupt") from None
 

@@ -87,7 +87,8 @@ class MemoryStore:
         return failed_curls(self.get(service, run_id).results, cause)
 
     def coverage(self, service: str, run_id: str) -> RunCoverage:
-        return RunCoverage(spec=self.get(service, run_id).spec_coverage)
+        record = self.get(service, run_id)
+        return RunCoverage(spec=record.spec_coverage, code=record.code_coverage)
 
     def list(self, service: str | None = None) -> Summaries:
         summaries = [
@@ -798,7 +799,7 @@ def test_the_file_store_serves_the_new_routes(tmp_path: Path) -> None:
     assert client.get("/api/services/default/runs/r1/curls").json()["items"][0]["curl"] == "c"
 
 
-def test_the_coverage_of_a_run_is_its_spec_coverage_alone() -> None:
+def test_the_coverage_of_a_run_is_its_coverage_alone() -> None:
     spec = {
         "operations": {"covered": 1, "total": 2, "uncovered": ["GET /b"]},
         "responses": {"covered": 1, "total": 1},
@@ -807,14 +808,23 @@ def test_the_coverage_of_a_run_is_its_spec_coverage_alone() -> None:
         "security": {"covered": 0, "total": 0},
     }
     store = MemoryStore(
-        make_record("with", spec_coverage=spec, results=[make_result("passed")]),
+        make_record(
+            "with",
+            spec_coverage=spec,
+            code_coverage={"source": "lcov:x", "lines_covered": 3, "lines_total": 4},
+            results=[make_result("passed")],
+        ),
         make_record("without"),
     )
     client = TestClient(create_app(store), base_url="http://localhost")
     body = client.get("/api/services/default/runs/with/coverage").json()
-    assert set(body) == {"spec"}  # never the results
+    assert set(body) == {"spec", "code"}  # never the results
     assert body["spec"]["operations"]["uncovered"] == ["GET /b"]
-    assert client.get("/api/services/default/runs/without/coverage").json() == {"spec": None}
+    assert body["code"]["lines_covered"] == 3 and body["code"]["source"] == "lcov:x"
+    assert client.get("/api/services/default/runs/without/coverage").json() == {
+        "spec": None,
+        "code": None,
+    }
 
 
 def test_healthz_is_liveness_only() -> None:

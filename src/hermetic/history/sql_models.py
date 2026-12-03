@@ -86,6 +86,9 @@ class RunRow(Base):
     spec_coverage: Mapped[object | None] = mapped_column(Json)
     operations_percent: Mapped[float | None] = mapped_column(Float)
     responses_percent: Mapped[float | None] = mapped_column(Float)
+    # Added by migration 0003; null for runs saved before it and for runs without --coverage.
+    code_coverage: Mapped[object | None] = mapped_column(Json)
+    lines_percent: Mapped[float | None] = mapped_column(Float)
 
     results: Mapped[list[TestResultRow]] = relationship(order_by="TestResultRow.position")
 

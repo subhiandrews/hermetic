@@ -197,7 +197,8 @@ class FileRunStore:
         return failed_curls(self.get(service, run_id).results, cause)
 
     def coverage(self, service: str, run_id: str) -> RunCoverage:
-        return RunCoverage(spec=self.get(service, run_id).spec_coverage)
+        record = self.get(service, run_id)
+        return RunCoverage(spec=record.spec_coverage, code=record.code_coverage)
 
     def list(self, service: str | None = None) -> Summaries:
         self._migrate_flat_history()

@@ -139,6 +139,36 @@ def test_coverage_of_a_run_is_its_spec_coverage_in_every_store(store: RunStore) 
     assert store.coverage("default", "without").spec is None
 
 
+CODE = {
+    "source": "lcov:cov.info",
+    "tool": "lcov",
+    "lines_covered": 6,
+    "lines_total": 8,
+    "branches_covered": 1,
+    "branches_total": 2,
+    "files": [{"path": "a.py", "lines_covered": 1, "lines_total": 3}],
+    "files_omitted": 4,
+}
+
+
+def test_code_coverage_and_its_headline_survive_every_store(store: RunStore) -> None:
+    with_code = make_record("with", code_coverage=CODE, results=[make_result("passed")])
+    store.save(with_code)
+    store.save(make_record("without"))
+    store.save(make_record("broken", code_coverage={"source": "lcov:x", "error": "no report"}))
+    assert store.get("default", "with") == with_code
+    assert store.get("default", "without").code_coverage is None
+    assert store.coverage("default", "with").code == with_code.code_coverage
+    assert store.coverage("default", "with").code is not None
+    assert store.coverage("default", "without").code is None
+    broken = store.coverage("default", "broken").code
+    assert broken is not None and broken.error == "no report" and broken.lines_total == 0
+    by_id = {summary.run_id: summary for summary in store.list()}
+    assert by_id["with"].lines_percent == 75.0
+    assert by_id["without"].lines_percent is None
+    assert by_id["broken"].lines_percent is None  # a source that failed has no headline
+
+
 @pytest.mark.parametrize(
     "service,run_id", [("default", "nope"), ("beta", "r1"), ("../x", "r1"), ("default", "../x")]
 )
@@ -406,6 +436,19 @@ def test_an_index_from_before_spec_coverage_still_reads(tmp_path: Path) -> None:
     index.write_text(json.dumps(entries))
     (summary,) = FileRunStore(root).list()
     assert summary.operations_percent is None and summary.responses_percent is None
+
+
+def test_an_index_from_before_code_coverage_still_reads(tmp_path: Path) -> None:
+    root = tmp_path / "runs"
+    store = FileRunStore(root)
+    store.save(make_record("r1"))
+    index = root / "default" / "index.json"
+    entries = json.loads(index.read_text())
+    for entry in entries:
+        del entry["lines_percent"]
+    index.write_text(json.dumps(entries))
+    (summary,) = FileRunStore(root).list()
+    assert summary.lines_percent is None
 
 
 @pytest.mark.parametrize("damage", [None, "not json", '[{"run_id": 1}]'])

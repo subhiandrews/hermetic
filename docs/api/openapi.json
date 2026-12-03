@@ -175,6 +175,91 @@
         "title": "CauseGroup",
         "type": "object"
       },
+      "CodeCoverage": {
+        "description": "How much of the service's own code ran while the suite did, read from a report the\nservice wrote (see `coverage/sources.py`).\n\nIt shows that code ran, not that anything checked what it did. When the source failed,\n`error` says why and the counts are zero: the run is still recorded.",
+        "properties": {
+          "branches_covered": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branches Covered"
+          },
+          "branches_total": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branches Total"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileCoverage"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "files_omitted": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Files Omitted",
+            "type": "integer"
+          },
+          "lines_covered": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Lines Covered",
+            "type": "integer"
+          },
+          "lines_total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Lines Total",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "CodeCoverage",
+        "type": "object"
+      },
       "Exchange": {
         "description": "One HTTP request and, if one arrived, its response. Secrets are already redacted.",
         "properties": {
@@ -364,6 +449,32 @@
           "truncated"
         ],
         "title": "FailedCurls",
+        "type": "object"
+      },
+      "FileCoverage": {
+        "description": "The lines of one source file a run executed, as the service's own report counts them.",
+        "properties": {
+          "lines_covered": {
+            "minimum": 0.0,
+            "title": "Lines Covered",
+            "type": "integer"
+          },
+          "lines_total": {
+            "minimum": 0.0,
+            "title": "Lines Total",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "lines_covered",
+          "lines_total"
+        ],
+        "title": "FileCoverage",
         "type": "object"
       },
       "GenerationUsage": {
@@ -805,6 +916,16 @@
       "RunCoverage": {
         "description": "Everything the dashboard shows about what a run covered, one field per kind.\n\nA field is None when the run has none of that kind (it was recorded before the feature, or\nno spec was given).",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "spec": {
             "anyOf": [
               {
@@ -846,6 +967,16 @@
             },
             "title": "Changes",
             "type": "array"
+          },
+          "code_coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "doc_hashes": {
             "additionalProperties": {
@@ -990,6 +1121,17 @@
           "failed": {
             "title": "Failed",
             "type": "integer"
+          },
+          "lines_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lines Percent"
           },
           "modified": {
             "title": "Modified",
@@ -1859,7 +2001,7 @@
     },
     "/api/services/{service}/runs/{run_id}/coverage": {
       "get": {
-        "description": "What the run exercised of the spec: operations, documented responses, parameters,\nrequest body fields and security schemes, with the items it left uncovered. A field is\nnull when the run recorded none of that kind (an older run, or no spec was given).",
+        "description": "What the run exercised of the spec: operations, documented responses, parameters,\nrequest body fields and security schemes, with the items it left uncovered (`spec`); and\nhow much of the service's own code ran, from the report the run was told to read\n(`code`, with its reason when the report could not be read). A field is null when the\nrun recorded none of that kind (an older run, no spec was given, or no `--coverage`).",
         "operationId": "getRunCoverage",
         "parameters": [
           {
