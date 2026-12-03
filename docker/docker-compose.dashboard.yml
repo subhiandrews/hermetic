@@ -4,7 +4,8 @@
 #   echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > docker/.env   # once; letters and digits only
 #   docker compose -f docker/docker-compose.dashboard.yml up --build
 #
-# then open http://localhost:8080. Load existing history with `hermetic db import` (README).
+# then open http://localhost:8080. Load existing history with `hermetic db import`. The install
+# guide (configuration, upgrades, backups, connecting the CLI) is docs/dashboard.md.
 # This is not the laptop file (docker-compose.yml), which runs the CLI with the Docker socket
 # mounted; nothing here mounts the socket.
 name: hermetic-dashboard
