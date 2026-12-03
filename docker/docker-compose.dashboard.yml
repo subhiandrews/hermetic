@@ -1,0 +1,89 @@
+# The dashboard: Postgres, the Hermetic API, and the web UI, one container each.
+# Build context is the repo root. Run from the repo root:
+#
+#   echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > docker/.env   # once; letters and digits only
+#   docker compose -f docker/docker-compose.dashboard.yml up --build
+#
+# then open http://localhost:8080. Load existing history with `hermetic db import` (README).
+# This is not the laptop file (docker-compose.yml), which runs the CLI with the Docker socket
+# mounted; nothing here mounts the socket.
+name: hermetic-dashboard
+
+x-database-url: &database-url
+  # The password is read from the environment here, never typed on a command line.
+  postgresql://hermetic:${HERMETIC_DB_PASSWORD:?set HERMETIC_DB_PASSWORD (docker/.env)}@postgres:5432/hermetic
+
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hermetic
+      POSTGRES_PASSWORD: ${HERMETIC_DB_PASSWORD:?set HERMETIC_DB_PASSWORD (docker/.env)}
+      POSTGRES_DB: hermetic
+    volumes:
+      - hermetic-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hermetic -d hermetic"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Creates the tables or brings them up to date, then exits. Safe to run again.
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: ["db", "upgrade"]
+    environment:
+      HERMETIC_DATABASE_URL: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    # Inside the compose network it must listen on every interface. Only the frontend publishes a
+    # port. Another host name than localhost needs `--allowed-host <name>` here.
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    restart: unless-stopped
+    environment:
+      HERMETIC_HISTORY: *database-url
+      # Optional: with it set (32 or more characters), `hermetic run --history-dir <url>` can
+      # post runs to /api. Without it the API is read-only.
+      HERMETIC_API_TOKEN: ${HERMETIC_API_TOKEN:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://localhost:8000/healthz', timeout=3).read()"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  frontend:
+    build:
+      context: ../frontend
+    restart: unless-stopped
+    ports:
+      # Loopback only, as `hermetic serve` is by default. Widen it knowingly: reads are not
+      # authenticated yet, and run records can hold request and response bodies.
+      - "${HERMETIC_BIND:-127.0.0.1}:${HERMETIC_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  hermetic-db:
