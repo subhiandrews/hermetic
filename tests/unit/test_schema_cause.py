@@ -13,8 +13,7 @@ from hermetic.execute.causes import group_causes, label_causes
 from hermetic.history import Exchange, FileRunStore, TestResult
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.report.html_sink import render_html
-from hermetic.report.markdown import CAUSE_SHORT, CAUSE_TITLES, cause_line, render_markdown
-from hermetic.web.app import STATIC_DIR
+from hermetic.report.markdown import cause_line, render_markdown
 from tests.factories import make_record
 
 TARGET = "http://svc"
@@ -274,9 +273,6 @@ def test_schema_groups_by_status_and_reads_in_the_reports_and_the_page() -> None
     page = render_html(record)
     assert "Body does not match the declared schema: 404 from 4 operations (7 tests)" in page
     assert "failed, body does not match the declared schema</span>" in page
-    script = STATIC_DIR.joinpath("app.js").read_text()
-    assert f'schema: "{CAUSE_TITLES["schema"]}"' in script
-    assert f'schema: "{CAUSE_SHORT["schema"]}"' in script
 
 
 def test_a_record_with_a_schema_cause_is_kept_and_read_back(tmp_path: Path) -> None:

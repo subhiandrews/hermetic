@@ -19,7 +19,6 @@ from hermetic.logs import BUILTIN_LOG_SOURCES, LogLine, LogRead
 from hermetic.redact import REDACTED
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import render_markdown
-from hermetic.web.app import STATIC_DIR
 from tests.factories import make_record, make_result
 
 runner = CliRunner()
@@ -323,13 +322,3 @@ def test_reports_of_a_failure_without_logs_say_nothing_of_them() -> None:
     record = make_record("r1", results=[make_result("failed")])
     assert "Service logs" not in render_markdown(record)
     assert "Service logs" not in render_html(record)
-
-
-def test_the_page_shows_logs_and_tolerates_a_record_without_them() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    assert "Service logs (" in script
-    assert "(result.logs ?? []).map((excerpt) => logsView(excerpt, result.test_id))" in script
-    assert "result.started_at && result.finished_at" in script
-    # shown like the page's other times, with the exact instants kept to search a log for
-    assert "Ran from ${formatTime(result.started_at)}" in script
-    assert "title: exact" in script

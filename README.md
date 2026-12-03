@@ -2,7 +2,7 @@
 
 Hermetic is an open-source, agentic tester for REST microservices. Give it an OpenAPI spec and any design or architecture docs. It works out the service's external dependencies (databases, caches, downstream HTTP services), stands them up as mocks, generates a runnable test suite, runs it, and reports failures with a `curl` command you can paste to reproduce each one.
 
-Each run is kept in a local history. A small web UI shows past runs, which tests failed and why, and which tests were added, modified, or dropped since the last run, and why.
+Each run is kept in a local history. A web dashboard shows past runs, which tests failed and why, and each failing test's request, response and logs with a `curl` to reproduce it. The reports also list which tests were added, modified, or dropped since the last run, and why.
 
 > **Status:** early (v0.10). Every stage in the pipeline works end to end: ingest, discover, provision, generate, run, report and history. It is young, so read [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Known limits) before you rely on it. To add your own report destination, see [`docs/writing-sinks.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/writing-sinks.md).
 
@@ -26,7 +26,7 @@ hermetic generate openapi.yaml --docs docs/      # writes tests/<service>/ from 
                                                   # a request with no credential or a junk one (--no-security leaves them out and removes earlier ones)
 hermetic generate openapi.yaml --docs docs/ --check   # CI: lists what is out of date, writes nothing, exits 1 if anything is
 hermetic run --target http://localhost:8080 --spec openapi.yaml --auth bearer=API_TOKEN   # runs it and records the run
-hermetic serve                                   # the web UI, at http://127.0.0.1:8000
+hermetic serve                                   # the API behind the dashboard, at http://127.0.0.1:8000 (see Web UI)
 hermetic export --service <service>              # packs the tests into hermetic-tests-<service>.zip
 hermetic publish --service <service>             # hands the tests to a publisher (local, or --publisher github-pr)
 ```
@@ -43,24 +43,38 @@ With `--spec`, `hermetic run` also checks the fields in the responses your tests
 
 If the spec declares security, `hermetic run` needs `--auth` or `--no-auth`. `--auth` names an environment variable that holds the credential (`bearer=VAR`, `basic=USER_VAR:PASS_VAR`, `header:NAME=VAR`, where NAME is any HTTP header name such as `api_key`, or `query:NAME=VAR`), so no secret is typed on the command line or kept in a file, and it is hidden in reports and history. If the spec declares an OAuth2 password or client-credentials flow, Hermetic can log in for you: `--auth oauth2-password=USER_VAR:PASS_VAR` or `--auth oauth2-client=ID_VAR:SECRET_VAR` (and `--scope` for specific scopes) fetches a token from the spec's token URL before the run and replaces it when it expires. A login goes only to the target; if the spec's token URL is on another origin, such as a company identity provider, name that origin with `--token-origin https://idp.example` (https, or http on this machine), and the run record shows it. A service that logs in through its own endpoint (a POST that returns a token) is described in a small JSON file with no secrets in it (a literal value under a key such as `password`, `secret` or `token` is refused unless it is a `${VAR}`), `--auth login=login.json`: `{"request": "POST /users/login", "body": {"user": {"email": "${APP_USER}", "password": "${APP_PASS}"}}, "token": "/user/token", "header": "Authorization: Token {token}"}` (`${NAME}` is read from the environment; an optional `"expires_in": "/pointer"` refreshes the token). `--no-auth` runs without one and the run is recorded as unauthenticated. A run can also act as other named identities: `--identity admin=bearer=ADMIN_TOKEN` (the same forms as `--auth`, a login included; `--auth` stays the default identity). A test picks one with `hermetic_as("admin")`, and a suite that names an identity the run was not given stops before any test (a run with no credentials at all, as with `--no-auth`, skips those tests instead). To have tests that check who is refused, list in `<suite>/.hermetic/access.json` which identities may call each operation (`{"version": 1, "operations": {"deletePet": {"allow": ["admin"]}}}`), then generate with `--identity NAME` (`hermetic generate`) or `--identity NAME=...` (`hermetic run --generate`); changing either needs `--force`. An operation with no entry gets no refusal test. If every identity logs in with OAuth2, `hermetic run --generate --seed-access` fills in the entries the spec's scopes and each login's granted scopes decide (marked `"origin": "found"`; entries you wrote are never changed); a fixed token says nothing of its scopes, so with one in the run nothing is seeded. In a pipeline, set the variable from your CI secret store.
 
-If the service stops answering during a run (a test crashed it, or it went down), the reports and the web UI say so before the failures: which test and request it happened on, with a `curl` for it, which tests failed because of it, and when it answered again. With `--logs` (next paragraph) the service's own output around that moment is there too.
+If the service stops answering during a run (a test crashed it, or it went down), the reports say so before the failures: which test and request it happened on, with a `curl` for it, which tests failed because of it, and when it answered again. With `--logs` (next paragraph) the service's own output around that moment is there too.
 
 To see what the service printed when a test fails, tell the run where its logs are: `hermetic run --logs docker=<container>` (a container name or id; repeatable) puts the lines printed while each failing test ran under that test in the reports and the web UI. The run's credentials are masked in them and nothing else is, so leave it off for a service that logs other secrets. Every result also records when the test ran, for logs kept elsewhere; to read them from another place (Kubernetes, a log service), see [`docs/writing-log-sources.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/writing-log-sources.md).
 
 ### Web UI
 
-`hermetic serve` lists the services, each service's runs with a pass-rate trend, and every run's failures (with a `curl` to reproduce) and added, modified and dropped tests. It listens on loopback only and refuses a `Host` header it was not started for.
+The dashboard lists the services (version, latest run, a trend of their last 20 runs), each service's runs, the failures of a run grouped by cause with a `curl` to reproduce each, and every test's request, response and logs. It is a React app (`frontend/`) served by nginx over the API that `hermetic serve` provides; `hermetic serve` itself answers only `/api` and `/healthz`, so on its own it has no page. The page loads nothing from another origin and is served with a strict content security policy.
 
-In a container the server has to listen on every interface for the published port to reach it. Publish that port on loopback only, and mount the history so it outlives the container:
+The dashboard stack is three services and a one-shot migration, kept in a PostgreSQL database that survives restarts. From the repo root:
 
 ```bash
-docker run --rm -p 127.0.0.1:8000:8000 -v "$PWD/.hermetic:/work/.hermetic" \
-  ghcr.io/subhiandrews/hermetic serve --host 0.0.0.0
+echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > docker/.env      # once; letters and digits only
+docker compose -f docker/docker-compose.dashboard.yml up --build       # then open http://localhost:8080
 ```
 
-It then answers to `localhost`. For any other name (a reverse proxy, a team hostname) add `--allowed-host <name>`; without it that name gets a `421`. `--host 0.0.0.0` prints a warning because anyone who can reach the port can read the history.
+Bring existing history in with `hermetic db import` (safe to run again), here from a `.hermetic/runs` directory:
 
-To keep one history for many machines, set `HERMETIC_API_TOKEN` (32 or more characters) on the server and `hermetic run --history-dir https://your-server` on each client, which reads the same variable. Put a TLS proxy in front of it. See [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Central history).
+```bash
+docker compose -f docker/docker-compose.dashboard.yml run --rm --no-deps \
+  -v "$PWD/.hermetic/runs:/runs:ro" migrate db import /runs
+```
+
+The port is published on loopback only (`HERMETIC_BIND` and `HERMETIC_PORT` change that) and reads are not authenticated yet, so keep it off a shared network. For any other host name than `localhost`, add `--allowed-host <name>` to the backend's `command` in the compose file; without it that name gets a `421`. To record runs from other machines, set `HERMETIC_API_TOKEN` (32 or more characters, in `docker/.env`) and run `hermetic run --history-dir https://your-server`, which reads the same variable; put a TLS proxy in front. See [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Database, Central history).
+
+`hermetic serve` and `hermetic run` read where history lives from `--history-dir`, else `HERMETIC_HISTORY`, else `HERMETIC_DATABASE_URL` (the variable `hermetic db` reads), else `.hermetic/runs`, so a database password never has to be on a command line.
+
+Without Docker, `hermetic serve` runs the API on loopback (it refuses a `Host` header it was not started for) and `npm run dev` in `frontend/` serves the page and proxies `/api` to it:
+
+```bash
+hermetic serve                      # the API, at http://127.0.0.1:8000
+cd frontend && npm ci && npm run dev
+```
 
 ## Examples
 

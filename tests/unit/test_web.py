@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +35,6 @@ from hermetic.web.app import (
     DEFAULT_RUN_LIMIT,
     MAX_INGEST_BYTES,
     MAX_RUN_LIMIT,
-    STATIC_DIR,
     hostname,
 )
 from tests.factories import make_record, make_result
@@ -181,25 +179,6 @@ def test_the_run_list_is_capped_and_the_cap_can_be_set() -> None:
     assert client.get(f"/api/runs?limit={MAX_RUN_LIMIT + 1}").status_code == 422
 
 
-def test_the_page_sets_its_title_once_and_only_for_the_response_it_is_showing() -> None:
-    # A superseded fetch that resolves last must not rename the tab, so the title is set next to
-    # the check that drops stale responses, not inside the render functions.
-    script = (STATIC_DIR / "app.js").read_text()
-    assert script.count("document.title =") == 1
-    assert script.index("document.title =") > script.index("current === navigation")
-
-
-def test_the_pass_rate_never_reads_one_hundred_for_a_run_with_a_failure() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    assert "Math.round(rate" not in script  # 1999 of 2000 rounds to 100 beside a red bar
-
-
-def test_the_page_asks_for_the_same_limit_the_server_defaults_to() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    match = re.search(r"const RUN_LIMIT = (\d+);", script)
-    assert match is not None and int(match.group(1)) == DEFAULT_RUN_LIMIT
-
-
 def test_a_run_comes_back_with_its_results_and_changes(client: TestClient) -> None:
     response = client.get("/api/services/default/runs/new")
     assert response.status_code == 200
@@ -228,19 +207,6 @@ def test_the_hosts_answered_to_by_default_are_loopback_as_a_host_header_writes_t
     assert LOOPBACK_HOSTS == ("localhost", "127.0.0.1", "[::1]")
 
 
-def test_the_page_links_runs_by_service_and_id() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    assert "/api/services/" in script and "run.service" in script
-
-
-def test_the_page_reads_only_the_service_routes() -> None:
-    # A server that keeps the history of many services is addressed through /api/services, so the
-    # page must not depend on /api/runs, which lists the runs of every service.
-    script = (STATIC_DIR / "app.js").read_text()
-    assert "/api/runs" not in script
-    assert "/api/services" in script
-
-
 def test_the_service_listing_the_page_draws_carries_what_each_row_shows() -> None:
     first = make_record("a-1", service="alpha", started_at="2026-01-01T00:00:00+00:00")
     second = make_record("a-2", service="alpha", started_at="2026-01-02T00:00:00+00:00")
@@ -253,12 +219,6 @@ def test_the_service_listing_the_page_draws_carries_what_each_row_shows() -> Non
     # the trend column is drawn from the listing itself: newest first, one request for all
     assert [r["run_id"] for r in rows["alpha"]["recent"]] == ["a-2", "a-1"]
     assert [r["run_id"] for r in rows["beta"]["recent"]] == ["b-1"]
-
-
-def test_the_page_draws_as_many_runs_in_a_trend_as_the_server_sends() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    match = re.search(r"const TREND_RUNS = (\d+);", script)
-    assert match is not None and int(match.group(1)) == RECENT_RUNS
 
 
 def test_the_file_store_serves_the_same_api(tmp_path: Path) -> None:
@@ -330,7 +290,7 @@ def test_a_corrupt_run_file_is_a_500_without_its_content(tmp_path: Path) -> None
     assert SECRET not in response.text
 
 
-@pytest.mark.parametrize("path", ["/", "/api/runs", "/static/app.js"])
+@pytest.mark.parametrize("path", ["/healthz", "/api/runs"])
 def test_an_unexpected_host_header_is_refused(client: TestClient, path: str) -> None:
     # A web page that rebinds its own domain to 127.0.0.1 sends that domain as the host.
     response = client.get(path, headers={"host": "evil.example"})
@@ -385,7 +345,7 @@ def test_hostname_drops_the_port_and_keeps_ipv6_brackets(header: str, expected: 
 
 
 @pytest.mark.parametrize(
-    "path", ["/", "/api/runs", "/api/services/default/runs/new", "/static/app.js"]
+    "path", ["/healthz", "/api/runs", "/api/services/default/runs/new", "/nowhere"]
 )
 def test_every_response_carries_the_security_headers(client: TestClient, path: str) -> None:
     headers = client.get(path).headers
@@ -399,18 +359,7 @@ def test_every_response_carries_the_security_headers(client: TestClient, path: s
 
 def test_only_the_api_is_marked_uncacheable(client: TestClient) -> None:
     assert client.get("/api/runs").headers["Cache-Control"] == "no-store"
-    assert "Cache-Control" not in client.get("/static/style.css").headers
-
-
-def test_the_page_and_its_assets_are_served(client: TestClient) -> None:
-    page = client.get("/")
-    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
-    assert '<script type="module" src="/static/app.js">' in page.text
-    assert "javascript" in client.get("/static/app.js").headers["content-type"]
-    assert "text/css" in client.get("/static/style.css").headers["content-type"]
-    # Without a page icon every browser asks for /favicon.ico, which is a 404 in its console.
-    assert 'rel="icon"' in page.text
-    assert "image/svg+xml" in client.get("/static/favicon.svg").headers["content-type"]
+    assert "Cache-Control" not in client.get("/nowhere").headers
 
 
 def test_the_interactive_docs_are_off_but_the_schema_is_there(client: TestClient) -> None:
@@ -424,24 +373,6 @@ def test_the_ui_is_read_only(client: TestClient) -> None:
         response = getattr(client, method)("/api/runs")
         assert response.status_code == 405
         assert "Content-Security-Policy" in response.headers
-
-
-def test_the_page_never_builds_markup_from_run_data() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    for forbidden in (
-        "innerHTML",
-        "outerHTML",
-        "insertAdjacentHTML",
-        "document.write",
-        "eval(",
-        "new Function",
-    ):
-        assert forbidden not in script
-    page = (STATIC_DIR / "index.html").read_text()
-    assert not re.search(r"<script(?![^>]*\bsrc=)", page), "an inline script"
-    assert not re.search(r"\son[a-z]+\s*=", page), "an inline event handler"
-    assert not re.search(r"style\s*=", page), "an inline style"
-    assert "http://" not in page and "https://" not in page, "a resource from another origin"
 
 
 # --- the service listings and run ingest ---

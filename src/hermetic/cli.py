@@ -15,7 +15,7 @@ import typer
 from hermetic import __version__
 from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer, choose_model
 from hermetic.config import CONFIG_NAME, ConfigError, load_config
-from hermetic.db_cli import db_app
+from hermetic.db_cli import DATABASE_URL_ENV, db_app
 from hermetic.discover import (
     DependenciesError,
     DependencyInferrer,
@@ -80,6 +80,11 @@ from hermetic.publish import (
 from hermetic.report import SinkContext, SinkError, load_sinks
 from hermetic.runner import run_suite
 from hermetic.service import InvalidServiceError, resolve_service
+
+# Where `run` and `serve` read the history location from when --history-dir is not given: the
+# first one set wins. The second is the variable `hermetic db` reads, so one URL serves both.
+HISTORY_ENV = "HERMETIC_HISTORY"
+HISTORY_ENVVARS = [HISTORY_ENV, DATABASE_URL_ENV]
 
 app = typer.Typer(
     name="hermetic",
@@ -755,9 +760,11 @@ def run(
     history_dir: Annotated[
         str,
         typer.Option(
+            envvar=HISTORY_ENVVARS,
             help="Where run history is stored: a directory, or the address of a Hermetic "
             "server (http:// or https://; the token is read from HERMETIC_API_TOKEN), or a "
-            "database URL (a command line is visible to other users, so keep a password out of it)."
+            "database URL. A command line is visible to other users, so give a password through "
+            "HERMETIC_HISTORY or HERMETIC_DATABASE_URL instead.",
         ),
     ] = ".hermetic/runs",
     report_dir: Annotated[Path, typer.Option(help="Where file reports are written.")] = Path(
@@ -1016,8 +1023,10 @@ def serve(
     history_dir: Annotated[
         str,
         typer.Option(
+            envvar=HISTORY_ENVVARS,
             help="Where run history is kept, and accepted runs are saved to: a directory or a "
-            "database URL (a command line is visible to other users, so keep a password out of it)."
+            "database URL. A command line is visible to other users, so give a password through "
+            "HERMETIC_HISTORY or HERMETIC_DATABASE_URL instead.",
         ),
     ] = ".hermetic/runs",
     host: Annotated[
@@ -1036,7 +1045,7 @@ def serve(
         ),
     ] = None,
 ) -> None:
-    """Serve the web UI over the run history; with HERMETIC_API_TOKEN set, also accept runs."""
+    """Serve the run history as the dashboard's API; with HERMETIC_API_TOKEN, accept runs."""
     import uvicorn  # only `serve` needs the server, so the other commands skip its import cost
 
     from hermetic.web import WILDCARD, create_app, hostname
