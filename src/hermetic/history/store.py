@@ -99,5 +99,6 @@ class RunStore(Protocol):
 
     def coverage(self, service: str, run_id: str) -> RunCoverage:
         """Return what the run covered (a field is None when it recorded none of that kind),
-        or raise RunNotFoundError. A store reads no more of the run than that."""
+        or raise RunNotFoundError. A store need not load the run's results for this; the file
+        store reads the run whole, as it does for `results`."""
         ...

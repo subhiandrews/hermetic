@@ -53,7 +53,7 @@ describe("History", () => {
         run({ run_id: "new", operations_percent: 62.5, responses_percent: 100 }),
         run({ run_id: "old", operations_percent: null, responses_percent: null }),
         run({ run_id: "older" }),
-        run({ run_id: "bad", operations_percent: 240, responses_percent: Number.NaN }),
+        run({ run_id: "bad", operations_percent: 240, responses_percent: -5 }),
       ],
     });
     renderApp("/services/petclinic");
