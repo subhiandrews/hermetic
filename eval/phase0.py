@@ -27,7 +27,7 @@ import sys
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from eval.common import (
     UNLABELLED,
@@ -41,6 +41,7 @@ from eval.common import (
 from hermetic.coverage.models import Axis, SpecCoverage, percent
 from hermetic.coverage.spec import spec_coverage
 from hermetic.history import RunRecord, TestResult
+from hermetic.history.models import Cause
 from hermetic.ingest import IngestError, ServiceModel, ingest
 from hermetic.service import is_valid_service
 from hermetic.text import printable
@@ -49,6 +50,7 @@ DEFAULT_OUT = Path(__file__).parent / "results" / "phase0.json"
 DEFAULT_DIVERGENCES = Path(__file__).parent / "divergences.json"
 _MATCHER_KEYS = frozenset({"test", "operation", "cause", "status", "message"})
 _NOT_PASSED = ("failed", "error")
+_CAUSES = (*get_args(Cause), UNLABELLED)
 Json = dict[str, Any]
 
 
@@ -95,6 +97,8 @@ def _divergence_problem(row: object, seen: set[str]) -> str | None:
                 return f"{name}: matcher key {key!r} must be a {want.__name__}"
             if isinstance(value, str) and not value.strip():
                 return f"{name}: matcher key {key!r} must not be empty (it would match every test)"
+            if key == "cause" and value not in _CAUSES:
+                return f"{name}: unknown cause {value!r}"
     return None
 
 
@@ -360,6 +364,9 @@ def render_markdown(reports: Sequence[Json]) -> str:
         source = r["recall"]["source"]
         if r["recall"]["spec_matches_run"] is False:
             source += " (spec differs from the run's)"
+        for why in (r["spec"].get("error"), r["recall"].get("error")):
+            if why:
+                source += f" (error: {why})"
         lines.append(
             "| "
             + " | ".join(

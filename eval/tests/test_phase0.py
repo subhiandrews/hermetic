@@ -292,3 +292,21 @@ def test_a_failed_passing_split_is_reported(
     calls.clear()
     report = phase0.build_report(rec, ingest(spec_file), None, [])
     assert "error: ValueError: boom" in phase0.render_markdown([report])
+
+
+def test_a_misspelled_cause_is_an_error(tmp_path: Path) -> None:
+    row = {"id": "a", "service": "s", "description": "d", "matchers": [{"cause": "servce"}]}
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps({"divergences": [row]}), encoding="utf-8")
+    with pytest.raises(EvalError, match="unknown cause 'servce'"):
+        phase0.load_divergences(path)
+
+
+def test_the_summary_says_why_recall_or_the_spec_is_missing(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.yml"
+    bad.write_text("not: [an openapi", encoding="utf-8")
+    report = phase0.build_report(record(), None, "bad.yml", [], "cannot read the spec: nope")
+    assert "(error: cannot read the spec: nope)" in phase0.render_markdown([report])
+    failed = phase0.build_report(record(), None, None, [])
+    failed["recall"]["error"] = "ValueError: boom"
+    assert "(error: ValueError: boom)" in phase0.render_markdown([failed])
