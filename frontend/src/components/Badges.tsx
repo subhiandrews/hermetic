@@ -1,5 +1,5 @@
-import type { Cause, TestStatus } from "../api/types";
-import { CAUSE_TAG } from "../lib/causes";
+import type { TestStatus } from "../api/types";
+import { causeTag } from "../lib/causes";
 import { CheckIcon, CrossIcon, DashIcon } from "./Icons";
 
 /** A run's or service's state as a pill: icon and word, so colour is never the only signal. */
@@ -41,6 +41,6 @@ export function statusLabel(status: TestStatus): string {
   return STATUS_LABEL[status];
 }
 
-export function CauseTag({ cause }: { cause: Cause | null | undefined }) {
-  return cause ? <span className="tag">{CAUSE_TAG[cause]}</span> : null;
+export function CauseTag({ cause }: { cause: string | null | undefined }) {
+  return cause ? <span className="tag">{causeTag(cause)}</span> : null;
 }
