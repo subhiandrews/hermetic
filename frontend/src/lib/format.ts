@@ -87,7 +87,8 @@ export function plural(count: number, word: string): string {
 /** The covered share of an axis, one decimal ("62.5"); null when the spec declares none of it. */
 export function axisPercent(axis: { covered: number; total: number }): string | null {
   if (axis.total <= 0) return null;
-  // Halves round to even, as the server's `percent()` does, so both pages show the same figure.
+  // Halves round to even like the server's `percent()`. The two can still differ on a share that
+  // is not exact in binary, so the page is the run's own figure and the history headline the server's.
   const scaled = (1000 * axis.covered) / axis.total;
   const floor = Math.floor(scaled);
   const rounded = scaled - floor === 0.5 ? floor + (floor % 2) : Math.round(scaled);

@@ -76,4 +76,10 @@ describe("the coverage panel of a run", () => {
     expect(await screen.findByText("The coverage of this run could not be read.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Spec coverage" })).toBeNull();
   });
+
+  it("reads a reply with a list that is not a list, or no body at all, as unreadable too", async () => {
+    stub(() => ({ spec: coverage({ operations: axis({ covered: 0, total: 1, uncovered: "GET /pets" as never }) }).spec }));
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    expect(await screen.findByText("The coverage of this run could not be read.")).toBeInTheDocument();
+  });
 });

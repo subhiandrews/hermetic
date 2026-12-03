@@ -66,14 +66,22 @@ function AxisLine({ row }: { row: AxisRow }) {
 }
 
 function isAxis(value: unknown): boolean {
-  const axis = value as { covered?: unknown; total?: unknown } | null;
-  return typeof axis?.covered === "number" && typeof axis.total === "number";
+  const axis = value as { covered?: unknown; total?: unknown; uncovered?: unknown } | null;
+  return (
+    typeof axis?.covered === "number" &&
+    typeof axis.total === "number" &&
+    (axis.uncovered === undefined || Array.isArray(axis.uncovered))
+  );
 }
 
 /** Whether a reply has every axis the panel draws; anything else is shown as unreadable. */
 function readable(spec: SpecCoverage): boolean {
   const axes = [spec.operations, spec.responses, spec.parameters, spec.body_fields, spec.security];
-  return axes.every(isAxis) && Object.values(spec.parameters_by_location ?? {}).every(isAxis);
+  return (
+    axes.every(isAxis) &&
+    (spec.undocumented === undefined || Array.isArray(spec.undocumented)) &&
+    Object.values(spec.parameters_by_location ?? {}).every(isAxis)
+  );
 }
 
 /** What one run exercised of the spec. Informational: a failed read says so and never touches the
@@ -84,7 +92,7 @@ export function CoveragePanel({ service, runId }: { service: string; runId: stri
   if (coverage.isError) {
     return <ErrorNote error={coverage.error} what="the coverage" onRetry={() => void coverage.refetch()} />;
   }
-  const spec = coverage.data.spec;
+  const spec = coverage.data?.spec;
   if (!spec) {
     return <p className="note">This run recorded no spec coverage (it ran without a spec, or before coverage was recorded).</p>;
   }
