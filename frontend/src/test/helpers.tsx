@@ -3,7 +3,10 @@ import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import { App, makeQueryClient } from "../App";
 import type {
+  CoverageAxis,
   FailedCurls,
+  RunCoverage,
+  SpecCoverage,
   ResultSummary,
   ResultsPage,
   RunSummary,
@@ -101,7 +104,26 @@ export const curls = (items: { test_id: string; curl: string; cause?: ResultSumm
   truncated,
 });
 
-type Handler = (url: URL) => unknown;
+export function axis(overrides: Partial<CoverageAxis> = {}): CoverageAxis {
+  return { covered: 0, total: 0, ...overrides };
+}
+
+/** A run's coverage with every axis empty unless overridden. */
+export function coverage(spec: Partial<SpecCoverage> | null = {}): RunCoverage {
+  if (spec === null) return { spec: null };
+  return {
+    spec: {
+      operations: axis(),
+      responses: axis(),
+      parameters: axis(),
+      body_fields: axis(),
+      security: axis(),
+      ...spec,
+    },
+  };
+}
+
+type Handler =(url: URL) => unknown;
 
 /** Stub `fetch`: the longest matching route answers with JSON, else a 404. A key matches as a
  * path prefix, or exactly when it ends with "$". */

@@ -286,3 +286,12 @@ def test_the_narrow_reads_of_an_id_no_run_can_have_are_not_found_without_asking(
         store.results(service, run_id, limit=1)
     with pytest.raises(RunNotFoundError):
         store.curls(service, run_id)
+    with pytest.raises(RunNotFoundError):
+        store.coverage(service, run_id)
+
+
+def test_a_coverage_reply_that_is_not_a_coverage_is_refused() -> None:
+    store = store_over(answer(200, '{"spec": "marker"}'))
+    with pytest.raises(RunStoreError, match="not valid") as raised:
+        store.coverage("default", "r1")
+    assert "marker" not in str(raised.value)

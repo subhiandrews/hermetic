@@ -83,3 +83,22 @@ export function passRate(run: RunSummary): number | null {
 export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
+
+/** The covered share of an axis, one decimal ("62.5"); null when the spec declares none of it. */
+export function axisPercent(axis: { covered: number; total: number }): string | null {
+  if (axis.total <= 0) return null;
+  // Halves round to even like the server's `percent()`. The two can still differ on a share that
+  // is not exact in binary, so the page is the run's own figure and the history headline the server's.
+  const scaled = (1000 * axis.covered) / axis.total;
+  const floor = Math.floor(scaled);
+  const rounded = scaled - floor === 0.5 ? floor + (floor % 2) : Math.round(scaled);
+  const value = rounded / 10;
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+/** A headline percent from the API ("62.5%"), or a dash when the run has none. Null, absent and
+ * anything that is not a number in 0 to 100 read the same, so a bad value is never shown. */
+export function headlinePercent(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) return "–";
+  return `${Number.isInteger(value) ? value : value.toFixed(1)}%`;
+}

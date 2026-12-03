@@ -1,4 +1,4 @@
-import type { Cause, FailedCurls, ResultsPage, RunSummary, ServiceSummary, TestResult, TestStatus } from "./types";
+import type { Cause, FailedCurls, ResultsPage, RunCoverage, RunSummary, ServiceSummary, TestResult, TestStatus } from "./types";
 
 /** The server answered, but not with success. `status` is the HTTP status; the message is ours. */
 export class ApiError extends Error {
@@ -46,6 +46,8 @@ export const api = {
     get<ResultsPage>(resultsUrl(service, runId, query), signal),
   result: (service: string, runId: string, testId: string, signal?: AbortSignal) =>
     get<TestResult>(`/api/services/${seg(service)}/runs/${seg(runId)}/results/${seg(testId)}`, signal),
+  coverage: (service: string, runId: string, signal?: AbortSignal) =>
+    get<RunCoverage>(`/api/services/${seg(service)}/runs/${seg(runId)}/coverage`, signal),
   curls: (service: string, runId: string, cause?: Cause, signal?: AbortSignal) =>
     get<FailedCurls>(
       `/api/services/${seg(service)}/runs/${seg(runId)}/curls${cause ? `?cause=${cause}` : ""}`,

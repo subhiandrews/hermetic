@@ -54,3 +54,13 @@ class SpecCoverage(_Frozen):
 def percent(axis: Axis) -> float | None:
     """The covered share of an axis, 0 to 100; None when the spec declares none of it."""
     return None if axis.total == 0 else round(100 * axis.covered / axis.total, 1)
+
+
+class RunCoverage(_Frozen):
+    """Everything the dashboard shows about what a run covered, one field per kind.
+
+    A field is None when the run has none of that kind (it was recorded before the feature, or
+    no spec was given).
+    """
+
+    spec: SpecCoverage | None = None

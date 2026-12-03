@@ -19,6 +19,14 @@ export function useRunCounts(service: string, runId: string) {
   });
 }
 
+/** What the run covered, read apart from its results. */
+export function useRunCoverage(service: string, runId: string) {
+  return useQuery({
+    queryKey: ["coverage", service, runId],
+    queryFn: ({ signal }) => api.coverage(service, runId, signal),
+  });
+}
+
 /** Results of one run with the given statuses, a page at a time. */
 export function useResultPages(service: string, runId: string, statuses: TestStatus[], enabled = true) {
   const query = useInfiniteQuery({

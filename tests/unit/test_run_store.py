@@ -121,6 +121,33 @@ def test_spec_coverage_and_its_headline_survive_every_store(store: RunStore) -> 
     assert (by_id["without"].operations_percent, by_id["without"].responses_percent) == (None, None)
 
 
+def test_coverage_of_a_run_is_its_spec_coverage_in_every_store(store: RunStore) -> None:
+    covered = {
+        "operations": {"covered": 1, "total": 4, "uncovered": ["GET /a"], "uncovered_omitted": 2},
+        "responses": {"covered": 3, "total": 4, "unknown": 1},
+        "parameters": {"covered": 0, "total": 0},
+        "parameters_by_location": {"query": {"covered": 1, "total": 2, "uncovered": ["GET /a: q"]}},
+        "body_fields": {"covered": 0, "total": 0},
+        "security": {"covered": 0, "total": 0},
+        "undocumented": ["GET /a -> 418"],
+    }
+    with_coverage = make_record("with", spec_coverage=covered, results=[make_result("passed")])
+    store.save(with_coverage)
+    store.save(make_record("without"))
+    assert store.coverage("default", "with").spec == with_coverage.spec_coverage
+    assert store.coverage("default", "with").spec is not None
+    assert store.coverage("default", "without").spec is None
+
+
+@pytest.mark.parametrize(
+    "service,run_id", [("default", "nope"), ("beta", "r1"), ("../x", "r1"), ("default", "../x")]
+)
+def test_coverage_of_a_missing_run_is_not_found(store: RunStore, service: str, run_id: str) -> None:
+    store.save(make_record("r1"))
+    with pytest.raises(RunNotFoundError):
+        store.coverage(service, run_id)
+
+
 def test_saving_the_same_run_id_replaces_it(store: RunStore) -> None:
     store.save(make_record("r1", results=[make_result("failed")]))
     store.save(make_record("r1", results=[make_result("passed")]))

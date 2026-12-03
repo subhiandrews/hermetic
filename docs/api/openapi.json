@@ -802,6 +802,23 @@
         "title": "ResultsPage",
         "type": "object"
       },
+      "RunCoverage": {
+        "description": "Everything the dashboard shows about what a run covered, one field per kind.\n\nA field is None when the run has none of that kind (it was recorded before the feature, or\nno spec was given).",
+        "properties": {
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "RunCoverage",
+        "type": "object"
+      },
       "RunRecord": {
         "properties": {
           "auth": {
@@ -1840,6 +1857,90 @@
         ]
       }
     },
+    "/api/services/{service}/runs/{run_id}/coverage": {
+      "get": {
+        "description": "What the run exercised of the spec: operations, documented responses, parameters,\nrequest body fields and security schemes, with the items it left uncovered. A field is\nnull when the run recorded none of that kind (an older run, or no spec was given).",
+        "operationId": "getRunCoverage",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run id, unique only within its service.",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run id, unique only within its service.",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCoverage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such run for that service."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Get what a run covered",
+        "tags": [
+          "coverage"
+        ]
+      }
+    },
     "/api/services/{service}/runs/{run_id}/curls": {
       "get": {
         "description": "The curl commands of the run's failed and errored tests, capped (see FailedCurls).",
@@ -2232,6 +2333,10 @@
     {
       "description": "Reproduction commands for a run's failed tests.",
       "name": "failures"
+    },
+    {
+      "description": "What a run covered, read without the whole run.",
+      "name": "coverage"
     }
   ]
 }

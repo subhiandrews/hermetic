@@ -34,6 +34,13 @@ function runRecord() {
     doc_hashes: {},
     prompt_version: null,
     tool_version: "e2e",
+    spec_coverage: {
+      operations: { covered: 1, total: 2, uncovered: ["GET /owners"] },
+      responses: { covered: 1, total: 2, uncovered: ["GET /owners/{id} -> 404"] },
+      parameters: { covered: 0, total: 0 },
+      body_fields: { covered: 0, total: 0 },
+      security: { covered: 0, total: 0 },
+    },
     results: [
       {
         ...base,
@@ -77,6 +84,7 @@ test("home to a test in three clicks, and the copy buttons work", async ({ page,
   await page.getByRole("row", { name: new RegExp(RUN_ID) }).getByRole("link").click();
   await expect(page.getByRole("heading", { name: /Schema mismatches/ })).toBeVisible();
   await expect(page.getByRole("link", { name: FAILING_TEST })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Spec coverage" })).toContainText("1 of 2");
 
   // The same page switches to everything, with no new page load.
   await page.getByRole("button", { name: /^All results/ }).click();

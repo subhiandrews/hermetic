@@ -6,6 +6,7 @@ import re
 from collections.abc import Sequence
 from typing import Protocol
 
+from hermetic.coverage.models import RunCoverage
 from hermetic.history.models import (
     Cause,
     FailedCurls,
@@ -94,4 +95,10 @@ class RunStore(Protocol):
     def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
         """Return the curl commands of the run's failed and errored tests that have one, of
         `cause` when given, capped (see FailedCurls). Raise RunNotFoundError."""
+        ...
+
+    def coverage(self, service: str, run_id: str) -> RunCoverage:
+        """Return what the run covered (a field is None when it recorded none of that kind),
+        or raise RunNotFoundError. A store need not load the run's results for this; the file
+        store reads the run whole, as it does for `results`."""
         ...

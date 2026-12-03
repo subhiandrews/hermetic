@@ -18,6 +18,7 @@ from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from hermetic.coverage.models import RunCoverage
 from hermetic.history import (
     Cause,
     Exchange,
@@ -63,6 +64,7 @@ _TAGS = [
     {"name": "runs", "description": "Runs of a service, and sending a run to the server."},
     {"name": "results", "description": "The results of one run and of one test."},
     {"name": "failures", "description": "Reproduction commands for a run's failed tests."},
+    {"name": "coverage", "description": "What a run covered, read without the whole run."},
 ]
 
 _logger = logging.getLogger("hermetic.web")
@@ -415,6 +417,21 @@ def create_app(
     ) -> FailedCurls:
         """The curl commands of the run's failed and errored tests, capped (see FailedCurls)."""
         return store.curls(service, run_id, cause)
+
+    @app.get(
+        "/api/services/{service}/runs/{run_id}/coverage",
+        tags=["coverage"],
+        summary="Get what a run covered",
+        operation_id="getRunCoverage",
+        responses=_NO_RUN,
+    )
+    def get_run_coverage(
+        service: Annotated[str, _SERVICE], run_id: Annotated[str, _RUN_ID]
+    ) -> RunCoverage:
+        """What the run exercised of the spec: operations, documented responses, parameters,
+        request body fields and security schemes, with the items it left uncovered. A field is
+        null when the run recorded none of that kind (an older run, or no spec was given)."""
+        return store.coverage(service, run_id)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz(response: Response) -> dict[str, str]:

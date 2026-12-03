@@ -9,6 +9,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from hermetic.coverage.models import RunCoverage
 from hermetic.history.models import (
     Cause,
     FailedCurls,
@@ -136,6 +137,9 @@ class HttpRunStore:
     def curls(self, service: str, run_id: str, cause: Cause | None = None) -> FailedCurls:
         params = {"cause": cause} if cause is not None else None
         return self._read(self._run_path(service, run_id) + "/curls", FailedCurls, params)
+
+    def coverage(self, service: str, run_id: str) -> RunCoverage:
+        return self._read(self._run_path(service, run_id) + "/coverage", RunCoverage)
 
     def list(self, service: str | None = None) -> Summaries:
         if service is not None and not is_valid_service(service):  # nothing can be filed there

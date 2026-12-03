@@ -17,6 +17,11 @@ export interface RunSummary {
   added: number;
   modified: number;
   dropped: number;
+  /** Share of the spec's operations the run sent a request to, 0 to 100; null or absent when
+   * the run has no spec coverage (older runs, no spec). */
+  operations_percent?: number | null;
+  /** The same for the spec's documented (operation, status) pairs. */
+  responses_percent?: number | null;
 }
 
 export interface ServiceSummary {
@@ -112,4 +117,30 @@ export interface TestResult {
   cause_operation?: string | null;
   cause_status?: number | null;
   cause_signature?: string | null;
+}
+
+/** One kind of thing the spec declares, and how much of it the run exercised. `covered` +
+ * `unknown` + the uncovered items (listed and omitted) make up `total`. */
+export interface CoverageAxis {
+  covered: number;
+  total: number;
+  unknown?: number;
+  uncovered?: string[];
+  uncovered_omitted?: number;
+}
+
+export interface SpecCoverage {
+  operations: CoverageAxis;
+  responses: CoverageAxis;
+  parameters: CoverageAxis;
+  parameters_by_location?: Record<string, CoverageAxis>;
+  body_fields: CoverageAxis;
+  security: CoverageAxis;
+  undocumented?: string[];
+  undocumented_omitted?: number;
+}
+
+/** What a run covered, one field per kind; a field is null when the run recorded none of it. */
+export interface RunCoverage {
+  spec: SpecCoverage | null;
 }
