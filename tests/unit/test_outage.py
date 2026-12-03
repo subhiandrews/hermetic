@@ -27,7 +27,6 @@ from hermetic.logs.attach import LogBudget
 from hermetic.net import origin_of
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import outages_heading, render_markdown
-from hermetic.web.app import STATIC_DIR
 from tests.factories import make_record
 
 runner = CliRunner()
@@ -470,15 +469,6 @@ def test_one_longer_outage_among_short_ones_keeps_the_stopped_heading() -> None:
     assert "## The service stopped answering" in render_markdown(gone)
 
 
-def test_the_page_tells_one_dropped_request_by_the_same_rule() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    assert "return outage.unanswered === 1 && Boolean(outage.answered_again_at);" in script
-    assert '"A request got no answer" : "The service stopped answering"' in script
-    assert "so the service did not stay down." in script
-    assert "outage.failed_tests.length > 0 && !single" in script
-    assert 'el("h2", {}, outagesHeading(outages))' in script
-
-
 def test_html_tells_an_outage_escaped() -> None:
     page = render_html(record_with(an_outage()))
     assert "<h3>During test_api.py::crash</h3><p>Operation: op_crash</p>" in page
@@ -497,11 +487,3 @@ def test_a_record_from_before_outages_existed_still_reads_and_reports() -> None:
     assert record.outages == []
     assert "stopped answering" not in render_markdown(record)
     assert "stopped answering" not in render_html(record)
-
-
-def test_the_page_shows_outages_before_the_tabs_and_tolerates_a_record_without_them() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    assert "const outages = run.outages ?? [];" in script
-    assert script.index("outages.map(outageView)") < script.index("    tablist,\n    panel,")
-    assert "The service stopped answering" in script
-    assert "A request got no answer" in script

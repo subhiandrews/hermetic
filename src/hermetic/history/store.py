@@ -1,4 +1,4 @@
-"""The run-history interface the CLI and web UI depend on."""
+"""The run-history interface the CLI and the web API depend on."""
 
 from __future__ import annotations
 

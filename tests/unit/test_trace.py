@@ -19,7 +19,6 @@ from hermetic.logs.attach import LogBudget
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import render_markdown
 from hermetic.trace import mark_lines, new_trace_id, send_trace, traceparent
-from hermetic.web.app import STATIC_DIR
 from tests.factories import make_record
 
 TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-01$")
@@ -272,12 +271,3 @@ def test_a_record_from_before_traces_still_reads() -> None:
     assert read.trace_id is None
     assert read.logs[0].marks == []
     assert datetime.fromisoformat(str(read.started_at)).tzinfo == UTC
-
-
-def test_the_page_shows_trace_ids_and_marks_lines_as_text() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    assert "Trace id: ${result.trace_id}" in script
-    assert "Trace id: ${outage.trace_id}" in script
-    assert 'el("mark", {}, text)' in script
-    assert "const marks = excerpt.marks ?? [];" in script  # a server older than the page
-    assert "outage.logs.map((excerpt) => logsView(excerpt, outage.test_id))" in script

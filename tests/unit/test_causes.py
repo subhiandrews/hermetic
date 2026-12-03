@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import html
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +17,11 @@ from hermetic.execute.causes import (
     requires_carried_credential,
 )
 from hermetic.history import Exchange, FileRunStore, TestResult
-from hermetic.history.models import FIRST_CAUSE, LogExcerpt, NoResponse
+from hermetic.history.models import LogExcerpt, NoResponse
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.report.html_sink import render_html
-from hermetic.report.markdown import CAUSE_SHORT, CAUSE_TITLES, render_markdown
+from hermetic.report.markdown import CAUSE_SHORT, render_markdown
 from hermetic.runner import run_suite
-from hermetic.web.app import STATIC_DIR
 from tests.factories import make_record
 
 
@@ -393,19 +391,6 @@ def test_a_record_without_causes_reads_and_reports_as_before() -> None:
     assert "(failed)" in render_markdown(record)
 
 
-def test_the_page_uses_the_reports_words_and_inserts_them_as_text() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    for title in [*CAUSE_TITLES.values(), *CAUSE_SHORT.values()]:
-        assert f'"{title}"' in script
-    assert "const causes = run.cause_groups ?? [];" in script
-    assert script.index("causesView(causes, run.cause_groups_omitted ?? 0)") < script.index(
-        "outages.map(outageView)"
-    )
-    assert 'and ${counted(omitted, "more group")}' in script
-    assert 'group.signature ? `, logged as ${group.signature}` : ""' in script
-    assert "Likely cause: ${result.cause_detail}" in script
-
-
 def _suite(tmp_path: Path) -> Path:
     suite = tmp_path / "suite"
     suite.mkdir()
@@ -639,19 +624,6 @@ def test_a_record_with_a_security_finding_is_kept_and_read_back(tmp_path: Path) 
     assert again == record
     assert again.cause_groups[0].cause == "unprotected"
     assert json.loads(record.model_dump_json())["cause_groups"][0]["cause"] == "unprotected"
-
-
-def test_the_page_names_and_orders_causes_as_the_reports_do() -> None:
-    script = (STATIC_DIR / "app.js").read_text()
-    for table, words in (("CAUSE_TITLES", CAUSE_TITLES), ("CAUSE_SHORT", CAUSE_SHORT)):
-        block = re.search(rf"const {table} = \{{(.*?)\}};", script, re.S)
-        assert block is not None
-        assert dict(re.findall(r'(\w+): "([^"]*)"', block.group(1))) == words
-    assert f'const FIRST_CAUSE = "{FIRST_CAUSE}";' in script
-    assert "(b.cause === FIRST_CAUSE) - (a.cause === FIRST_CAUSE)" in script
-    assert '{ class: "security" }' in script
-    style = (STATIC_DIR / "style.css").read_text()
-    assert ".causes li.security" in style and ".badge.security" in style
 
 
 def _anonymous_suite(tmp_path: Path) -> Path:

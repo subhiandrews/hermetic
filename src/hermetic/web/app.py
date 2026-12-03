@@ -1,5 +1,5 @@
-"""The web UI and API: the run history as JSON under /api, a static page over it, and, when a
-token is configured, an endpoint that accepts runs from `hermetic run`."""
+"""The API behind the web UI: the run history as JSON under /api and, when a token is configured,
+an endpoint that accepts runs from `hermetic run`. The UI is the separate `frontend/` app."""
 
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
@@ -39,7 +38,6 @@ from hermetic.history import (
 from hermetic.history.models import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT
 from hermetic.net import LOOPBACK_NAMES
 
-STATIC_DIR = Path(__file__).parent / "static"
 LOOPBACK_HOSTS = tuple(f"[{n}]" if ":" in n else n for n in LOOPBACK_NAMES)  # as in a Host header
 WILDCARD = "*"
 DEFAULT_RUN_LIMIT = 200
@@ -48,7 +46,7 @@ MAX_INGEST_BYTES = 10 * 1024 * 1024  # a run with every exchange recorded is far
 
 _logger = logging.getLogger("hermetic.web")
 _SECURITY_HEADERS = {
-    # No inline script or style and nothing from another origin; the page cannot be framed.
+    # Nothing from another origin and no framing. The UI's own server sends its own policy.
     "Content-Security-Policy": (
         "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     ),
@@ -257,9 +255,4 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         return {"status": "ok"}
 
-    @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
-
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
