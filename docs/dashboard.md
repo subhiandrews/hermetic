@@ -153,6 +153,10 @@ cd frontend && npm ci && npm run dev    # the page, proxying /api to it
 
 `hermetic serve` alone has no page; the React app in `frontend/` is the page. For a production build, `npm run build` writes static files for any web server that proxies `/api/` and `/healthz` to the API; `frontend/nginx/` shows the headers it expects.
 
+## What the pages show about coverage
+
+A run recorded with a spec carries what it exercised of that spec. The run page has a "Spec coverage" panel above its results (operations, documented responses, parameters, body fields and security schemes, each as covered of total with a percent, and the items not covered under a collapsed "Not covered" line), and the service's history page shows the latest run's operations and responses percentages and one pair per run. A run without a spec, and runs recorded before coverage existed, show a dash and a note instead.
+
 ## Troubleshooting
 
 - **The page is empty.** No run has been recorded or imported yet. `curl http://localhost:8080/api/services` shows what the API holds.

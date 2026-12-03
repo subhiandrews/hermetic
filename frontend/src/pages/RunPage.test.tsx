@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ResultSummary, TestStatus } from "../api/types";
-import { curls, page, renderApp, result, run, stubApi } from "../test/helpers";
+import { coverage, curls, page, renderApp, result, run, stubApi } from "../test/helpers";
 
 const RUN = "20261202T094210Z-a3f9c1";
 const BASE = `/api/services/petclinic/runs/${RUN}`;
@@ -35,6 +35,7 @@ const rows = { failed: failedRows.filter((r) => r.status === "failed"), error: f
 function stubRun(extra: Record<string, (url: URL) => unknown> = {}) {
   return stubApi({
     "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
+    [`${BASE}/coverage`]: () => coverage(null),
     [`${BASE}/results`]: results(rows),
     [`${BASE}/curls`]: (url) =>
       url.searchParams.get("cause")
@@ -74,6 +75,7 @@ describe("Run", () => {
   it("renders a failure whose cause the UI does not list", async () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
+    [`${BASE}/coverage`]: () => coverage(null),
       [`${BASE}/results`]: results({
         failed: [result({ position: 0, test_id: "t::new", cause: "rate_limited" as never })],
         error: [],
@@ -173,6 +175,7 @@ describe("Run", () => {
   it("loads more results a page at a time", async () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
+    [`${BASE}/coverage`]: () => coverage(null),
       [`${BASE}/results`]: results(
         { failed: [], error: [], skipped: [], passed: Array.from({ length: 5 }, (_, i) => result({ position: i, test_id: `t::p${i}`, status: "passed", cause: null })) },
         2,
@@ -191,6 +194,7 @@ describe("Run", () => {
   it("marks failure groups as partial while more pages remain", async () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
+    [`${BASE}/coverage`]: () => coverage(null),
       [`${BASE}/results`]: results(rows, 2),
     });
     renderApp(`/services/petclinic/runs/${RUN}`);
@@ -207,6 +211,7 @@ describe("Run", () => {
   it("shows an error for a list that cannot load", async () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
+    [`${BASE}/coverage`]: () => coverage(null),
       [`${BASE}/results`]: (url) =>
         url.searchParams.get("limit") === "1" ? page([], COUNTS) : new Response("{}", { status: 500 }),
     });
@@ -217,6 +222,7 @@ describe("Run", () => {
   it("renders test ids and messages as text, never markup", async () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
+    [`${BASE}/coverage`]: () => coverage(null),
       [`${BASE}/results`]: () =>
         page([result({ test_id: "<script>alert(1)</script>", message: "<img src=x onerror=alert(1)>" })], { failed: 1 }),
     });

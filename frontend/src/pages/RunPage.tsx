@@ -4,6 +4,7 @@ import { useResultPages, useRunCounts, useRuns } from "../api/hooks";
 import type { Cause, ResultSummary, StatusCounts, TestStatus } from "../api/types";
 import { CauseTag, RUN_WORDS, StatePill, StatusDot } from "../components/Badges";
 import { CopyButton, type CopyPayload } from "../components/CopyButton";
+import { CoveragePanel } from "../components/CoveragePanel";
 import { ChevronRight } from "../components/Icons";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
 import { groupByCause, isKnownCause } from "../lib/causes";
@@ -241,6 +242,8 @@ export function RunPage() {
       {counts.isError ? (
         <ErrorNote error={counts.error} what="this run" onRetry={() => void counts.refetch()} />
       ) : null}
+
+      {counts.isSuccess ? <CoveragePanel service={service} runId={runId} /> : null}
 
       {counts.isSuccess ? (
         <>

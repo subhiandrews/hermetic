@@ -639,6 +639,33 @@ code {
   font-weight: 600;
 }
 
+/* Spec coverage panel */
+.cov {
+  padding: 20px;
+}
+.cov-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cov-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cov-uncovered ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+.cov-uncovered summary {
+  cursor: pointer;
+  color: var(--muted-2);
+}
+
 /* Run page */
 .tabs-row {
   display: flex;

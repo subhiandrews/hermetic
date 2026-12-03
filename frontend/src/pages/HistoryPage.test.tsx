@@ -44,7 +44,27 @@ describe("History", () => {
     renderApp("/services/petclinic");
     const link = await screen.findByRole("link", { name: "Open the latest run" });
     expect(link).toHaveAttribute("href", expect.stringContaining("?tab=all"));
-    expect(screen.getByText("–")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Latest pass rate" })).getByText("–")).toBeInTheDocument();
+  });
+
+  it("shows the coverage headlines of the latest run and of each run", async () => {
+    stubApi({
+      "/api/services/petclinic/runs$": () => [
+        run({ run_id: "new", operations_percent: 62.5, responses_percent: 100 }),
+        run({ run_id: "old", operations_percent: null, responses_percent: null }),
+        run({ run_id: "older" }),
+        run({ run_id: "bad", operations_percent: 240, responses_percent: Number.NaN }),
+      ],
+    });
+    renderApp("/services/petclinic");
+    const tile = await screen.findByRole("region", { name: "Latest spec coverage" });
+    expect(tile).toHaveTextContent("62.5%");
+    expect(tile).toHaveTextContent("100% of documented responses");
+    const rows = screen.getAllByRole("row").slice(1);
+    const cells = (row: HTMLElement) => within(row).getAllByRole("cell").map((cell) => cell.textContent);
+    expect(cells(rows[0] as HTMLElement).slice(-3, -1)).toEqual(["62.5%", "100%"]);
+    // no coverage, an older server's summary without the field, and a value out of range: dashes
+    for (const row of rows.slice(1)) expect(cells(row).slice(-3, -1)).toEqual(["–", "–"]);
   });
 
   it("says when a service has no runs or does not exist", async () => {

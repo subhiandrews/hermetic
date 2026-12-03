@@ -4,7 +4,7 @@ import type { RunSummary } from "../api/types";
 import { RUN_WORDS, SERVICE_WORDS, StatePill } from "../components/Badges";
 import { ChevronRight } from "../components/Icons";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
-import { formatWhen, isFailing, passRate, plural, total } from "../lib/format";
+import { formatWhen, headlinePercent, isFailing, passRate, plural, total } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
 import { versionLabel } from "./ServicesPage";
 
@@ -31,6 +31,8 @@ function RunRow({ run }: { run: RunSummary }) {
       <td className={`tabular ${run.failed > 0 ? "c-fail strong" : "muted-2"}`}>{run.failed}</td>
       <td className={`tabular ${run.errors > 0 ? "c-fail strong" : "muted-2"}`}>{run.errors}</td>
       <td className="tabular c-skip">{run.skipped}</td>
+      <td className="tabular muted-2">{headlinePercent(run.operations_percent)}</td>
+      <td className="tabular muted-2">{headlinePercent(run.responses_percent)}</td>
       <td className="action">
         {failing ? "View failures" : "View results"}
         <ChevronRight size={14} />
@@ -83,6 +85,13 @@ export function HistoryPage() {
               </span>
               <span className="muted small">Across the runs listed below</span>
             </section>
+            <section aria-label="Latest spec coverage" className="card tile">
+              <span className="tile-label">Spec coverage in latest run</span>
+              <span className="tile-value tabular">{headlinePercent(latest.operations_percent)}</span>
+              <span className="muted small">
+                of operations · {headlinePercent(latest.responses_percent)} of documented responses
+              </span>
+            </section>
             <Link
               to={runPath(latest, open > 0 ? "failed" : "all")}
               className={`card tile tile-link ${open > 0 ? "tile-fail" : ""}`}
@@ -109,6 +118,8 @@ export function HistoryPage() {
                     <th scope="col">Failed</th>
                     <th scope="col">Errors</th>
                     <th scope="col">Skipped</th>
+                    <th scope="col">Operations covered</th>
+                    <th scope="col">Responses covered</th>
                     <th scope="col">
                       <span className="sr-only">Open</span>
                     </th>
