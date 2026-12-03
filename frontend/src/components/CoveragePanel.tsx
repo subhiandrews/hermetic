@@ -65,6 +65,17 @@ function AxisLine({ row }: { row: AxisRow }) {
   );
 }
 
+function isAxis(value: unknown): boolean {
+  const axis = value as { covered?: unknown; total?: unknown } | null;
+  return typeof axis?.covered === "number" && typeof axis.total === "number";
+}
+
+/** Whether a reply has every axis the panel draws; anything else is shown as unreadable. */
+function readable(spec: SpecCoverage): boolean {
+  const axes = [spec.operations, spec.responses, spec.parameters, spec.body_fields, spec.security];
+  return axes.every(isAxis) && Object.values(spec.parameters_by_location ?? {}).every(isAxis);
+}
+
 /** What one run exercised of the spec. Informational: a failed read says so and never touches the
  * results below it. Every value is shown as text. */
 export function CoveragePanel({ service, runId }: { service: string; runId: string }) {
@@ -76,6 +87,9 @@ export function CoveragePanel({ service, runId }: { service: string; runId: stri
   const spec = coverage.data.spec;
   if (!spec) {
     return <p className="note">This run recorded no spec coverage (it ran without a spec, or before coverage was recorded).</p>;
+  }
+  if (!readable(spec)) {
+    return <p className="note">The coverage of this run could not be read.</p>;
   }
   return (
     <section aria-label="Spec coverage" className="card cov stack-10">

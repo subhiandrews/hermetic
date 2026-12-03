@@ -69,4 +69,11 @@ describe("the coverage panel of a run", () => {
     expect(screen.getByText("Parameters (<script>)")).toBeInTheDocument();
     expect(document.querySelector("img, script")).toBeNull();
   });
+
+  it("says so, and leaves the results usable, when the reply is missing an axis", async () => {
+    stub(() => ({ spec: {} }));
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    expect(await screen.findByText("The coverage of this run could not be read.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Spec coverage" })).toBeNull();
+  });
 });

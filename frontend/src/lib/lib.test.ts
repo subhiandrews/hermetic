@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { copyText } from "./clipboard";
-import { formatMs, formatStarted, formatWhen, passRate, timeAgo } from "./format";
+import { axisPercent, formatMs, formatStarted, formatWhen, passRate, timeAgo } from "./format";
 import { causeTag, causeWords, groupByCause } from "./causes";
 import { chooseTheme, currentTheme, savedTheme } from "./theme";
 import { result, run } from "../test/helpers";
@@ -103,6 +103,16 @@ describe("format", () => {
     expect(passRate(run({ passed: 0, failed: 0, errors: 0, skipped: 0 }))).toBeNull();
     expect(passRate(run({ passed: 29, failed: 71, errors: 0, skipped: 0 }))).toBe(29);
     expect(passRate(run({ passed: 57, failed: 43, errors: 0, skipped: 0 }))).toBe(57);
+  });
+});
+
+describe("axisPercent", () => {
+  it("rounds halves to even, as the server does, so both pages agree", () => {
+    expect(axisPercent({ covered: 1, total: 16 })).toBe("6.2"); // 6.25
+    expect(axisPercent({ covered: 3, total: 16 })).toBe("18.8"); // 18.75
+    expect(axisPercent({ covered: 1, total: 3 })).toBe("33.3");
+    expect(axisPercent({ covered: 2, total: 2 })).toBe("100");
+    expect(axisPercent({ covered: 0, total: 0 })).toBeNull();
   });
 });
 

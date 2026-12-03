@@ -87,7 +87,11 @@ export function plural(count: number, word: string): string {
 /** The covered share of an axis, one decimal ("62.5"); null when the spec declares none of it. */
 export function axisPercent(axis: { covered: number; total: number }): string | null {
   if (axis.total <= 0) return null;
-  const value = Math.round((1000 * axis.covered) / axis.total) / 10;
+  // Halves round to even, as the server's `percent()` does, so both pages show the same figure.
+  const scaled = (1000 * axis.covered) / axis.total;
+  const floor = Math.floor(scaled);
+  const rounded = scaled - floor === 0.5 ? floor + (floor % 2) : Math.round(scaled);
+  const value = rounded / 10;
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
