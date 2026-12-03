@@ -236,3 +236,13 @@ def test_a_body_nested_past_what_python_parses_is_not_called_invalid(tmp_path: P
     op = operation(tmp_path, declared(JSON))
     deep = "[" * 100_000 + "]" * 100_000
     assert body_violation(op, 404, JSON, deep) is None
+
+
+def test_an_integer_past_pythons_limit_is_valid_json_and_not_called_invalid(
+    tmp_path: Path,
+) -> None:
+    op = operation(tmp_path, declared(JSON))
+    assert body_violation(op, 404, JSON, '{"a": ' + "9" * 5000 + "}") is None
+    assert body_violation(op, 404, JSON, '{"a": ') == (
+        "the body is not JSON, though the spec declares only JSON for it"
+    )

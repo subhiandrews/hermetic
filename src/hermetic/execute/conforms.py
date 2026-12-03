@@ -15,7 +15,7 @@ beyond the depth and size bounds, say nothing. `additionalProperties` and `patte
 are not evaluated, so a property the schema does not list is never a violation.
 
 No value is ever put in the result: it holds the names of fields the schema lists, shown the way
-the response check shows them (`security.response._shown`), and fixed words.
+the response check shows them (`security.response.shown`), and fixed words.
 
 A recorded body is masked at capture: a field whose name looks like a credential holds
 `[REDACTED]` whatever it held, and a masked value may sit inside a string. So a value that is,
@@ -34,10 +34,10 @@ from hermetic.redact import NESTED_BODY, REDACTED
 from hermetic.security.response import (
     MAX_DEPTH,
     MAX_NODES,
-    _is_json,
-    _json_schemas,
-    _only_json,
-    _shown,
+    is_json,
+    json_schemas,
+    only_json,
+    shown,
 )
 
 _UNCLEAR = ("allOf", "oneOf", "anyOf", "not")
@@ -151,10 +151,10 @@ def _object(
         own = properties.get(name)
         if isinstance(own, dict) and own.get("writeOnly") is True:
             continue  # a writeOnly property is never in an answer
-        return f'"{_shown(path, name)}" is missing'
+        return f'"{shown(path, name)}" is missing'
     for name, own in properties.items():
         if name in value:
-            found = _walk(value[name], own, _shown(path, name), depth + 1, budget)
+            found = _walk(value[name], own, shown(path, name), depth + 1, budget)
             if found is not None:
                 return found
     return None
@@ -172,17 +172,19 @@ def body_violation(
     """
     if body is None or body == NESTED_BODY or _NOT_WHOLE.search(body):
         return None
-    schemas = _json_schemas(operation, status)
+    schemas = json_schemas(operation, status)
     if not schemas:
         return None
-    labelled = _is_json(content_type)
+    labelled = is_json(content_type)
     try:
         value = json.loads(body)
-    except RecursionError:
-        return None  # too deep for Python's parser: it may well be valid JSON
-    except ValueError:
-        if _only_json(operation, status):
+    except json.JSONDecodeError:
+        if only_json(operation, status):
             return "the body is not JSON, though the spec declares only JSON for it"
+        return None
+    except (ValueError, RecursionError):
+        # Python's own limits (an integer of over 4300 digits, nesting too deep): the body may
+        # well be valid JSON, so it is not called invalid.
         return None
     if not labelled and content_type.strip():
         return None  # JSON under another label: not read as the declared kind
