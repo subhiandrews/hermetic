@@ -176,7 +176,7 @@
         "type": "object"
       },
       "CodeCoverage": {
-        "description": "How much of the service's own code ran while the suite did, read from a report the\nservice wrote (see `coverage/sources.py`).\n\nIt shows that code ran, not that anything checked what it did. When the source failed,\n`error` says why and the counts are zero: the run is still recorded.",
+        "description": "How much of the service's own code ran while the suite did, read from a report the\nservice wrote (see `coverage/sources.py`).\n\nIt shows that code ran, not that anything checked what it did. When the source failed,\n`error` says why and the counts are zero, with no branches or files (`bounded` makes it so):\nthe run is still recorded.",
         "properties": {
           "branches_covered": {
             "anyOf": [
