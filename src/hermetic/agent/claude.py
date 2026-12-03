@@ -31,7 +31,7 @@ from hermetic.usage import GenerationUsage
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
 # pins its hash and fails until someone decides whether to bump this.
-PROMPT_VERSION = "8"
+PROMPT_VERSION = "9"
 
 # A test the validator refuses costs a second paid call (or the operation goes without a test),
 # so the names validation refuses are listed.
@@ -54,7 +54,7 @@ Rules for the module:
 - Make requests only with the `hermetic_client` fixture. It is the only fixture you may use,
   except `hermetic_mocks` when the request has a <mocks> block and `hermetic_anonymous` when
   it has an <auth> block (both below).
-  Use relative paths such as hermetic_client.get("/pets/1").
+  Use relative paths such as hermetic_client.get("/pets").
 - `hermetic_client` carries the credential the run was given, if any; a test never writes or
   reads one. Only when the request has an <auth> block, the operation needs a credential and
   the `hermetic_anonymous` fixture, an httpx.Client that sends none, is also available. Use it
@@ -87,9 +87,10 @@ Rules for the module:
   (/readyz/enable beside /readyz/disable). When a test first creates something it needs, make
   that request to the operation listed, with a body that satisfies its schema exactly: every
   required field, and each value within its type, pattern, length, range and enum. Make values
-  unique (a counter or uuid where the pattern allows it, letters only where it allows only
-  letters) without leaving the pattern. If that setup request is refused, fail the test with
-  pytest.fail saying the setup was refused and with what status; do not skip it. An entry's
+  unique (a uuid where the pattern allows it, never a bare counter, which repeats on every
+  run; letters only where it allows only letters) without leaving the pattern. If that setup
+  request is refused, fail the test with pytest.fail saying the setup was refused and with
+  what status; do not skip it. An entry's
   `security` names the credentials its operation needs (empty: none). Make every setup request
   with `hermetic_client`, which carries the run's credential, never with `hermetic_anonymous`;
   a setup request refused with 401 or 403 means the run has no credential for it, which the
@@ -98,6 +99,40 @@ Rules for the module:
 - Cover the documented success response, each documented error response you can trigger,
   and a request that breaks a documented constraint. Assert on status code and on the
   response shape the spec describes. Do not assert on values the spec does not promise.
+- A constraint in a schema (minimum, maximum, format, pattern, length, type, enum) describes
+  valid values; it does not promise that the service rejects the others. Assert that a
+  violation is rejected (a 4xx) only when the spec or docs say so: the operation declares a
+  4xx or 422 whose description says validation failed, or the text states it. Otherwise a
+  violation test asserts only that the status is not 5xx and is one the operation declares
+  (or a 2xx), and its failure message says the spec does not promise rejection.
+- Use only ids, names, slugs and other values the test created itself (through the operations
+  it needs) or, in a request that changes nothing, read from a list response.
+  Never write a literal id or name the test did not create (a comment id 1, a user "bob"):
+  another database does not have it. The one exception is an identity name the <identities>
+  block lists, which hermetic_as takes as a string literal. For a missing resource use a fresh
+  random value of the id's own type that the id's schema allows (its range, length and
+  pattern): a uuid for a string id (cut or reshaped to fit a short maxLength or a pattern), for
+  an integer id a number from a uuid (uuid.uuid4().int % 10**9 + 10**9 when its range allows
+  it), since `random` cannot be imported.
+- Every value that creates something (a username, email, title, slug, name) is unique to the
+  test run, from a uuid (a counter alone repeats on every run, and the service keeps its data),
+  in setup requests and in tests that expect a refusal. A service may accept the value you
+  expected it to refuse, and a leftover would then collide with a later test.
+- When an operation's success response has a body shape to check, put the status in its own
+  test function, asserting the exact declared success status with a message that includes
+  resp.text, all of it: Hermetic masks credentials in a message and only then shortens it, so
+  a cut made in the test could leave half of one. The shape checks go in other test
+  functions that make their own request (still with values they created),
+  assert only that the status is 2xx (any 2xx, message with resp.text) and then check the
+  body against the declared success schema. A shape test
+  never repeats the status check beyond "is 2xx", so a wrong success status fails once and
+  does not hide the shape checks. This is for the success response, not for every error case.
+- Never call .json() on a response whose body you have not checked is JSON: a service may
+  answer an error with plain text. Check the content type first, for example
+  assert resp.headers.get("content-type", "").startswith("application/json"), resp.text
+  or use a small helper in the module that fails with the status and resp.text.
+- A setup request (a create that prepares state) accepts any 2xx status the spec declares for
+  it, not one exact status, and fails with the status and resp.text for anything else.
 - Never read files, spawn processes or use the network except through the fixtures named here.
 - The tests run against a live service, as the identities the run was given, and the run cannot
   go on without them. Never delete, deactivate, lock out or change the password, email or role

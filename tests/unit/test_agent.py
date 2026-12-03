@@ -83,9 +83,39 @@ def test_the_system_prompt_keeps_the_service_up_and_failures_explained() -> None
     assert "{key!r} is {value!r}" in SYSTEM_PROMPT  # the f-string's braces survive
 
 
+def test_the_system_prompt_asks_for_tests_that_blame_the_service_only_when_it_is_at_fault() -> None:
+    # A schema constraint is an annotation: rejection is asserted only where it is promised.
+    assert "does not promise that the service rejects the others" in SYSTEM_PROMPT
+    assert "asserts only that the status is not 5xx" in SYSTEM_PROMPT
+    # Only values the test created, unique per run, so tests do not depend on or break each other.
+    assert "Never write a literal id or name the test did not" in SYSTEM_PROMPT
+    assert "in a request that changes nothing, read from a list response" in SYSTEM_PROMPT
+    assert "The one exception is an identity name the <identities>" in SYSTEM_PROMPT
+    assert "random value of the id's own type" in SYSTEM_PROMPT
+    # `random` is not an allowed import, so the prompt says how to get a number from uuid.
+    assert "uuid.uuid4().int" in SYSTEM_PROMPT and "`random` cannot be imported" in SYSTEM_PROMPT
+    assert "a counter alone repeats on every run" in SYSTEM_PROMPT
+    # The two rules about unique values agree (a counter alone never), and a missing id stays in
+    # the id's schema range.
+    assert "never a bare counter, which repeats on every" in SYSTEM_PROMPT
+    assert "that the id's schema allows (its range, length and" in SYSTEM_PROMPT
+    assert "unique to the\n  test run" in SYSTEM_PROMPT
+    assert "in tests that expect a refusal" in SYSTEM_PROMPT
+    # Status and shape fail separately; no bare .json() on an error; setup accepts any 2xx.
+    assert "put the status in its own\n  test function" in SYSTEM_PROMPT
+    assert "assert only that the status is 2xx (any 2xx" in SYSTEM_PROMPT
+    assert 'never repeats the status check beyond "is 2xx"' in SYSTEM_PROMPT
+    # The whole text goes in a message: Hermetic masks it and then shortens it, so a cut made in
+    # the test could leave half of a credential that no longer matches.
+    assert "resp.text, all of it: Hermetic masks credentials in a message" in SYSTEM_PROMPT
+    assert "resp.text[" not in SYSTEM_PROMPT
+    assert "Never call .json() on a response whose body you have not checked" in SYSTEM_PROMPT
+    assert "accepts any 2xx status the spec declares for\n  it" in SYSTEM_PROMPT
+
+
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("8", "1c5bfa7f853a"), (
+    assert (PROMPT_VERSION, digest) == ("9", "6d69d9431f94"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )
