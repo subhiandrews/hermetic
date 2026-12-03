@@ -139,7 +139,8 @@ and `tests/unit/test_code_coverage_in_a_run.py` show a fake source in place of a
 - **A source runs in the Hermetic process** with its permissions, and nothing bounds the time `begin` or
   `collect` takes. A source that calls a command or a network service should set a timeout and a size
   limit, or it delays the end of `hermetic run` or fills memory. The built-in readers refuse a file over
-  32 MiB, and refuse an XML report that declares a DOCTYPE or an entity; a source that parses XML itself
+  32 MiB, and refuse an XML report that declares an entity or a DOCTYPE with an internal subset (a bare DOCTYPE naming an
+  external DTD, as JaCoCo and Cobertura write, is read, and the DTD is never fetched); a source that parses XML itself
   should do the same, or use a parser that cannot expand entities.
 - **A whole-process total.** A report does not say which test ran a line, and it counts everything since
   the service started unless `begin` could reset it. The built-in readers cannot reset a file, so

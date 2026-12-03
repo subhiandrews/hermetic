@@ -3,8 +3,10 @@
 Nothing here knows a service or how its coverage is produced. The service (or its test harness)
 writes a standard report to a path Hermetic can read, and `--coverage lcov=PATH`,
 `cobertura=PATH` or `jacoco=PATH` reads it once the tests are over. Reports are untrusted input:
-their size is capped before they are parsed, and an XML report that declares a DOCTYPE or an
-entity is refused before any parser sees it.
+their size is capped before they are parsed, and an XML report that declares an entity, or a
+DOCTYPE with an internal subset, is refused before any parser sees it. The bare DOCTYPE with an
+external id that JaCoCo, Cobertura, coverage.py and c8 write is read: the parser never fetches the
+external DTD it names.
 """
 
 from __future__ import annotations
@@ -19,7 +21,13 @@ from hermetic.coverage.models import CodeCoverage, FileCoverage
 from hermetic.coverage.sources import CoverageSourceError, CoverageSourceFactory
 
 MAX_REPORT_BYTES = 32 * 1024 * 1024  # a report larger than this is refused unread
-_DECLARATION = re.compile(r"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
+_ENTITY = re.compile(r"<!\s*ENTITY", re.IGNORECASE)
+_DOCTYPE = re.compile(r"<!\s*DOCTYPE", re.IGNORECASE)
+_LITERAL = r"""(?:"[^"]*"|'[^']*')"""
+# A DOCTYPE that names its DTD and declares nothing itself (no `[ ... ]` internal subset).
+_BARE_DOCTYPE = re.compile(
+    rf"<!DOCTYPE\s+[\w:.-]+(?:\s+(?:SYSTEM\s+{_LITERAL}|PUBLIC\s+{_LITERAL}\s+{_LITERAL}))?\s*>"
+)
 _CONDITION = re.compile(r"\((\d+)/(\d+)\)\s*$")
 
 
@@ -178,18 +186,25 @@ class LcovReport(ReportFile):
 
 
 def _xml(data: bytes, tool: str) -> ET.Element:
-    """The root of an XML report, which may not declare a DOCTYPE or an entity.
+    """The root of an XML report, which may not declare an entity or a DOCTYPE with an internal
+    subset.
 
     Those are what make an XML bomb or an external read possible, and no coverage tool writes
-    them, so a report that has one is refused before it is parsed. The text is read as UTF-8
-    whatever the declaration says, so no other encoding can hide one.
+    them, so a report that has one is refused before it is parsed. A DOCTYPE that only names its
+    DTD (JaCoCo and Cobertura reports start with one) is read: expat does not fetch an external
+    DTD, so nothing it names is opened. The text is read as UTF-8 whatever the declaration says,
+    so no other encoding can hide a declaration from the check.
     """
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise CoverageSourceError(f"the {tool} report is not UTF-8 text") from None
-    if _DECLARATION.search(text):
-        raise CoverageSourceError(f"the {tool} report declares a DOCTYPE or an entity: refused")
+    if _ENTITY.search(text) or any(
+        not _BARE_DOCTYPE.match(text, found.start()) for found in _DOCTYPE.finditer(text)
+    ):
+        raise CoverageSourceError(
+            f"the {tool} report declares an entity or a DOCTYPE with an internal subset: refused"
+        )
     parser = ET.XMLParser(encoding="utf-8")
     try:
         parser.feed(text.encode("utf-8"))

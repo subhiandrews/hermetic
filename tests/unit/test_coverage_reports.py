@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from hermetic.coverage.reports import (
     JacocoReport,
     LcovReport,
     ReportFile,
+    _xml,
 )
 from hermetic.coverage.sources import CoverageSourceError
 
@@ -252,15 +254,58 @@ EXTERNAL = '<!DOCTYPE c [<!ENTITY x SYSTEM "file:///etc/passwd">]><coverage>&x;<
     [
         BILLION_LAUGHS,
         EXTERNAL,
-        "<!doctype coverage><coverage/>",
+        "<!doctype coverage><coverage/>",  # not the DOCTYPE any tool writes
+        "<!DOCTYPE coverage [ ]><coverage/>",
+        '<!DOCTYPE coverage SYSTEM "x.dtd" [<!ELEMENT coverage ANY>]><coverage/>',
+        "<!DOCTYPE coverage><coverage><!DOCTYPE b [ ]></coverage>",
         '<!ENTITY x "y"><coverage/>',
         "<coverage><!  DOCTYPE x></coverage>",
     ],
 )
-def test_xml_with_a_doctype_or_entity_is_refused_before_parsing(
+def test_xml_with_an_entity_or_internal_subset_is_refused_before_parsing(
     cls: type[ReportFile], tmp_path: Path, xml: str
 ) -> None:
-    refused(cls, tmp_path, xml, "declares a DOCTYPE or an entity")
+    refused(cls, tmp_path, xml, "declares an entity or a DOCTYPE with an internal subset")
+
+
+JACOCO_HEADER = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">'
+)
+COBERTURA_HEADER = (
+    '<?xml version="1.0" ?>\n'
+    '<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">\n'
+)
+
+
+def test_a_jacoco_report_with_its_real_doctype_is_read(tmp_path: Path) -> None:
+    code = read(JacocoReport, tmp_path, JACOCO_HEADER + JACOCO.split("?>", 1)[1])
+    assert (code.lines_covered, code.lines_total) == (6, 8)
+
+
+def test_a_cobertura_report_with_its_real_doctype_is_read(tmp_path: Path) -> None:
+    code = read(CoberturaReport, tmp_path, COBERTURA_HEADER + COBERTURA.split("?>", 1)[1])
+    assert (code.lines_covered, code.lines_total) == (2, 3)
+
+
+def test_a_local_dtd_a_doctype_names_is_never_read(tmp_path: Path) -> None:
+    # Were the DTD read, its default for `x` would show on the root.
+    dtd = tmp_path / "evil.dtd"
+    dtd.write_text('<!ELEMENT coverage ANY><!ATTLIST coverage x CDATA "from-the-dtd">')
+    text = f'<!DOCTYPE coverage SYSTEM "{dtd.as_uri()}"><coverage/>'
+    assert "x" not in _xml(text.encode(), "Cobertura").attrib
+
+
+def test_a_dtd_url_a_doctype_names_is_never_fetched() -> None:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.setblocking(False)
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}/x.dtd"
+        text = f'<!DOCTYPE coverage SYSTEM "{url}"><coverage/>'
+        assert _xml(text.encode(), "Cobertura").tag == "coverage"
+        with pytest.raises(BlockingIOError):
+            listener.accept()  # nobody connected
 
 
 @pytest.mark.parametrize("cls", [CoberturaReport, JacocoReport])
