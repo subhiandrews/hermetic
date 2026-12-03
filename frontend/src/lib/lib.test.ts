@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { copyText } from "./clipboard";
 import { formatMs, formatStarted, formatWhen, passRate, timeAgo } from "./format";
-import { groupByCause } from "./causes";
+import { causeTag, causeWords, groupByCause } from "./causes";
 import { chooseTheme, currentTheme, savedTheme } from "./theme";
 import { result, run } from "../test/helpers";
 
@@ -72,6 +72,32 @@ describe("format", () => {
     expect(formatMs(252_000)).toBe("4m 12s");
   });
 
+  it("rolls durations over at unit boundaries", () => {
+    expect(formatMs(0)).toBe("0 ms");
+    expect(formatMs(999)).toBe("999 ms");
+    expect(formatMs(999.4)).toBe("999 ms");
+    expect(formatMs(999.5)).toBe("1.0 s");
+    expect(formatMs(999.6)).toBe("1.0 s");
+    expect(formatMs(59_949)).toBe("59.9 s");
+    expect(formatMs(59_950)).toBe("1m 0s");
+    expect(formatMs(59_999)).toBe("1m 0s");
+    expect(formatMs(60_000)).toBe("1m 0s");
+    expect(formatMs(59_500)).toBe("59.5 s");
+    expect(formatMs(119_600)).toBe("2m 0s");
+    expect(formatMs(119_400)).toBe("1m 59s");
+    // There is no hour unit, so minutes keep counting.
+    expect(formatMs(3_599_600)).toBe("60m 0s");
+  });
+
+  it("never prints a unit at or past its limit", () => {
+    for (let ms = 0; ms < 200_000; ms += 7.3) {
+      const out = formatMs(ms);
+      expect(out, `${ms}`).not.toMatch(/(^|\s)1000 ms/);
+      expect(out, `${ms}`).not.toMatch(/(^|\s)60(\.0)? s/);
+      expect(out, `${ms}`).not.toMatch(/ 60s$/);
+    }
+  });
+
   it("rounds a pass rate down", () => {
     expect(passRate(run({ passed: 1999, failed: 1, errors: 0, skipped: 0 }))).toBe(99);
     expect(passRate(run({ passed: 0, failed: 0, errors: 0, skipped: 0 }))).toBeNull();
@@ -90,6 +116,35 @@ describe("groupByCause", () => {
       result({ test_id: "e", cause: "unprotected" }),
     ]);
     expect(groups.map((g) => g.cause)).toEqual(["unprotected", "service", "schema", null]);
+  });
+});
+
+describe("causeWords", () => {
+  it("keeps the words of a known cause", () => {
+    expect(causeWords("schema").title).toBe("Schema mismatches");
+    expect(causeWords(null).title).toBe("Other failures");
+  });
+
+  it("humanises a cause the UI does not list", () => {
+    expect(causeWords("rate_limited").title).toBe("Rate limited");
+    expect(causeWords("timeout-error").title).toBe("Timeout error");
+  });
+
+  it("is safe for empty, odd and prototype-named strings", () => {
+    expect(causeWords("").title).toBe("Other failures");
+    expect(causeWords("___").title).toBe("Other failures");
+    expect(causeWords("<img src=x onerror=alert(1)>").title).toBe("Img src x onerror alert 1");
+    expect(causeWords("constructor").title).toBe("Constructor");
+    expect(causeWords("__proto__").title).toBe("Proto");
+    expect(causeTag("constructor")).toBe("constructor");
+    expect(causeTag("")).toBe("other");
+    expect(causeTag("rate_limited")).toBe("rate limited");
+    expect(causeTag("schema")).toBe("schema");
+  });
+
+  it("groups an unlisted cause without throwing", () => {
+    const groups = groupByCause([result({ test_id: "a", cause: "brand_new" as never })]);
+    expect(groups[0]?.words.title).toBe("Brand new");
   });
 });
 

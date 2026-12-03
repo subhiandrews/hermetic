@@ -6,7 +6,7 @@ import { CauseTag, RUN_WORDS, StatePill, StatusDot } from "../components/Badges"
 import { CopyButton, type CopyPayload } from "../components/CopyButton";
 import { ChevronRight } from "../components/Icons";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
-import { groupByCause } from "../lib/causes";
+import { groupByCause, isKnownCause } from "../lib/causes";
 import { formatMs, formatWhen, plural } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
 import { versionLabel } from "./ServicesPage";
@@ -158,7 +158,7 @@ function FailedGroups({ service, runId }: { service: string; runId: string }) {
               </span>
             </h2>
             <span className="small muted">{group.words.description}</span>
-            {group.cause ? (
+            {group.cause && isKnownCause(group.cause) ? (
               <span className="push-right">
                 <CopyButton
                   variant="link"

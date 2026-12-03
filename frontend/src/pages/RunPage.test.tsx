@@ -71,6 +71,22 @@ describe("Run", () => {
     expect(screen.getByText(/petclinic v3.2.1/)).toBeInTheDocument();
   });
 
+  it("renders a failure whose cause the UI does not list", async () => {
+    stubApi({
+      "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
+      [`${BASE}/results`]: results({
+        failed: [result({ position: 0, test_id: "t::new", cause: "rate_limited" as never })],
+        error: [],
+        skipped: [],
+        passed: [],
+      }),
+    });
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    expect(await screen.findByRole("heading", { level: 2, name: /Rate limited/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "t::new" })).toBeInTheDocument();
+    expect(screen.getByText("rate limited", { selector: ".tag" })).toBeInTheDocument();
+  });
+
   it("switches tabs on the same page", async () => {
     stubRun();
     renderApp(`/services/petclinic/runs/${RUN}`);
