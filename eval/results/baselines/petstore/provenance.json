@@ -11,7 +11,7 @@
   },
   "spec_hash": "283ba7bad320cf4e98519ed7fe416592c86cb75d172a5fd2b4c4173fbdcf7ca1",
   "evaluated_with": {
-    "hermetic": "main at 972463f (eval PR #133)",
+    "hermetic": "eval/mutation as of PR #133 before its review fixes (branch commit 2fc3577); not re-run on 972463f. The markdown's 'Baseline failures' line was rendered by that earlier code (not de-duplicated or sorted as the merged run.py does), so a re-run on main may list it differently; the verdict counts are unaffected in kind but a fresh run on main is the stricter reference.",
     "seed": 2,
     "mutants": 60,
     "per_operation": 8,
@@ -30,6 +30,7 @@
     "One service, one suite generation, one seed: a pointer, not a measurement; compare k=3 generations as mean and range.",
     "remove_auth_check never fired: this Petstore never answers 401/403, so auth recall is not measured here.",
     "Survivors can be equivalent mutants; a test that never reaches an operation cannot kill its mutants.",
-    "The latest petstore history run (20261202T155616Z-fc7e95) re-ran this suite without generating; its record has no prompt version."
+    "The latest petstore history run (20261202T155616Z-fc7e95) re-ran this suite without generating; its record has no prompt version.",
+    "Produced before PR #133's review fixes (killed requires the mutant to have fired and no proxy errors; control proxy errors are a problem). Re-run on main to get a baseline made by the merged code."
   ]
 }
