@@ -1,0 +1,451 @@
+"""The service canary: a safe read sent after every test, to name the first test that broke it.
+
+A generated test can leave the service in a state where it still answers, but wrongly (one
+`POST /user` with an empty body made every later request answer 500). The damage then shows up
+as failures of the tests that follow, never of the test that caused it. The canary is a cheap
+health check that code, not the generator, decides on: one `GET` of the spec that needs no body
+and no parameter value that the spec does not give, sent once before the first test and again
+after each test. The first test after which it stops answering a documented 2xx is named.
+
+What this cannot tell: a canary that answers does not prove the other operations do, and a
+break after a test may have a cause that is not the test (a crash, a timer). It is a finding
+about the order of events, not a verdict, and it changes no test's status.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal, NamedTuple
+from urllib.parse import quote
+
+import httpx
+
+from hermetic.execute.auth import NO_PROXY, Auth, AuthError
+from hermetic.history.models import (
+    MAX_CANARY_BREAKS,
+    MAX_CANARY_TEXT,
+    CanaryBreak,
+    CanaryReport,
+)
+from hermetic.ingest import ServiceModel
+from hermetic.ingest.models import Operation, Parameter
+from hermetic.net import is_header_token, origin_of
+from hermetic.provision.stubs import sample
+from hermetic.text import printable
+
+_logger = logging.getLogger(__name__)
+
+CANARY_TIMEOUT = 5.0  # seconds a probe waits: a hung service must not add 30 s to every test
+MAX_PROBES = 10_000  # requests the canary sends in one run
+SLOW_AFTER = 3  # no answers in a row after which the canary is sent only now and then
+SLOW_EVERY = 10  # ... that is, after every tenth test
+MAX_VALUE_CHARS = 200  # the longest example or default a canary request carries
+
+# What a canary request may be made of: plain segments, and nothing that could move the path.
+_SAFE_PATH = re.compile(r"/(?:[A-Za-z0-9._~%-]+/?)*")
+_TEMPLATE = re.compile(r"\{([^{}/]+)\}")
+# Headers a spec may declare as parameters that the transport or the credential owns.
+_RESERVED_HEADERS = frozenset(
+    {"authorization", "cookie", "host", "content-length", "content-type", "accept-encoding"}
+)
+
+NoAnswer = Literal["timeout", "unreachable", "dropped", "login", "other"]
+
+
+class Answer(NamedTuple):
+    """What one canary request got: a status, or the reason there was none."""
+
+    status: int | None
+    failure: NoAnswer | None = None
+
+
+@dataclass(frozen=True)
+class CanaryOperation:
+    """The operation chosen as the canary, with the request that is sent to it."""
+
+    method: str
+    template: str  # the spec's path, `/pets/{id}`
+    path: str  # the request's path, parameters filled in
+    query: dict[str, str]
+    headers: dict[str, str]
+    statuses: frozenset[int]  # the 2xx codes the spec declares for it
+    any_2xx: bool  # it declares `2XX`
+    needs_credential: bool
+
+    @property
+    def name(self) -> str:
+        return f"{self.method} {self.template}"
+
+    def accepts(self, status: int | None) -> bool:
+        """Whether `status` is a documented 2xx answer."""
+        if status is None or not 200 <= status < 300:
+            return False
+        return self.any_2xx or status in self.statuses
+
+
+def has_default_credential(auth: Auth | None) -> bool:
+    """Whether the run's default identity sends a credential (what `hermetic_client` carries)."""
+    return auth is not None and bool(auth.headers or auth.params or auth.login)
+
+
+def choose_canary(model: ServiceModel, *, has_credential: bool) -> CanaryOperation | str:
+    """The canary operation for `model`, or the reason there is none.
+
+    The first operation in spec order that is a `GET` with no request body, no parameter that
+    needs a value the spec does not give (a required one must have an `example`, a `default`, a
+    `const` or an `enum`), and a documented 2xx answer. One that needs no credential comes before
+    any that does; one that does is used only when the run has a default credential to send.
+    A pure function of the spec.
+    """
+    candidates = [c for c in map(_candidate, model.operations) if c is not None]
+    if not candidates:
+        return (
+            "the spec has no GET operation without a request body that documents a 2xx answer "
+            "and needs no parameter value the spec does not give"
+        )
+    for candidate in candidates:
+        if not candidate.needs_credential:
+            return candidate
+    if has_credential:
+        return candidates[0]
+    return "every safe read in the spec needs a credential and the run has none"
+
+
+def _candidate(operation: Operation) -> CanaryOperation | None:
+    if operation.method.upper() != "GET" or operation.request_body is not None:
+        return None
+    if operation.deprecated:
+        return None
+    statuses: set[int] = set()
+    any_2xx = False
+    for response in operation.responses:
+        code = response.status.upper()
+        if code == "2XX":
+            any_2xx = True
+        elif code.isascii() and code.isdigit() and len(code) == 3 and code.startswith("2"):
+            statuses.add(int(code))
+    if not statuses and not any_2xx:
+        return None
+    by_location: dict[str, dict[str, str]] = {"path": {}, "query": {}, "header": {}}
+    for parameter in operation.parameters:
+        if not parameter.required and parameter.location != "path":
+            continue  # optional: left out, so the service's own default applies
+        if parameter.location == "cookie":
+            return None  # a cookie is state: the canary never sends one
+        text = _value(parameter)
+        if text is None:
+            return None
+        by_location[parameter.location][parameter.name] = text
+    path = _fill(operation.path, by_location["path"])
+    if path is None:
+        return None
+    query, headers = by_location["query"], by_location["header"]
+    if any(not is_header_token(name) or name.lower() in _RESERVED_HEADERS for name in headers):
+        return None
+    return CanaryOperation(
+        method="GET",
+        template=printable(operation.path)[:MAX_CANARY_TEXT],
+        path=path,
+        query=query,
+        headers=headers,
+        statuses=frozenset(statuses),
+        any_2xx=any_2xx,
+        needs_credential=bool(operation.required_security()),
+    )
+
+
+def _value(parameter: Parameter) -> str | None:
+    """The value the spec gives a parameter, as the text a request carries; None if it gives none.
+
+    Only what the spec states counts (see `sample`, which would invent one from the type): an
+    invented id would answer 404 and the canary would look broken before the first test.
+    """
+    schema = parameter.json_schema
+    if not isinstance(schema, dict) or not _stated(schema):
+        return None
+    value = sample(schema)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value) if value == value and abs(value) != float("inf") else None
+    if isinstance(value, str) and value and len(value) <= MAX_VALUE_CHARS and value.isprintable():
+        return value
+    return None  # none, empty, an array or object, or text a request line could not carry
+
+
+def _stated(schema: dict[str, Any]) -> bool:
+    if any(key in schema for key in ("example", "default", "const")):
+        return True
+    return any(isinstance(schema.get(key), list) and schema[key] for key in ("examples", "enum"))
+
+
+def _fill(template: str, values: dict[str, str]) -> str | None:
+    """The path with each `{name}` replaced by its value, or None when one has none or the
+    result is not made of plain segments."""
+    missing = False
+
+    def put(match: re.Match[str]) -> str:
+        nonlocal missing
+        value = values.get(match.group(1))
+        if value is None:
+            missing = True
+            return ""
+        return quote(value, safe="")
+
+    path = _TEMPLATE.sub(put, template)
+    if missing or not _SAFE_PATH.fullmatch(path) or ".." in path.split("/"):
+        return None
+    return path
+
+
+def no_answer_kind(error: Exception) -> NoAnswer:
+    """Why a request got no answer, in the words the exchanges of a test use."""
+    if isinstance(error, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(error, httpx.ConnectError):
+        return "unreachable"
+    if isinstance(error, httpx.RemoteProtocolError | httpx.NetworkError):
+        return "dropped"
+    return "other"
+
+
+class CanaryProbe:
+    """Sends the canary request. It never raises: a fault is an `Answer` with no status.
+
+    Each request has its own client, so a token a login has just replaced is the one it carries,
+    and whether a proxy may see the credential is decided as the test clients decide it. The
+    credential, the redirect rule and the origin check are those of `hermetic_client`: only the
+    target is ever called, and a redirect is not followed. Nothing is recorded as an exchange,
+    and the body of the answer is never read.
+    """
+
+    def __init__(
+        self,
+        operation: CanaryOperation,
+        target: str,
+        auth: Auth,
+        *,
+        no_proxy: Callable[[], bool],
+        timeout: float = CANARY_TIMEOUT,
+    ) -> None:
+        self._operation = operation
+        self._target = target
+        self._auth = auth
+        self._no_proxy = no_proxy
+        self._timeout = timeout
+        self._allowed = origin_of(target)
+        self._faulted = False
+
+    def _guard(self, request: httpx.Request) -> None:
+        if origin_of(str(request.url)) != self._allowed:
+            raise httpx.UnsupportedProtocol("not the target")
+
+    def __call__(self) -> Answer:
+        try:
+            self._auth.ensure()  # a token about to expire is replaced, as before a test
+            return Answer(self._send())
+        except AuthError:
+            return Answer(None, "login")
+        except httpx.TransportError as error:
+            return Answer(None, no_answer_kind(error))
+        except Exception as error:  # informational: nothing here may lose the run
+            if not self._faulted:  # once: a fault that repeats would flood the log
+                self._faulted = True
+                _logger.warning("service canary request failed: %s", type(error).__name__)
+            return Answer(None, "other")
+
+    def _send(self) -> int:
+        operation = self._operation
+        headers = httpx.Headers(operation.headers)
+        headers.update({"Accept-Encoding": "identity", **self._auth.request_headers()})
+        with (
+            httpx.Client(
+                base_url=self._target,
+                timeout=self._timeout,
+                follow_redirects=False,
+                mounts=NO_PROXY if self._no_proxy() else None,
+                event_hooks={"request": [self._guard]},
+            ) as client,
+            client.stream(
+                "GET",
+                operation.path,
+                params={**operation.query, **self._auth.params},
+                headers=headers,
+            ) as response,
+        ):
+            return int(response.status_code)  # the body is never read
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _same(text: str) -> str:
+    return text
+
+
+def _clean(text: str, mask: Callable[[str], str] = _same) -> str:
+    """Recorded text: masked with what the run knows now, made printable, and cut."""
+    return printable(mask(text))[:MAX_CANARY_TEXT]
+
+
+class CanaryWatch:
+    """The canary's state: healthy, then broken by one test, then perhaps healthy again.
+
+    Before the first test the canary must answer a documented 2xx, or it is `unavailable` for
+    the run (a service that was not healthy to begin with proves nothing). After that, the
+    transition from healthy to failing is recorded once, naming the test that had just run.
+    While it keeps failing, later tests are counted and not blamed; when it answers again that
+    is recorded and the next break is a new one. The probes are bounded: at most `MAX_PROBES`,
+    and after `SLOW_AFTER` unanswered probes in a row only every `SLOW_EVERY`th test is probed,
+    so a hung service does not add a timeout to every test.
+    """
+
+    def __init__(
+        self,
+        operation: CanaryOperation,
+        probe: Callable[[], Answer],
+        *,
+        clock: Callable[[], str] = _now,
+    ) -> None:
+        self._operation = operation
+        self._probe = probe
+        self._clock = clock
+        self._available = False
+        self._reason: str | None = None
+        self._note: str | None = None
+        self._broken = False
+        self._last_healthy: int | None = None
+        self._probes = 0
+        self._silent = 0  # unanswered probes in a row
+        self._waited = 0  # tests since the last probe, while probes are spaced out
+        self._breaks: list[CanaryBreak] = []
+        self._open: int | None = None  # the recorded break the canary is still failing after
+        self._omitted = 0
+        self._after = 0
+        self._stopped = False
+
+    def _ask(self) -> tuple[Answer, bool]:
+        self._probes += 1
+        answer = self._probe()
+        return answer, self._operation.accepts(answer.status)
+
+    def start(self) -> None:
+        """Send the canary before the first test."""
+        answer, healthy = self._ask()
+        if healthy:
+            self._available = True
+            self._last_healthy = answer.status
+        else:
+            self._reason = (
+                "the service did not pass its own canary before the first test "
+                f"({self._operation.name}: {_describe(answer)})"
+            )
+
+    def after_test(self, test_id: str) -> None:
+        """Send the canary after `test_id`, which has just ended, and note what changed."""
+        if not self._available or self._stopped:
+            return
+        if self._broken:
+            self._after += 1
+            if self._open is not None:
+                self._set(self._open, tests_after=self._breaks[self._open].tests_after + 1)
+            if self._silent >= SLOW_AFTER:
+                self._waited += 1
+                if self._waited < SLOW_EVERY:
+                    return
+                self._waited = 0
+        if self._probes >= MAX_PROBES:
+            self._stopped = True
+            self._note = f"the canary was not sent again after {MAX_PROBES} requests"
+            return
+        answer, healthy = self._ask()
+        self._silent = 0 if answer.status is not None else self._silent + 1
+        if healthy and self._broken:
+            self._broken = False
+            self._silent = 0
+            self._waited = 0
+            if self._open is not None:
+                self._set(self._open, recovered_after=test_id)
+                self._open = None
+        elif healthy:
+            self._last_healthy = answer.status
+        elif not self._broken:
+            self._break(test_id, answer)
+
+    def _break(self, test_id: str, answer: Answer) -> None:
+        self._broken = True
+        if len(self._breaks) >= MAX_CANARY_BREAKS:
+            self._omitted += 1
+            self._open = None
+            return
+        self._open = len(self._breaks)
+        self._breaks.append(
+            CanaryBreak(
+                test_id=test_id,
+                before=self._last_healthy,
+                after=answer.status,
+                detail=_describe(answer),
+                at=self._clock(),
+            )
+        )
+
+    def _set(self, index: int, **changes: Any) -> None:
+        self._breaks[index] = self._breaks[index].model_copy(update=changes)
+
+    def note(self, text: str) -> None:
+        """Say something about the canary's own working, for the record."""
+        self._note = text
+
+    def report(self, mask: Callable[[str], str] = _same) -> CanaryReport:
+        """The record. `mask` hides what the run knows to be secret at the time it is called."""
+        name = _clean(self._operation.name, mask)
+        if not self._available:
+            return CanaryReport(
+                operation=name,
+                state="unavailable",
+                reason=_clean(self._reason or "the canary did not run", mask),
+                probes=self._probes,
+            )
+        return CanaryReport(
+            operation=name,
+            state="watched",
+            probes=self._probes,
+            breaks=[
+                b.model_copy(
+                    update={
+                        "test_id": _clean(b.test_id),
+                        "detail": _clean(b.detail, mask),
+                        "recovered_after": None
+                        if b.recovered_after is None
+                        else _clean(b.recovered_after),
+                    }
+                )
+                for b in self._breaks
+            ],
+            breaks_omitted=self._omitted,
+            tests_after_break=self._after,
+            note=None if self._note is None else _clean(self._note, mask),
+        )
+
+
+def _describe(answer: Answer) -> str:
+    """One short line on an answer that was not a documented 2xx."""
+    if answer.status is None:
+        return f"no answer: {answer.failure or 'other'}"
+    if answer.status >= 500:
+        return f"answered {answer.status}"
+    return f"answered {answer.status}, not a documented 2xx"
+
+
+def unavailable(reason: str, operation: str | None = None) -> CanaryReport:
+    """A report for a canary that was not run, and why."""
+    return CanaryReport(
+        operation=operation, state="unavailable", reason=printable(reason)[:MAX_CANARY_TEXT]
+    )

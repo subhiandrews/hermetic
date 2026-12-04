@@ -892,6 +892,17 @@ def run(
             "with no credential or a junk one). --no-security turns off both.",
         ),
     ] = True,
+    canary: Annotated[
+        bool,
+        typer.Option(
+            "--canary/--no-canary",
+            help="With --spec: send one safe GET of the spec (no body, no parameter value the "
+            "spec does not give) before the first test and after every test, with the run's "
+            "credential, and record the first test after which the service stops answering "
+            "it. It adds one request per test and changes no result. --no-canary turns it off, "
+            "for a service where even a read per test is too much, or a rate limit counts it.",
+        ),
+    ] = True,
     config: ConfigOption = None,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
@@ -1008,6 +1019,7 @@ def run(
             check_responses=security,
             logs=log_sources,
             coverage=coverage_source,
+            canary=canary,
         )
     except (
         IngestError,

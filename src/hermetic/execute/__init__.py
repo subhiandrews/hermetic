@@ -11,10 +11,11 @@ from urllib.parse import urlsplit
 import pytest
 
 from hermetic.execute.auth import Auth
+from hermetic.execute.canary import CanaryOperation
 from hermetic.execute.mocks import MockError, check_mock, reset_all
 from hermetic.execute.outage import attach_outage_logs, find_outages
 from hermetic.execute.plugin import HermeticPlugin, OriginError
-from hermetic.history.models import Outage, TestResult
+from hermetic.history.models import CanaryReport, Outage, TestResult
 from hermetic.logs import LogSource, attach_logs
 from hermetic.logs.attach import LogBudget
 from hermetic.redact import redact_url
@@ -37,6 +38,8 @@ def execute_suite(
     responses: ResponseCheck | None = None,
     logs: Mapping[str, LogSource] | None = None,
     outages: list[Outage] | None = None,
+    canary: CanaryOperation | None = None,
+    canary_reports: list[CanaryReport] | None = None,
 ) -> list[TestResult]:
     """Run the pytest suite at `suite` against `target` and return one result per test.
 
@@ -49,9 +52,12 @@ def execute_suite(
     a failed or errored test carries what each source printed while it ran; a source that cannot
     be read is noted on the test and never fails the run. A list given as `outages` is filled
     with the times the target stopped answering during the run, each with the request it began
-    with and, with `logs`, what was printed around it. Failing tests are results, not errors;
-    ExecuteError means the run itself broke (bad path, no tests, internal pytest error, a mock
-    name or URL that is unusable).
+    with and, with `logs`, what was printed around it. With a `canary` (see `canary.py`), that
+    safe read is sent before the first test and after each one, outside the tests' own
+    exchanges, and a list given as `canary_reports` gets its report; the test after which the
+    service stopped answering it carries a warning, and no test's status changes. Failing tests
+    are results, not errors; ExecuteError means the run itself broke (bad path, no tests,
+    internal pytest error, a mock name or URL that is unusable).
     """
     check_target(target)
     for name, url in (mocks or {}).items():
@@ -65,7 +71,9 @@ def execute_suite(
         reset_all(mocks or {}, timeout=timeout)
     except MockError as exc:
         raise ExecuteError(str(exc)) from exc
-    plugin = HermeticPlugin(target, timeout=timeout, mocks=mocks, auth=auth, responses=responses)
+    plugin = HermeticPlugin(
+        target, timeout=timeout, mocks=mocks, auth=auth, responses=responses, canary=canary
+    )
     root = suite if suite.is_dir() else suite.parent
     args = [
         str(suite),
@@ -89,6 +97,9 @@ def execute_suite(
         raise ExecuteError(f"no tests found in {suite}")
     if code in (pytest.ExitCode.INTERNAL_ERROR, pytest.ExitCode.USAGE_ERROR):
         raise ExecuteError(f"pytest could not run the suite (exit code {int(code)})")
+    report = plugin.finish_canary()  # before the results are read: it warns on the culprit's
+    if report is not None and canary_reports is not None:
+        canary_reports.append(report)
     results = [*plugin.results, *plugin.check_results()]
     # After the tests: output the service flushed late has arrived, and every credential a
     # test learned is known, so it is masked in a log line too.

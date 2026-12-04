@@ -14,6 +14,12 @@ from hermetic.coverage.sources import CoverageSource, bounded, failed
 from hermetic.coverage.spec import spec_coverage
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth
+from hermetic.execute.canary import (
+    CanaryOperation,
+    choose_canary,
+    has_default_credential,
+    unavailable,
+)
 from hermetic.execute.causes import group_causes, label_causes
 from hermetic.history import (
     GenerationUsage,
@@ -23,7 +29,7 @@ from hermetic.history import (
     SuiteChange,
     TestResult,
 )
-from hermetic.history.models import Outage
+from hermetic.history.models import CanaryReport, Outage
 from hermetic.ingest import ServiceModel
 from hermetic.logs import LogSource
 from hermetic.redact import mask_prose, redact_url, url_secrets
@@ -48,6 +54,25 @@ def _coverage_or_none(
     except Exception:  # informational: the run is still recorded
         _logger.warning("spec coverage could not be worked out", exc_info=True)
         return None
+
+
+def _canary_choice(
+    model: ServiceModel | None, auth: Auth | None
+) -> tuple[CanaryOperation | None, CanaryReport | None]:
+    """The canary operation to send, or the report that says there is none and why.
+
+    The canary is informational: a fault choosing it is logged and recorded as the reason.
+    """
+    if model is None:
+        return None, unavailable("there is no --spec to choose a canary operation from")
+    try:
+        chosen = choose_canary(model, has_credential=has_default_credential(auth))
+    except Exception:  # informational: the run goes on without it
+        _logger.warning("the service canary could not be chosen", exc_info=True)
+        return None, unavailable("choosing the canary operation failed")
+    if isinstance(chosen, str):
+        return None, unavailable(chosen)
+    return chosen, None
 
 
 class _CodeCoverage:
@@ -103,6 +128,7 @@ def run_suite(
     check_responses: bool = True,
     logs: Mapping[str, LogSource] | None = None,
     coverage: tuple[str, CoverageSource] | None = None,
+    canary: bool = True,
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
 
@@ -111,6 +137,10 @@ def run_suite(
     the record groups them. With `coverage` (a label and a source), the source is told when the
     tests begin and asked for the service's code coverage when they end; whatever it does, the run
     is recorded, with the reason when it failed.
+
+    With `canary` (the default), one safe read of the spec is sent after every test and the run
+    records the first test after which the service stopped answering it (`execute/canary.py`);
+    it needs a `model`, and without a read to use the record says so. It changes no result.
 
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
@@ -128,6 +158,8 @@ def run_suite(
 
         code = _CodeCoverage(coverage[0], coverage[1], secrets)
         code_failed = code.begin()
+    canary_op, canary_report = _canary_choice(model, auth) if canary else (None, None)
+    canary_reports: list[CanaryReport] = []
     results = execute_suite(
         suite,
         target,
@@ -137,6 +169,8 @@ def run_suite(
         responses=responses,
         logs=logs,
         outages=outages,
+        canary=canary_op,
+        canary_reports=canary_reports,
     )
     finished = datetime.now(UTC)
     code_coverage = code_failed or (code.collect() if code else None)
@@ -164,6 +198,7 @@ def run_suite(
         cause_groups_omitted=cause_groups_omitted,
         spec_coverage=_coverage_or_none(model, results, target) if model else None,
         code_coverage=code_coverage,
+        canary=canary_report or (canary_reports[0] if canary_reports else None),
     )
     try:
         store.save(record)
