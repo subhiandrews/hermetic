@@ -914,16 +914,19 @@ def run(
         ),
     ] = True,
     fail_on_break: Annotated[
-        bool,
+        bool | None,
         typer.Option(
             "--fail-on-break/--no-fail-on-break",
-            help="Needs the canary. Exit 1 when a canary recorded a break, that is, the service "
+            help="On by default whenever the canary runs (it needs --spec and no --no-canary; "
+            "without them it is simply inactive, and only an explicit --fail-on-break is then "
+            "an error). Exit 1 when a canary recorded a break, that is, the service "
             "stopped answering after a test and still did not answer when sent once more, as "
             "tests do. The run is recorded and reported as usual, one line names the first test "
             "it followed, and no test's status changes (the test passed its own assertions). The "
-            "break is a finding about timing, not proof the test caused it. Off by default.",
+            "break is a finding about timing, not proof the test caused it. --no-fail-on-break "
+            "keeps the exit code to the tests' results alone.",
         ),
-    ] = False,
+    ] = None,
     config: ConfigOption = None,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
@@ -952,10 +955,10 @@ def run(
     if model_id is not None and not generate_first:
         typer.echo("error: --model needs --generate: it picks what writes the tests", err=True)
         raise typer.Exit(code=2)
-    if fail_on_break and not canary:
+    if fail_on_break is True and not canary:
         typer.echo("error: --fail-on-break needs the canary: drop --no-canary", err=True)
         raise typer.Exit(code=2)
-    if fail_on_break and spec is None:
+    if fail_on_break is True and spec is None:
         typer.echo("error: --fail-on-break needs --spec: the canary is chosen from it", err=True)
         raise typer.Exit(code=2)
     if seed_access_file and not (generate_first and identity):
@@ -1047,7 +1050,7 @@ def run(
             logs=log_sources,
             coverage=coverage_source,
             canary=canary,
-            fail_on_break=fail_on_break,
+            fail_on_break=fail_on_break is not False and canary and spec is not None,
         )
     except (
         IngestError,

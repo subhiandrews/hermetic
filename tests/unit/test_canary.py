@@ -494,7 +494,7 @@ def test_an_id_longer_than_the_text_limit_still_gets_its_warning(
         "def test_case(hermetic_client, v):\n"
         "    assert hermetic_client.post('/user', json={}).status_code == 201\n"
     )
-    result, store = run(tmp_path, service, suite)
+    result, store = run(tmp_path, service, suite, "--no-fail-on-break")
     assert result.exit_code == 0, result.output
     record = store.get("svc", store.list()[0].run_id)
     (found,) = strict(record).breaks
@@ -780,7 +780,7 @@ def test_a_run_names_the_test_after_which_the_service_stopped_answering(
     service: Service, tmp_path: Path
 ) -> None:
     suite = write_suite(tmp_path, HEALTHY, EMPTY_BODY, READ, ("test_zz", "assert True"))
-    result, store = run(tmp_path, service, suite)
+    result, store = run(tmp_path, service, suite, "--no-fail-on-break")
     assert result.exit_code == 0, result.output  # no status, cause or exit code is changed
     (summary,) = store.list()
     record = store.get("svc", summary.run_id)
@@ -803,7 +803,7 @@ def test_canary_requests_are_not_the_tests_exchanges_or_coverage(
     service: Service, tmp_path: Path
 ) -> None:
     suite = write_suite(tmp_path, HEALTHY, ("test_healthy_too", "assert True"))
-    result, store = run(tmp_path, service, suite)
+    result, store = run(tmp_path, service, suite, "--no-fail-on-break")
     assert result.exit_code == 0, result.output
     record = store.get("svc", store.list()[0].run_id)
     assert all(r.exchanges == [] for r in record.results)
@@ -1015,7 +1015,7 @@ def test_a_parametrized_test_is_named_as_its_result_names_it(
         app,
         [
             "run", str(suite), "--target", service.url, "--service", "svc", "--spec", str(model),
-            "--no-auth", "--history-dir", str(tmp_path / "h"),
+            "--no-auth", "--no-fail-on-break", "--history-dir", str(tmp_path / "h"),
         ],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
@@ -1280,7 +1280,8 @@ def test_the_petstore_pattern_is_caught_by_the_tolerant_canary_not_the_strict_on
         app,
         [
             "run", str(suite), "--target", service.url, "--service", "svc",
-            "--spec", str(model_file), "--no-auth", "--history-dir", str(tmp_path / "h"),
+            "--spec", str(model_file), "--no-auth", "--no-fail-on-break",
+            "--history-dir", str(tmp_path / "h"),
         ],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
@@ -1518,21 +1519,46 @@ def test_with_the_flag_a_break_fails_the_run_and_one_line_names_the_culprit(
     assert "This run fails because of --fail-on-break" in result.output
 
 
-def test_the_default_is_off_and_the_same_break_changes_nothing(
+def test_the_default_is_on_and_a_break_fails_the_run(service: Service, tmp_path: Path) -> None:
+    suite = write_suite(tmp_path, EMPTY_BODY, HEALTHY)
+    result, store = run(tmp_path, service, suite)
+    assert result.exit_code == 1
+    assert "failing the run because of --fail-on-break" in say(result)
+    record = store.get("svc", store.list()[0].run_id)
+    assert record.canary is not None and record.canary.fails_run
+    assert [r.status for r in record.results] == ["passed", "passed"]
+
+
+def test_the_default_with_no_canary_is_inactive_not_an_error(
     service: Service, tmp_path: Path
 ) -> None:
     suite = write_suite(tmp_path, EMPTY_BODY, HEALTHY)
-    result, store = run(tmp_path, service, suite)
-    assert result.exit_code == 0 and "fail-on-break" not in say(result)
-    record = store.get("svc", store.list()[0].run_id)
-    assert strict(record).breaks and record.canary is not None and not record.canary.fails_run
-    assert "fails because of --fail-on-break" not in result.output
+    result, store = run(tmp_path, service, suite, "--no-canary")
+    assert result.exit_code == 0 and say(result) == ""
+    assert store.get("svc", store.list()[0].run_id).canary is None
+
+
+def test_the_default_without_a_spec_is_inactive_not_an_error(
+    service: Service, tmp_path: Path
+) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "run", str(write_suite(tmp_path, HEALTHY)), "--target", service.url, "--no-auth",
+            "--service", "svc",
+            "--history-dir", str(tmp_path / "h"),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0 and say(result) == ""
 
 
 def test_the_flag_can_be_turned_off_explicitly(service: Service, tmp_path: Path) -> None:
     suite = write_suite(tmp_path, EMPTY_BODY, HEALTHY)
-    result, _ = run(tmp_path, service, suite, "--no-fail-on-break")
-    assert result.exit_code == 0
+    result, store = run(tmp_path, service, suite, "--no-fail-on-break")
+    assert result.exit_code == 0 and "fail-on-break" not in say(result)
+    record = store.get("svc", store.list()[0].run_id)
+    assert strict(record).breaks and record.canary is not None and not record.canary.fails_run
+    assert "fails because of --fail-on-break" not in result.output
 
 
 def test_with_the_flag_and_no_break_the_run_passes(service: Service, tmp_path: Path) -> None:
