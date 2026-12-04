@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
-from collections.abc import Iterator
+from collections.abc import Iterator, MutableMapping
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 
 from eval.mutation import proxy as proxy_module
 from eval.mutation.operators import ALL_500, Mutant, MutationError
-from eval.mutation.proxy import ProxyServer, _forwarded, load_plan, main, split_target
+from eval.mutation.proxy import ProxyApp, ProxyServer, _forwarded, load_plan, main, split_target
 from eval.tests.upstream import SPEC, Upstream, serve_upstream
 from hermetic.ingest import ingest
 from hermetic.routes import Routes
@@ -264,3 +266,56 @@ def test_an_operator_that_cannot_apply_is_an_error_not_a_firing(
     assert answer.status_code == 200  # the real answer, not an unrecorded 500
     assert proxy.stats.fired == 0
     assert len(proxy.stats.errors) == 1 and "flip_status" in proxy.stats.errors[0]
+
+
+def test_deeply_nested_json_is_recorded_and_passed_through(
+    upstream: Upstream, routes: Routes
+) -> None:
+    mutant = Mutant("m", "getItem", "drop_field", {"field": "name"})
+    with through(upstream, routes, mutant) as proxy:
+        answer = httpx.get(f"{proxy.url}/items/7")
+    assert answer.status_code == 200
+    assert answer.text.startswith("[[[[")  # the real answer, unchanged
+    assert proxy.stats.fired == 0
+    assert any("RecursionError" in e for e in proxy.stats.errors)
+
+
+def test_a_url_httpx_rejects_is_a_recorded_502(upstream: Upstream, routes: Routes) -> None:
+    app = ProxyApp(upstream.url, routes, None)
+    sent: list[MutableMapping[str, Any]] = []
+
+    async def drive() -> None:
+        started = asyncio.Event()
+        messages = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
+
+        async def lifespan_in() -> dict[str, Any]:
+            if messages[0]["type"] == "lifespan.shutdown":
+                await started.wait()
+            return messages.pop(0)
+
+        async def lifespan_out(message: MutableMapping[str, Any]) -> None:
+            if message["type"] == "lifespan.startup.complete":
+                started.set()
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b""}
+
+        async def send(message: MutableMapping[str, Any]) -> None:
+            sent.append(message)
+
+        task = asyncio.create_task(app({"type": "lifespan"}, lifespan_in, lifespan_out))
+        await started.wait()
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/items/\x01",
+            "raw_path": b"/api/items/\x01",
+            "query_string": b"",
+            "headers": [],
+        }
+        await app(scope, receive, send)
+        await task
+
+    asyncio.run(drive())
+    assert sent[0]["status"] == 502
+    assert len(app.stats.errors) == 1 and "InvalidURL" in app.stats.errors[0]

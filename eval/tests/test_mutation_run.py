@@ -104,6 +104,23 @@ def test_a_proxy_error_makes_the_mutant_errored_and_the_text_is_escaped() -> Non
     assert "ReadTimeout: \\<b\\>\\|x" in text
 
 
+def test_proxy_errors_in_the_control_are_a_problem() -> None:
+    def execute(mutant: Mutant | None) -> Execution:
+        return Execution(passed("t1"), proxy_errors=("ReadTimeout: <slow>",))
+
+    evaluation = evaluate(execute, [], control_runs=2, sanity=False)
+    assert any("proxy failed during the control" in p for p in evaluation.problems)
+    data = {
+        "service": "s", "seed": 0, "cost_usd": 0, "sanity": None,
+        "problems": evaluation.problems,
+        "control": {"runs": 2, "tests": 1, "passing": ["t1"], "failing": [], "flaky": [],
+                    "proxy_errors": evaluation.control_errors},
+        "summary": summarize([]),
+    }  # fmt: skip
+    text = render(data, evaluation)
+    assert "PROBLEM: the proxy failed during the control: ReadTimeout: \\<slow\\>" in text
+
+
 def test_a_failure_with_a_change_and_no_proxy_error_is_a_kill() -> None:
     baseline = build_baseline([passed("t1")] * 2)
     assert classify(M1, baseline, Execution(passed(failed=("t1",)), fired=1)).verdict == KILLED

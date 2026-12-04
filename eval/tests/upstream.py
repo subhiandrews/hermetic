@@ -114,8 +114,10 @@ def build_app(seen: list[Seen]) -> Any:
 
     @app.get("/api/items/{item_id}")
     def get_item(item_id: int) -> Response:
-        if item_id != 1:
+        if item_id not in (1, 7):
             return JSONResponse({"detail": "missing"}, status_code=404)
+        if item_id == 7:  # deeper than the JSON parser's recursion limit
+            return Response("[" * 200000 + "]" * 200000, media_type="application/json")
         return JSONResponse(item)
 
     @app.get("/api/secure")

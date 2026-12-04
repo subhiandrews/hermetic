@@ -176,7 +176,7 @@ class ProxyApp:
             self.stats.errors.append("response body over the proxy's limit")
             await self._reply(send, 502, b"response body too large", head=head)
             return
-        except (httpx.HTTPError, ValueError) as exc:  # unreachable target, timeout, bad URL
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:  # unreachable, bad URL
             self.stats.errors.append(f"{type(exc).__name__}: {printable(str(exc))[:200]}")
             await self._reply(send, 502, b"target unreachable", head=head)
             return
@@ -210,11 +210,12 @@ class ProxyApp:
         )
         seen = Observed(status, content_type, content)
         operator = OPERATORS[mutant.operator]
-        if not operator.applicable(operation, seen, mutant.params):
-            return None
         try:
+            if not operator.applicable(operation, seen, mutant.params):
+                return None
             replacement = operator.apply(operation, seen, mutant.params)
         except Exception as exc:  # recorded: the run is then reported as errored
+            # RecursionError (deeply nested JSON) is one of these; the real answer goes through.
             self.stats.errors.append(
                 f"mutant {mutant.operator} failed to apply: {type(exc).__name__}"
             )

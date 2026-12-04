@@ -170,6 +170,9 @@ def evaluate(
             raise EvalError(f"the control run failed: {exc}") from exc
         runs.append(outcome.statuses)
         control_errors.extend(outcome.proxy_errors)
+    if control_errors:  # tests the proxy broke would read as failing or flaky tests
+        shown = "; ".join(sorted(set(control_errors))[:3])
+        problems.append(f"the proxy failed during the control: {printable(shown)[:300]}")
     baseline = build_baseline(runs)
     if control_runs == 1:
         warn("one control run cannot tell a flaky test from a stable one")
