@@ -181,6 +181,9 @@ class CanaryProbeReport(_Frozen):
     probes: int = 0  # requests sent, the one before the first test included
     breaks: list[CanaryBreak] = Field(default_factory=list)
     breaks_omitted: int = 0  # breaks past MAX_CANARY_BREAKS
+    # Failures that answered healthily again at once, on the confirming request: no break, no test
+    # blamed. Older records have 0.
+    transient: int = 0
     # Tests that ran while this canary was failing, counting every break: the failures among them
     # may be consequences of the break, not faults of their own.
     tests_after_break: int = 0
@@ -191,6 +194,9 @@ class CanaryReport(_Frozen):
     """The service canaries of a run: the strict one and the tolerant one, each on its own."""
 
     canaries: list[CanaryProbeReport] = Field(default_factory=list)
+    # The run fails because of a break (`--fail-on-break`): the flag was on and a canary broke.
+    # No test's status changes. Older records have False.
+    fails_run: bool = False
 
 
 class CauseGroup(_Frozen):
