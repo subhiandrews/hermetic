@@ -110,6 +110,12 @@ the target's origin plus the request's path and query, so `Host` and absolute-fo
 decide nothing). It never changes a request, apart from the hop-by-hop headers and `Host`, which a
 proxy owns. It does not follow redirects.
 
+A suite that logs in with `--auth login=FILE` (or `--identity NAME=login=FILE`) works: `hermetic
+run` fetches its token from `--target`, which here is the proxy, so the proxy forwards that one
+request (the file's `POST` and path, under the base path) and answers it unchanged whatever the
+mutant, and `all_500` included. The operation that request is gets no mutant (the run prints
+`not mutated, the run's own login: ...`), so a login is never scored.
+
 Limits, so a number is not read as more than it is:
 
 - Only responses are mutated, so a fault in how the service handles a request is not simulated.
@@ -127,6 +133,11 @@ Limits, so a number is not read as more than it is:
   can kill a mutant; they count as tests here.
 - A request or response body over 16 MiB is refused with a 502 or 413 and recorded in the proxy's
   errors rather than passed through.
+- The login operation is not scored (unless its path has parameters: then it is still mutated,
+  and only the login's own path is passed through), and a test that calls that same method and path itself is
+  answered unmodified too (the proxy cannot tell the run's login from the suite's). A token
+  refresh during a long run is covered the same way. An OAuth2 `--auth` login is not handled
+  here: its token request goes to the spec's token URL, through the proxy like any other.
 - A kill is as strong as the mutation is realistic: the mutants are generic, not faults a real
   change would introduce.
 
