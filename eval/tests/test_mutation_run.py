@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from eval.common import EvalError
-from eval.mutation.operators import Mutant
+from eval.mutation.operators import Mutant, MutationError
 from eval.mutation.run import (
     ERRORED,
     KILLED,
@@ -202,6 +202,39 @@ def test_a_run_that_gives_no_record_is_an_error_not_a_survivor() -> None:
     evaluation = evaluate(execute, [M1], control_runs=1, sanity=False)
     assert evaluation.results[0].verdict == ERRORED
     assert summarize(evaluation.results)["recall"] is None
+
+
+def test_a_proxy_that_will_not_start_errors_one_mutant_and_keeps_the_others(
+    tmp_path: Path,
+) -> None:
+    def execute(mutant: Mutant | None) -> Execution:
+        if mutant is M2:
+            raise MutationError("the proxy did not start")
+        if mutant is M3:
+            raise OSError("address in use")
+        return Execution(
+            passed("t1", failed=()) if mutant is None else passed(failed=("t1",)), fired=1
+        )
+
+    evaluation = evaluate(execute, [M1, M2, M3], control_runs=1, sanity=False)
+    verdicts = {r.mutant.id: r.verdict for r in evaluation.results}
+    assert verdicts == {M1.id: KILLED, M2.id: ERRORED, M3.id: ERRORED}
+    assert "did not start" in str(evaluation.results[1].error)
+    # and the results file is still written by main from what was gathered
+    data = {"mutants": [r.to_json() for r in evaluation.results]}
+    out = tmp_path / "r.json"
+    out.write_text(json.dumps(data))
+    assert [m["verdict"] for m in json.loads(out.read_text())["mutants"]] == [
+        KILLED, ERRORED, ERRORED,
+    ]  # fmt: skip
+
+
+def test_a_control_that_cannot_start_is_a_one_line_error() -> None:
+    def execute(mutant: Mutant | None) -> Execution:
+        raise OSError("no space left")
+
+    with pytest.raises(EvalError, match="control run failed: no space left"):
+        evaluate(execute, [M1], control_runs=1, sanity=False)
 
 
 def test_a_failing_control_stops_the_run() -> None:

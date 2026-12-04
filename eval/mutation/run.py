@@ -166,8 +166,8 @@ def evaluate(
     for _ in range(control_runs):
         try:
             outcome = execute(None)
-        except RunnerError as exc:
-            raise EvalError(f"the control run failed: {exc}") from exc
+        except (RunnerError, MutationError, OSError) as exc:
+            raise EvalError(f"the control run failed: {printable(str(exc))[:300]}") from exc
         runs.append(outcome.statuses)
         control_errors.extend(outcome.proxy_errors)
     if control_errors:  # tests the proxy broke would read as failing or flaky tests
@@ -187,7 +187,7 @@ def evaluate(
     for mutant in mutants:
         try:
             results.append(classify(mutant, baseline, execute(mutant)))
-        except RunnerError as exc:
+        except (RunnerError, MutationError, OSError) as exc:  # one mutant's failure keeps the rest
             results.append(MutantResult(mutant, ERRORED, error=printable(str(exc))[:300]))
     return Evaluation(baseline, control_errors, results, sanity_result, problems)
 
@@ -198,7 +198,7 @@ def _sanity(execute: Executor, baseline: Baseline) -> dict[str, Any]:
         return {"ok": False, "detail": "no passing test to kill it with", "killed_by": 0}
     try:
         result = classify(all_500_mutant(), baseline, execute(all_500_mutant()))
-    except RunnerError as exc:
+    except (RunnerError, MutationError, OSError) as exc:
         return {
             "ok": False,
             "detail": f"the run failed: {printable(str(exc))[:300]}",
