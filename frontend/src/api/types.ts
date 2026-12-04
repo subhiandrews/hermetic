@@ -171,3 +171,43 @@ export interface RunCoverage {
   /** Absent from an older server's reply. */
   code?: CodeCoverage | null;
 }
+
+/** The test after which a canary first stopped answering. Attribution is by timing: the service
+ * was healthy before this test and not after it, which is not proof that the test did it. */
+export interface CanaryBreak {
+  test_id: string;
+  /** What the canary answered before it; null when it never answered healthy. */
+  before: number | null;
+  /** The first failing answer; null when none came. */
+  after: number | null;
+  detail: string;
+  at?: string | null;
+  tests_after?: number;
+  recovered_after?: string | null;
+}
+
+/** What one canary saw: `strict` reads data that exists, `tolerant` asks for an id that cannot
+ * exist and is healthy on any answer below 500. */
+export interface CanaryProbe {
+  kind: "strict" | "tolerant";
+  state: "watched" | "unavailable";
+  operation?: string | null;
+  reason?: string | null;
+  probes?: number;
+  breaks?: CanaryBreak[];
+  breaks_omitted?: number;
+  tests_after_break?: number;
+  /** Failures that answered again on the confirming request: not breaks, no test blamed. */
+  transient?: number;
+  note?: string | null;
+}
+
+export interface CanaryReport {
+  canaries: CanaryProbe[];
+  fails_run?: boolean;
+}
+
+/** `canary` is null when the run recorded none (`--no-canary`, or an older run). */
+export interface RunCanary {
+  canary: CanaryReport | null;
+}

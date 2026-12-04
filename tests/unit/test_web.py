@@ -18,6 +18,7 @@ from hermetic.history import (
     FailedCurls,
     FileRunStore,
     ResultsPage,
+    RunCanary,
     RunNotFoundError,
     RunRecord,
     RunStore,
@@ -90,6 +91,9 @@ class MemoryStore:
         record = self.get(service, run_id)
         return RunCoverage(spec=record.spec_coverage, code=record.code_coverage)
 
+    def canary(self, service: str, run_id: str) -> RunCanary:
+        return RunCanary(canary=self.get(service, run_id).canary)
+
     def list(self, service: str | None = None) -> Summaries:
         summaries = [
             summarize(record)
@@ -136,6 +140,9 @@ class BrokenStore:
         raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
 
     def coverage(self, service: str, run_id: str) -> RunCoverage:
+        raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
+
+    def canary(self, service: str, run_id: str) -> RunCanary:
         raise RunStoreError(f"run {run_id} is corrupt: {SECRET}")
 
     def list(self, service: str | None = None) -> Summaries:
@@ -710,6 +717,8 @@ def test_the_routes_do_not_shadow_each_other() -> None:
         ("/api/services/default/runs/nope/coverage", "run not found"),
         ("/api/services/nope/runs/r1/coverage", "run not found"),
         ("/api/services/default/runs/index/coverage", "run not found"),
+        ("/api/services/default/runs/nope/canary", "run not found"),
+        ("/api/services/nope/runs/r1/canary", "run not found"),
     ],
 )
 def test_a_missing_run_or_result_is_a_404_that_quotes_nothing(
@@ -747,6 +756,7 @@ def test_the_curls_of_failed_tests_come_with_their_cause() -> None:
         "/api/services/default/runs/r1/results/t%3A%3Aerr",
         "/api/services/default/runs/r1/curls",
         "/api/services/default/runs/r1/coverage",
+        "/api/services/default/runs/r1/canary",
     ],
 )
 def test_a_broken_store_is_a_500_that_leaks_nothing_on_the_new_routes(path: str) -> None:
@@ -766,6 +776,8 @@ def test_a_broken_store_is_a_500_that_leaks_nothing_on_the_new_routes(path: str)
         "/api/services/default/runs/nope/curls",
         "/api/services/default/runs/r1/coverage",
         "/api/services/default/runs/nope/coverage",
+        "/api/services/default/runs/r1/canary",
+        "/api/services/default/runs/nope/canary",
     ],
 )
 def test_the_new_routes_carry_the_headers_and_are_not_cached(path: str) -> None:
@@ -787,6 +799,7 @@ def test_the_new_routes_are_in_the_schema() -> None:
     assert "/api/services/{service}/runs/{run_id}/results/{test_id}" in paths
     assert "/api/services/{service}/runs/{run_id}/curls" in paths
     assert "/api/services/{service}/runs/{run_id}/coverage" in paths
+    assert "/api/services/{service}/runs/{run_id}/canary" in paths
 
 
 def test_the_file_store_serves_the_new_routes(tmp_path: Path) -> None:
@@ -825,6 +838,22 @@ def test_the_coverage_of_a_run_is_its_coverage_alone() -> None:
         "spec": None,
         "code": None,
     }
+
+
+def test_the_canary_of_a_run_is_its_canary_alone() -> None:
+    canary = {
+        "canaries": [{"kind": "strict", "state": "watched", "operation": "GET /a", "probes": 3}],
+        "fails_run": False,
+    }
+    store = MemoryStore(
+        make_record("with", canary=canary, results=[make_result("passed")]),
+        make_record("without"),
+    )
+    client = TestClient(create_app(store), base_url="http://localhost")
+    body = client.get("/api/services/default/runs/with/canary").json()
+    assert set(body) == {"canary"}  # never the results
+    assert body["canary"]["canaries"][0]["probes"] == 3
+    assert client.get("/api/services/default/runs/without/canary").json() == {"canary": None}
 
 
 def test_healthz_is_liveness_only() -> None:

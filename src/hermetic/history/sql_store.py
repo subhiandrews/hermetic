@@ -25,6 +25,7 @@ from hermetic.history.models import (
     FailedCurls,
     ResultsPage,
     ResultSummary,
+    RunCanary,
     RunRecord,
     RunSummary,
     ServiceSummary,
@@ -369,6 +370,16 @@ class SqlRunStore:
             return RunCoverage.model_validate(
                 {"spec": row.spec_coverage, "code": row.code_coverage}
             )
+        except ValidationError:  # its text quotes the data
+            raise RunStoreError(f"run {run_id} is corrupt") from None
+
+    def canary(self, service: str, run_id: str) -> RunCanary:
+        with _database(f"read canary of run {run_id}"), Session(self._engine) as session:
+            run_pk = self._run_pk(session, service, run_id)
+            # Only this column: the run's results are not loaded.
+            found = session.scalar(select(RunRow.canary).where(RunRow.id == run_pk))
+        try:
+            return RunCanary.model_validate({"canary": found})
         except ValidationError:  # its text quotes the data
             raise RunStoreError(f"run {run_id} is corrupt") from None
 

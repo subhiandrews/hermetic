@@ -11,6 +11,7 @@ from hermetic.history.models import (
     Cause,
     FailedCurls,
     ResultsPage,
+    RunCanary,
     RunRecord,
     RunSummary,
     ServiceSummary,
@@ -101,4 +102,9 @@ class RunStore(Protocol):
         """Return what the run covered (a field is None when it recorded none of that kind),
         or raise RunNotFoundError. A store need not load the run's results for this; the file
         store reads the run whole, as it does for `results`."""
+        ...
+
+    def canary(self, service: str, run_id: str) -> RunCanary:
+        """Return the run's canary report (None inside when it recorded none), or raise
+        RunNotFoundError. A store need not load the run's results for this."""
         ...

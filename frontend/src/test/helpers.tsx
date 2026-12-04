@@ -3,6 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import { App, makeQueryClient } from "../App";
 import type {
+  CanaryProbe,
+  CanaryReport,
   CoverageAxis,
   FailedCurls,
   RunCoverage,
@@ -121,6 +123,15 @@ export function coverage(spec: Partial<SpecCoverage> | null = {}): RunCoverage {
       ...spec,
     },
   };
+}
+
+/** A canary that watched and never failed, unless overridden. */
+export function probe(overrides: Partial<CanaryProbe> = {}): CanaryProbe {
+  return { kind: "strict", state: "watched", operation: "GET /owners", probes: 12, ...overrides };
+}
+
+export function canary(report: Partial<CanaryReport> | null = {}): { canary: CanaryReport | null } {
+  return { canary: report === null ? null : { canaries: [probe()], ...report } };
 }
 
 type Handler =(url: URL) => unknown;

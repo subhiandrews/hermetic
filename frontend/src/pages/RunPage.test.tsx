@@ -36,6 +36,7 @@ function stubRun(extra: Record<string, (url: URL) => unknown> = {}) {
   return stubApi({
     "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
     [`${BASE}/coverage`]: () => coverage(null),
+    [`${BASE}/canary`]: () => ({ canary: null }),
     [`${BASE}/results`]: results(rows),
     [`${BASE}/curls`]: (url) =>
       url.searchParams.get("cause")
@@ -76,6 +77,7 @@ describe("Run", () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
     [`${BASE}/coverage`]: () => coverage(null),
+    [`${BASE}/canary`]: () => ({ canary: null }),
       [`${BASE}/results`]: results({
         failed: [result({ position: 0, test_id: "t::new", cause: "rate_limited" as never })],
         error: [],
@@ -176,6 +178,7 @@ describe("Run", () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
     [`${BASE}/coverage`]: () => coverage(null),
+    [`${BASE}/canary`]: () => ({ canary: null }),
       [`${BASE}/results`]: results(
         { failed: [], error: [], skipped: [], passed: Array.from({ length: 5 }, (_, i) => result({ position: i, test_id: `t::p${i}`, status: "passed", cause: null })) },
         2,
@@ -195,6 +198,7 @@ describe("Run", () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
     [`${BASE}/coverage`]: () => coverage(null),
+    [`${BASE}/canary`]: () => ({ canary: null }),
       [`${BASE}/results`]: results(rows, 2),
     });
     renderApp(`/services/petclinic/runs/${RUN}`);
@@ -212,6 +216,7 @@ describe("Run", () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
     [`${BASE}/coverage`]: () => coverage(null),
+    [`${BASE}/canary`]: () => ({ canary: null }),
       [`${BASE}/results`]: (url) =>
         url.searchParams.get("limit") === "1" ? page([], COUNTS) : new Response("{}", { status: 500 }),
     });
@@ -223,6 +228,7 @@ describe("Run", () => {
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
     [`${BASE}/coverage`]: () => coverage(null),
+    [`${BASE}/canary`]: () => ({ canary: null }),
       [`${BASE}/results`]: () =>
         page([result({ test_id: "<script>alert(1)</script>", message: "<img src=x onerror=alert(1)>" })], { failed: 1 }),
     });

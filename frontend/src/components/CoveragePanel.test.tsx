@@ -10,6 +10,7 @@ function stub(body: () => unknown) {
     "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
     [`${BASE}/results`]: () => page([], { passed: 1 }),
     [`${BASE}/coverage`]: body,
+    [`${BASE}/canary`]: () => ({ canary: null }),
   });
 }
 
