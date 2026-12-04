@@ -1,0 +1,1293 @@
+{
+  "control": {
+    "failing": [
+      "test_addPet_93d013f2.py::test_add_pet_minimal_required_fields",
+      "test_addPet_93d013f2.py::test_add_pet_missing_name",
+      "test_addPet_93d013f2.py::test_add_pet_missing_photo_urls",
+      "test_addPet_93d013f2.py::test_add_pet_without_credentials",
+      "test_createUsersWithListInput_fbb5883c.py::test_create_users_with_list_success",
+      "test_deleteOrder_0da541a6.py::test_delete_nonexistent_order",
+      "test_deleteOrder_0da541a6.py::test_delete_order_twice_returns_not_found",
+      "test_deletePet_f2538412.py::test_delete_pet_without_credentials",
+      "test_deleteUser_aa3042e0.py::test_delete_nonexistent_user",
+      "test_deleteUser_aa3042e0.py::test_delete_user_invalid_username",
+      "test_deleteUser_aa3042e0.py::test_delete_user_twice_second_not_found",
+      "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_requires_credentials",
+      "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_requires_credentials",
+      "test_getInventory_3604ea43.py::test_get_inventory_without_credentials_refused",
+      "test_getPetById_a3269bd3.py::test_get_pet_by_id_without_credentials",
+      "test_security_auth_addPet_93d013f2.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_addPet_93d013f2.py::test_security_auth_no_credential_is_refused",
+      "test_security_auth_deletePet_f2538412.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_deletePet_f2538412.py::test_security_auth_no_credential_is_refused",
+      "test_security_auth_findPetsByStatus_3ed35dd0.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_findPetsByStatus_3ed35dd0.py::test_security_auth_no_credential_is_refused",
+      "test_security_auth_findPetsByTags_cfec9748.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_findPetsByTags_cfec9748.py::test_security_auth_no_credential_is_refused",
+      "test_security_auth_getInventory_3604ea43.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_getInventory_3604ea43.py::test_security_auth_no_credential_is_refused",
+      "test_security_auth_getPetById_a3269bd3.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_getPetById_a3269bd3.py::test_security_auth_junk_credential_2_is_refused",
+      "test_security_auth_getPetById_a3269bd3.py::test_security_auth_no_credential_is_refused",
+      "test_security_auth_updatePetWithForm_6a07d243.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_updatePetWithForm_6a07d243.py::test_security_auth_no_credential_is_refused",
+      "test_security_auth_updatePet_76487f35.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_updatePet_76487f35.py::test_security_auth_no_credential_is_refused",
+      "test_security_auth_uploadFile_a86bc9f7.py::test_security_auth_junk_credential_1_is_refused",
+      "test_security_auth_uploadFile_a86bc9f7.py::test_security_auth_no_credential_is_refused",
+      "test_updatePetWithForm_6a07d243.py::test_anonymous_refused",
+      "test_updatePetWithForm_6a07d243.py::test_update_no_params",
+      "test_updatePetWithForm_6a07d243.py::test_update_status_only",
+      "test_updatePet_76487f35.py::test_update_pet_invalid_status_enum",
+      "test_updatePet_76487f35.py::test_update_pet_missing_required_fields",
+      "test_updatePet_76487f35.py::test_update_pet_response_shape",
+      "test_updatePet_76487f35.py::test_update_pet_success",
+      "test_updatePet_76487f35.py::test_update_pet_without_credentials",
+      "test_updateUser_ad2fa884.py::test_update_user_with_form_encoding",
+      "test_uploadFile_a86bc9f7.py::test_upload_file_no_file",
+      "test_uploadFile_a86bc9f7.py::test_upload_file_requires_auth",
+      "test_uploadFile_a86bc9f7.py::test_upload_file_success",
+      "test_uploadFile_a86bc9f7.py::test_upload_file_without_metadata"
+    ],
+    "flaky": [],
+    "passing": [
+      "security_response_fields::addPet",
+      "security_response_fields::createUser",
+      "security_response_fields::createUsersWithListInput",
+      "security_response_fields::findPetsByStatus",
+      "security_response_fields::findPetsByTags",
+      "security_response_fields::getInventory",
+      "security_response_fields::getOrderById",
+      "security_response_fields::getPetById",
+      "security_response_fields::getUserByName",
+      "security_response_fields::placeOrder",
+      "security_response_fields::updatePetWithForm",
+      "test_addPet_93d013f2.py::test_add_pet_each_status[available]",
+      "test_addPet_93d013f2.py::test_add_pet_each_status[pending]",
+      "test_addPet_93d013f2.py::test_add_pet_each_status[sold]",
+      "test_addPet_93d013f2.py::test_add_pet_malformed_json",
+      "test_addPet_93d013f2.py::test_add_pet_success",
+      "test_addPet_93d013f2.py::test_add_pet_wrong_types",
+      "test_createUser_16f9eba4.py::test_create_user_form_urlencoded",
+      "test_createUser_16f9eba4.py::test_create_user_malformed_json",
+      "test_createUser_16f9eba4.py::test_create_user_minimal_body",
+      "test_createUser_16f9eba4.py::test_create_user_response_field_types",
+      "test_createUser_16f9eba4.py::test_create_user_success_json",
+      "test_createUser_16f9eba4.py::test_create_user_wrong_types_rejected",
+      "test_createUsersWithListInput_fbb5883c.py::test_create_users_with_empty_list",
+      "test_createUsersWithListInput_fbb5883c.py::test_create_users_with_malformed_json",
+      "test_createUsersWithListInput_fbb5883c.py::test_create_users_with_non_array_body",
+      "test_createUsersWithListInput_fbb5883c.py::test_create_users_with_single_user",
+      "test_createUsersWithListInput_fbb5883c.py::test_create_users_with_wrong_types",
+      "test_deleteOrder_0da541a6.py::test_delete_existing_order",
+      "test_deleteOrder_0da541a6.py::test_delete_order_non_integer_id[1.5]",
+      "test_deleteOrder_0da541a6.py::test_delete_order_non_integer_id[abc123]",
+      "test_deleteOrder_0da541a6.py::test_delete_order_non_integer_id[not-a-number]",
+      "test_deletePet_f2538412.py::test_delete_pet_invalid_id",
+      "test_deletePet_f2538412.py::test_delete_pet_nonexistent",
+      "test_deletePet_f2538412.py::test_delete_pet_success",
+      "test_deletePet_f2538412.py::test_delete_pet_then_get_not_found",
+      "test_deleteUser_aa3042e0.py::test_delete_existing_user",
+      "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_default",
+      "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_empty_value",
+      "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_invalid_value",
+      "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_multiple_values",
+      "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[available]",
+      "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[pending]",
+      "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[sold]",
+      "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_comma_separated",
+      "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_missing_required_param",
+      "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_multiple_tags",
+      "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_success_shape",
+      "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_unknown_tag",
+      "test_getInventory_3604ea43.py::test_get_inventory_after_placing_order",
+      "test_getInventory_3604ea43.py::test_get_inventory_content_type_json",
+      "test_getInventory_3604ea43.py::test_get_inventory_success_shape",
+      "test_getOrderById_f0e3cb8a.py::test_get_order_id_in_exception_range",
+      "test_getOrderById_f0e3cb8a.py::test_get_order_non_integer_id[1.5]",
+      "test_getOrderById_f0e3cb8a.py::test_get_order_non_integer_id[abc]",
+      "test_getOrderById_f0e3cb8a.py::test_get_order_non_integer_id[not-an-id]",
+      "test_getOrderById_f0e3cb8a.py::test_get_order_not_found",
+      "test_getOrderById_f0e3cb8a.py::test_get_order_random_text_id",
+      "test_getOrderById_f0e3cb8a.py::test_get_order_success_after_place",
+      "test_getPetById_a3269bd3.py::test_get_pet_by_id_invalid_id",
+      "test_getPetById_a3269bd3.py::test_get_pet_by_id_nested_shape",
+      "test_getPetById_a3269bd3.py::test_get_pet_by_id_not_found",
+      "test_getPetById_a3269bd3.py::test_get_pet_by_id_success",
+      "test_getUserByName_abd192a8.py::test_get_user_by_name_invalid_username",
+      "test_getUserByName_abd192a8.py::test_get_user_by_name_not_found",
+      "test_getUserByName_abd192a8.py::test_get_user_by_name_success",
+      "test_loginUser_6fbfd8a4.py::test_login_created_user",
+      "test_loginUser_6fbfd8a4.py::test_login_empty_values",
+      "test_loginUser_6fbfd8a4.py::test_login_no_params",
+      "test_loginUser_6fbfd8a4.py::test_login_special_characters",
+      "test_loginUser_6fbfd8a4.py::test_login_success_shape",
+      "test_loginUser_6fbfd8a4.py::test_login_wrong_credentials",
+      "test_logoutUser_7faf9a45.py::test_logout_user_after_login",
+      "test_logoutUser_7faf9a45.py::test_logout_user_no_content_schema",
+      "test_logoutUser_7faf9a45.py::test_logout_user_success",
+      "test_logoutUser_7faf9a45.py::test_logout_user_twice",
+      "test_placeOrder_ec15cbb1.py::test_place_order_each_status[approved]",
+      "test_placeOrder_ec15cbb1.py::test_place_order_each_status[delivered]",
+      "test_placeOrder_ec15cbb1.py::test_place_order_each_status[placed]",
+      "test_placeOrder_ec15cbb1.py::test_place_order_invalid_status_enum",
+      "test_placeOrder_ec15cbb1.py::test_place_order_malformed_json",
+      "test_placeOrder_ec15cbb1.py::test_place_order_response_shape",
+      "test_placeOrder_ec15cbb1.py::test_place_order_success",
+      "test_placeOrder_ec15cbb1.py::test_place_order_wrong_types",
+      "test_updatePetWithForm_6a07d243.py::test_invalid_pet_id_type",
+      "test_updatePetWithForm_6a07d243.py::test_nonexistent_pet",
+      "test_updatePetWithForm_6a07d243.py::test_response_shape",
+      "test_updatePetWithForm_6a07d243.py::test_update_name_and_status",
+      "test_updatePetWithForm_6a07d243.py::test_update_persists",
+      "test_updatePet_76487f35.py::test_update_pet_not_found",
+      "test_updatePet_76487f35.py::test_update_pet_wrong_types",
+      "test_updateUser_ad2fa884.py::test_update_existing_user_succeeds",
+      "test_updateUser_ad2fa884.py::test_update_nonexistent_user",
+      "test_updateUser_ad2fa884.py::test_update_user_invalid_body_types",
+      "test_updateUser_ad2fa884.py::test_update_user_malformed_json",
+      "test_uploadFile_a86bc9f7.py::test_upload_file_invalid_pet_id",
+      "test_uploadFile_a86bc9f7.py::test_upload_file_pet_not_found"
+    ],
+    "proxy_errors": [],
+    "runs": 3,
+    "tests": 145
+  },
+  "control_runs": 3,
+  "cost_usd": 0,
+  "max_mutants": 60,
+  "mutants": [
+    {
+      "error": null,
+      "fired": 14,
+      "id": "addPet:empty_body",
+      "killed_by": [
+        "test_addPet_93d013f2.py::test_add_pet_each_status[available]",
+        "test_addPet_93d013f2.py::test_add_pet_each_status[pending]",
+        "test_addPet_93d013f2.py::test_add_pet_each_status[sold]",
+        "test_addPet_93d013f2.py::test_add_pet_success"
+      ],
+      "operation_id": "addPet",
+      "operator": "empty_body",
+      "params": {},
+      "reached": 27,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 27,
+      "id": "addPet:flip_status:be9a80",
+      "killed_by": [
+        "test_addPet_93d013f2.py::test_add_pet_each_status[available]",
+        "test_addPet_93d013f2.py::test_add_pet_each_status[pending]",
+        "test_addPet_93d013f2.py::test_add_pet_each_status[sold]",
+        "test_addPet_93d013f2.py::test_add_pet_success",
+        "test_deletePet_f2538412.py::test_delete_pet_success",
+        "test_deletePet_f2538412.py::test_delete_pet_then_get_not_found",
+        "test_getPetById_a3269bd3.py::test_get_pet_by_id_nested_shape",
+        "test_getPetById_a3269bd3.py::test_get_pet_by_id_success",
+        "test_updatePetWithForm_6a07d243.py::test_response_shape",
+        "test_updatePetWithForm_6a07d243.py::test_update_name_and_status",
+        "test_updatePetWithForm_6a07d243.py::test_update_persists"
+      ],
+      "operation_id": "addPet",
+      "operator": "flip_status",
+      "params": {
+        "status": 422
+      },
+      "reached": 27,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 14,
+      "id": "addPet:retype_field:1139f4",
+      "killed_by": [
+        "test_addPet_93d013f2.py::test_add_pet_success"
+      ],
+      "operation_id": "addPet",
+      "operator": "retype_field",
+      "params": {
+        "field": "photoUrls"
+      },
+      "reached": 27,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 14,
+      "id": "addPet:wrong_content_type",
+      "killed_by": [],
+      "operation_id": "addPet",
+      "operator": "wrong_content_type",
+      "params": {},
+      "reached": 27,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 13,
+      "id": "createUser:flip_status:0e1f0a",
+      "killed_by": [
+        "test_createUser_16f9eba4.py::test_create_user_minimal_body",
+        "test_createUser_16f9eba4.py::test_create_user_response_field_types",
+        "test_createUser_16f9eba4.py::test_create_user_success_json",
+        "test_deleteUser_aa3042e0.py::test_delete_existing_user",
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_success",
+        "test_updateUser_ad2fa884.py::test_update_existing_user_succeeds",
+        "test_updateUser_ad2fa884.py::test_update_user_invalid_body_types",
+        "test_updateUser_ad2fa884.py::test_update_user_malformed_json"
+      ],
+      "operation_id": "createUser",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 13,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 11,
+      "id": "createUser:server_error",
+      "killed_by": [
+        "test_createUser_16f9eba4.py::test_create_user_response_field_types",
+        "test_createUser_16f9eba4.py::test_create_user_success_json",
+        "test_deleteUser_aa3042e0.py::test_delete_existing_user",
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_success",
+        "test_updateUser_ad2fa884.py::test_update_existing_user_succeeds",
+        "test_updateUser_ad2fa884.py::test_update_user_invalid_body_types",
+        "test_updateUser_ad2fa884.py::test_update_user_malformed_json"
+      ],
+      "operation_id": "createUser",
+      "operator": "server_error",
+      "params": {},
+      "reached": 13,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 11,
+      "id": "createUser:wrong_content_type",
+      "killed_by": [
+        "test_createUser_16f9eba4.py::test_create_user_success_json"
+      ],
+      "operation_id": "createUser",
+      "operator": "wrong_content_type",
+      "params": {},
+      "reached": 13,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 7,
+      "id": "createUsersWithListInput:flip_status:0e1f0a",
+      "killed_by": [
+        "test_createUsersWithListInput_fbb5883c.py::test_create_users_with_empty_list",
+        "test_createUsersWithListInput_fbb5883c.py::test_create_users_with_single_user",
+        "test_loginUser_6fbfd8a4.py::test_login_created_user"
+      ],
+      "operation_id": "createUsersWithListInput",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 7,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "createUsersWithListInput:retype_field:a2fad6",
+      "killed_by": [],
+      "operation_id": "createUsersWithListInput",
+      "operator": "retype_field",
+      "params": {
+        "field": "firstName"
+      },
+      "reached": 7,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "createUsersWithListInput:retype_field:c2af81",
+      "killed_by": [],
+      "operation_id": "createUsersWithListInput",
+      "operator": "retype_field",
+      "params": {
+        "field": "lastName"
+      },
+      "reached": 7,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 6,
+      "id": "deleteOrder:flip_status:0e1f0a",
+      "killed_by": [
+        "test_deleteOrder_0da541a6.py::test_delete_existing_order",
+        "test_deleteOrder_0da541a6.py::test_delete_order_non_integer_id[1.5]",
+        "test_deleteOrder_0da541a6.py::test_delete_order_non_integer_id[abc123]",
+        "test_deleteOrder_0da541a6.py::test_delete_order_non_integer_id[not-a-number]"
+      ],
+      "operation_id": "deleteOrder",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 6,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "deleteOrder:server_error",
+      "killed_by": [
+        "test_deleteOrder_0da541a6.py::test_delete_existing_order"
+      ],
+      "operation_id": "deleteOrder",
+      "operator": "server_error",
+      "params": {},
+      "reached": 6,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 6,
+      "id": "deletePet:flip_status:0fd279",
+      "killed_by": [
+        "test_deletePet_f2538412.py::test_delete_pet_success",
+        "test_deletePet_f2538412.py::test_delete_pet_then_get_not_found"
+      ],
+      "operation_id": "deletePet",
+      "operator": "flip_status",
+      "params": {
+        "status": 400
+      },
+      "reached": 7,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 6,
+      "id": "deletePet:server_error",
+      "killed_by": [
+        "test_deletePet_f2538412.py::test_delete_pet_nonexistent",
+        "test_deletePet_f2538412.py::test_delete_pet_success",
+        "test_deletePet_f2538412.py::test_delete_pet_then_get_not_found"
+      ],
+      "operation_id": "deletePet",
+      "operator": "server_error",
+      "params": {},
+      "reached": 7,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 4,
+      "id": "deleteUser:server_error",
+      "killed_by": [
+        "test_deleteUser_aa3042e0.py::test_delete_existing_user"
+      ],
+      "operation_id": "deleteUser",
+      "operator": "server_error",
+      "params": {},
+      "reached": 4,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 6,
+      "id": "findPetsByStatus:empty_body",
+      "killed_by": [
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[available]",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[pending]",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[sold]"
+      ],
+      "operation_id": "findPetsByStatus",
+      "operator": "empty_body",
+      "params": {},
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 10,
+      "id": "findPetsByStatus:flip_status:0e1f0a",
+      "killed_by": [
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_default",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_empty_value",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_invalid_value",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_multiple_values",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[available]",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[pending]",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[sold]"
+      ],
+      "operation_id": "findPetsByStatus",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 6,
+      "id": "findPetsByStatus:flip_status:0fd279",
+      "killed_by": [
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[available]",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[pending]",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[sold]"
+      ],
+      "operation_id": "findPetsByStatus",
+      "operator": "flip_status",
+      "params": {
+        "status": 400
+      },
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "findPetsByStatus:remove_auth_check:71ac21",
+      "killed_by": [],
+      "operation_id": "findPetsByStatus",
+      "operator": "remove_auth_check",
+      "params": {
+        "status": 200
+      },
+      "reached": 10,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 6,
+      "id": "findPetsByStatus:server_error",
+      "killed_by": [
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[available]",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[pending]",
+        "test_findPetsByStatus_3ed35dd0.py::test_find_pets_by_status_success[sold]"
+      ],
+      "operation_id": "findPetsByStatus",
+      "operator": "server_error",
+      "params": {},
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "findPetsByTags:drop_field:817bf9",
+      "killed_by": [
+        "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_multiple_tags",
+        "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_success_shape"
+      ],
+      "operation_id": "findPetsByTags",
+      "operator": "drop_field",
+      "params": {
+        "field": "name"
+      },
+      "reached": 8,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 7,
+      "id": "findPetsByTags:empty_body",
+      "killed_by": [
+        "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_comma_separated",
+        "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_multiple_tags",
+        "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_success_shape",
+        "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_unknown_tag"
+      ],
+      "operation_id": "findPetsByTags",
+      "operator": "empty_body",
+      "params": {},
+      "reached": 8,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "findPetsByTags:remove_auth_check:71ac21",
+      "killed_by": [],
+      "operation_id": "findPetsByTags",
+      "operator": "remove_auth_check",
+      "params": {
+        "status": 200
+      },
+      "reached": 8,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "findPetsByTags:retype_field:817bf9",
+      "killed_by": [
+        "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_multiple_tags",
+        "test_findPetsByTags_cfec9748.py::test_find_pets_by_tags_success_shape"
+      ],
+      "operation_id": "findPetsByTags",
+      "operator": "retype_field",
+      "params": {
+        "field": "name"
+      },
+      "reached": 8,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 7,
+      "id": "findPetsByTags:wrong_content_type",
+      "killed_by": [],
+      "operation_id": "findPetsByTags",
+      "operator": "wrong_content_type",
+      "params": {},
+      "reached": 8,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 6,
+      "id": "getInventory:flip_status:0e1f0a",
+      "killed_by": [
+        "test_getInventory_3604ea43.py::test_get_inventory_after_placing_order",
+        "test_getInventory_3604ea43.py::test_get_inventory_content_type_json",
+        "test_getInventory_3604ea43.py::test_get_inventory_success_shape"
+      ],
+      "operation_id": "getInventory",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 6,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 6,
+      "id": "getInventory:wrong_content_type",
+      "killed_by": [
+        "test_getInventory_3604ea43.py::test_get_inventory_content_type_json"
+      ],
+      "operation_id": "getInventory",
+      "operator": "wrong_content_type",
+      "params": {},
+      "reached": 6,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 5,
+      "id": "getOrderById:flip_status:9b56c7",
+      "killed_by": [
+        "test_getOrderById_f0e3cb8a.py::test_get_order_success_after_place"
+      ],
+      "operation_id": "getOrderById",
+      "operator": "flip_status",
+      "params": {
+        "status": 404
+      },
+      "reached": 7,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 1,
+      "id": "getOrderById:retype_field:c16367",
+      "killed_by": [
+        "test_getOrderById_f0e3cb8a.py::test_get_order_success_after_place"
+      ],
+      "operation_id": "getOrderById",
+      "operator": "retype_field",
+      "params": {
+        "field": "complete"
+      },
+      "reached": 7,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 1,
+      "id": "getOrderById:wrong_content_type",
+      "killed_by": [],
+      "operation_id": "getOrderById",
+      "operator": "wrong_content_type",
+      "params": {},
+      "reached": 7,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "getPetById:drop_field:817bf9",
+      "killed_by": [
+        "test_getPetById_a3269bd3.py::test_get_pet_by_id_nested_shape",
+        "test_getPetById_a3269bd3.py::test_get_pet_by_id_success",
+        "test_updatePetWithForm_6a07d243.py::test_update_persists"
+      ],
+      "operation_id": "getPetById",
+      "operator": "drop_field",
+      "params": {
+        "field": "name"
+      },
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "getPetById:empty_body",
+      "killed_by": [
+        "test_getPetById_a3269bd3.py::test_get_pet_by_id_nested_shape",
+        "test_getPetById_a3269bd3.py::test_get_pet_by_id_success",
+        "test_updatePetWithForm_6a07d243.py::test_update_persists"
+      ],
+      "operation_id": "getPetById",
+      "operator": "empty_body",
+      "params": {},
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "getPetById:server_error",
+      "killed_by": [
+        "test_getPetById_a3269bd3.py::test_get_pet_by_id_nested_shape",
+        "test_getPetById_a3269bd3.py::test_get_pet_by_id_success",
+        "test_updatePetWithForm_6a07d243.py::test_update_persists"
+      ],
+      "operation_id": "getPetById",
+      "operator": "server_error",
+      "params": {},
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "getUserByName:flip_status:0e1f0a",
+      "killed_by": [
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_invalid_username",
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_not_found",
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_success"
+      ],
+      "operation_id": "getUserByName",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 3,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "getUserByName:flip_status:0fd279",
+      "killed_by": [
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_not_found",
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_success"
+      ],
+      "operation_id": "getUserByName",
+      "operator": "flip_status",
+      "params": {
+        "status": 400
+      },
+      "reached": 3,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 1,
+      "id": "getUserByName:retype_field:a68306",
+      "killed_by": [
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_success"
+      ],
+      "operation_id": "getUserByName",
+      "operator": "retype_field",
+      "params": {
+        "field": "phone"
+      },
+      "reached": 3,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 1,
+      "id": "getUserByName:server_error",
+      "killed_by": [
+        "test_getUserByName_abd192a8.py::test_get_user_by_name_success"
+      ],
+      "operation_id": "getUserByName",
+      "operator": "server_error",
+      "params": {},
+      "reached": 3,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 7,
+      "id": "loginUser:empty_body",
+      "killed_by": [
+        "test_loginUser_6fbfd8a4.py::test_login_created_user",
+        "test_loginUser_6fbfd8a4.py::test_login_success_shape"
+      ],
+      "operation_id": "loginUser",
+      "operator": "empty_body",
+      "params": {},
+      "reached": 7,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 7,
+      "id": "loginUser:flip_status:0e1f0a",
+      "killed_by": [
+        "test_loginUser_6fbfd8a4.py::test_login_created_user",
+        "test_loginUser_6fbfd8a4.py::test_login_empty_values",
+        "test_loginUser_6fbfd8a4.py::test_login_no_params",
+        "test_loginUser_6fbfd8a4.py::test_login_special_characters",
+        "test_loginUser_6fbfd8a4.py::test_login_success_shape",
+        "test_loginUser_6fbfd8a4.py::test_login_wrong_credentials",
+        "test_logoutUser_7faf9a45.py::test_logout_user_after_login"
+      ],
+      "operation_id": "loginUser",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 7,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 7,
+      "id": "loginUser:wrong_content_type",
+      "killed_by": [],
+      "operation_id": "loginUser",
+      "operator": "wrong_content_type",
+      "params": {},
+      "reached": 7,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 5,
+      "id": "logoutUser:flip_status:0e1f0a",
+      "killed_by": [
+        "test_logoutUser_7faf9a45.py::test_logout_user_after_login",
+        "test_logoutUser_7faf9a45.py::test_logout_user_no_content_schema",
+        "test_logoutUser_7faf9a45.py::test_logout_user_success",
+        "test_logoutUser_7faf9a45.py::test_logout_user_twice"
+      ],
+      "operation_id": "logoutUser",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 5,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 12,
+      "id": "placeOrder:flip_status:0e1f0a",
+      "killed_by": [
+        "test_deleteOrder_0da541a6.py::test_delete_existing_order",
+        "test_getInventory_3604ea43.py::test_get_inventory_after_placing_order",
+        "test_getOrderById_f0e3cb8a.py::test_get_order_success_after_place",
+        "test_placeOrder_ec15cbb1.py::test_place_order_each_status[approved]",
+        "test_placeOrder_ec15cbb1.py::test_place_order_each_status[delivered]",
+        "test_placeOrder_ec15cbb1.py::test_place_order_each_status[placed]",
+        "test_placeOrder_ec15cbb1.py::test_place_order_invalid_status_enum",
+        "test_placeOrder_ec15cbb1.py::test_place_order_malformed_json",
+        "test_placeOrder_ec15cbb1.py::test_place_order_response_shape",
+        "test_placeOrder_ec15cbb1.py::test_place_order_success",
+        "test_placeOrder_ec15cbb1.py::test_place_order_wrong_types"
+      ],
+      "operation_id": "placeOrder",
+      "operator": "flip_status",
+      "params": {
+        "status": 418
+      },
+      "reached": 12,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 10,
+      "id": "placeOrder:server_error",
+      "killed_by": [
+        "test_deleteOrder_0da541a6.py::test_delete_existing_order",
+        "test_getInventory_3604ea43.py::test_get_inventory_after_placing_order",
+        "test_getOrderById_f0e3cb8a.py::test_get_order_success_after_place",
+        "test_placeOrder_ec15cbb1.py::test_place_order_each_status[approved]",
+        "test_placeOrder_ec15cbb1.py::test_place_order_each_status[delivered]",
+        "test_placeOrder_ec15cbb1.py::test_place_order_each_status[placed]",
+        "test_placeOrder_ec15cbb1.py::test_place_order_invalid_status_enum",
+        "test_placeOrder_ec15cbb1.py::test_place_order_response_shape",
+        "test_placeOrder_ec15cbb1.py::test_place_order_success"
+      ],
+      "operation_id": "placeOrder",
+      "operator": "server_error",
+      "params": {},
+      "reached": 12,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 10,
+      "id": "placeOrder:wrong_content_type",
+      "killed_by": [],
+      "operation_id": "placeOrder",
+      "operator": "wrong_content_type",
+      "params": {},
+      "reached": 12,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "updatePet:drop_field:1139f4",
+      "killed_by": [],
+      "operation_id": "updatePet",
+      "operator": "drop_field",
+      "params": {
+        "field": "photoUrls"
+      },
+      "reached": 6,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 5,
+      "id": "updatePet:flip_status:0fd279",
+      "killed_by": [],
+      "operation_id": "updatePet",
+      "operator": "flip_status",
+      "params": {
+        "status": 400
+      },
+      "reached": 6,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "updatePet:retype_field:4dbd5f",
+      "killed_by": [],
+      "operation_id": "updatePet",
+      "operator": "retype_field",
+      "params": {
+        "field": "category"
+      },
+      "reached": 6,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "updatePet:retype_field:b0016e",
+      "killed_by": [],
+      "operation_id": "updatePet",
+      "operator": "retype_field",
+      "params": {
+        "field": "id"
+      },
+      "reached": 6,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "updatePet:server_error",
+      "killed_by": [],
+      "operation_id": "updatePet",
+      "operator": "server_error",
+      "params": {},
+      "reached": 6,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "updatePetWithForm:drop_field:817bf9",
+      "killed_by": [
+        "test_updatePetWithForm_6a07d243.py::test_response_shape",
+        "test_updatePetWithForm_6a07d243.py::test_update_name_and_status"
+      ],
+      "operation_id": "updatePetWithForm",
+      "operator": "drop_field",
+      "params": {
+        "field": "name"
+      },
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "updatePetWithForm:empty_body",
+      "killed_by": [
+        "test_updatePetWithForm_6a07d243.py::test_response_shape",
+        "test_updatePetWithForm_6a07d243.py::test_update_name_and_status"
+      ],
+      "operation_id": "updatePetWithForm",
+      "operator": "empty_body",
+      "params": {},
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 5,
+      "id": "updatePetWithForm:flip_status:0fd279",
+      "killed_by": [
+        "test_updatePetWithForm_6a07d243.py::test_response_shape",
+        "test_updatePetWithForm_6a07d243.py::test_update_name_and_status",
+        "test_updatePetWithForm_6a07d243.py::test_update_persists"
+      ],
+      "operation_id": "updatePetWithForm",
+      "operator": "flip_status",
+      "params": {
+        "status": 400
+      },
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "updatePetWithForm:server_error",
+      "killed_by": [
+        "test_updatePetWithForm_6a07d243.py::test_response_shape",
+        "test_updatePetWithForm_6a07d243.py::test_update_name_and_status",
+        "test_updatePetWithForm_6a07d243.py::test_update_persists"
+      ],
+      "operation_id": "updatePetWithForm",
+      "operator": "server_error",
+      "params": {},
+      "reached": 10,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 4,
+      "id": "updateUser:flip_status:9b56c7",
+      "killed_by": [
+        "test_updateUser_ad2fa884.py::test_update_existing_user_succeeds",
+        "test_updateUser_ad2fa884.py::test_update_user_malformed_json"
+      ],
+      "operation_id": "updateUser",
+      "operator": "flip_status",
+      "params": {
+        "status": 404
+      },
+      "reached": 5,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 1,
+      "id": "updateUser:server_error",
+      "killed_by": [
+        "test_updateUser_ad2fa884.py::test_update_existing_user_succeeds"
+      ],
+      "operation_id": "updateUser",
+      "operator": "server_error",
+      "params": {},
+      "reached": 5,
+      "verdict": "killed"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "uploadFile:empty_body",
+      "killed_by": [],
+      "operation_id": "uploadFile",
+      "operator": "empty_body",
+      "params": {},
+      "reached": 5,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 3,
+      "id": "uploadFile:flip_status:9b56c7",
+      "killed_by": [],
+      "operation_id": "uploadFile",
+      "operator": "flip_status",
+      "params": {
+        "status": 404
+      },
+      "reached": 5,
+      "verdict": "survived"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "uploadFile:remove_auth_check:71ac21",
+      "killed_by": [],
+      "operation_id": "uploadFile",
+      "operator": "remove_auth_check",
+      "params": {
+        "status": 200
+      },
+      "reached": 5,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "uploadFile:retype_field:28f6d8",
+      "killed_by": [],
+      "operation_id": "uploadFile",
+      "operator": "retype_field",
+      "params": {
+        "field": "code"
+      },
+      "reached": 5,
+      "verdict": "not_exercised"
+    },
+    {
+      "error": null,
+      "fired": 0,
+      "id": "uploadFile:wrong_content_type",
+      "killed_by": [],
+      "operation_id": "uploadFile",
+      "operator": "wrong_content_type",
+      "params": {},
+      "reached": 5,
+      "verdict": "not_exercised"
+    }
+  ],
+  "per_operation": 8,
+  "problems": [],
+  "sanity": {
+    "detail": "all_500 killed",
+    "killed_by": 78,
+    "ok": true,
+    "passing_in_control": 97,
+    "still_passing": [
+      "addPet",
+      "createUser",
+      "createUsersWithListInput",
+      "findPetsByStatus",
+      "findPetsByTags",
+      "getInventory",
+      "getOrderById",
+      "getPetById",
+      "getUserByName",
+      "placeOrder",
+      "updatePetWithForm",
+      "test_create_user_form_urlencoded",
+      "test_create_user_malformed_json",
+      "test_create_user_minimal_body",
+      "test_create_user_wrong_types_rejected",
+      "test_create_users_with_malformed_json",
+      "test_create_users_with_non_array_body",
+      "test_create_users_with_wrong_types",
+      "test_upload_file_invalid_pet_id"
+    ]
+  },
+  "schema": 1,
+  "seed": 2,
+  "service": "petstore3",
+  "summary": {
+    "by_operation": {
+      "addPet": {
+        "error": 0,
+        "killed": 3,
+        "not_exercised": 0,
+        "recall": 0.75,
+        "survived": 1
+      },
+      "createUser": {
+        "error": 0,
+        "killed": 3,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "createUsersWithListInput": {
+        "error": 0,
+        "killed": 1,
+        "not_exercised": 0,
+        "recall": 0.3333333333333333,
+        "survived": 2
+      },
+      "deleteOrder": {
+        "error": 0,
+        "killed": 2,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "deletePet": {
+        "error": 0,
+        "killed": 2,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "deleteUser": {
+        "error": 0,
+        "killed": 1,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "findPetsByStatus": {
+        "error": 0,
+        "killed": 4,
+        "not_exercised": 1,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "findPetsByTags": {
+        "error": 0,
+        "killed": 3,
+        "not_exercised": 1,
+        "recall": 0.75,
+        "survived": 1
+      },
+      "getInventory": {
+        "error": 0,
+        "killed": 2,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "getOrderById": {
+        "error": 0,
+        "killed": 2,
+        "not_exercised": 0,
+        "recall": 0.6666666666666666,
+        "survived": 1
+      },
+      "getPetById": {
+        "error": 0,
+        "killed": 3,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "getUserByName": {
+        "error": 0,
+        "killed": 4,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "loginUser": {
+        "error": 0,
+        "killed": 2,
+        "not_exercised": 0,
+        "recall": 0.6666666666666666,
+        "survived": 1
+      },
+      "logoutUser": {
+        "error": 0,
+        "killed": 1,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "placeOrder": {
+        "error": 0,
+        "killed": 2,
+        "not_exercised": 0,
+        "recall": 0.6666666666666666,
+        "survived": 1
+      },
+      "updatePet": {
+        "error": 0,
+        "killed": 0,
+        "not_exercised": 4,
+        "recall": 0.0,
+        "survived": 1
+      },
+      "updatePetWithForm": {
+        "error": 0,
+        "killed": 4,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "updateUser": {
+        "error": 0,
+        "killed": 2,
+        "not_exercised": 0,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "uploadFile": {
+        "error": 0,
+        "killed": 0,
+        "not_exercised": 4,
+        "recall": 0.0,
+        "survived": 1
+      }
+    },
+    "by_operator": {
+      "drop_field": {
+        "error": 0,
+        "killed": 3,
+        "not_exercised": 1,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "empty_body": {
+        "error": 0,
+        "killed": 6,
+        "not_exercised": 1,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "flip_status": {
+        "error": 0,
+        "killed": 16,
+        "not_exercised": 0,
+        "recall": 0.8888888888888888,
+        "survived": 2
+      },
+      "remove_auth_check": {
+        "error": 0,
+        "killed": 0,
+        "not_exercised": 3,
+        "recall": null,
+        "survived": 0
+      },
+      "retype_field": {
+        "error": 0,
+        "killed": 4,
+        "not_exercised": 3,
+        "recall": 0.6666666666666666,
+        "survived": 2
+      },
+      "server_error": {
+        "error": 0,
+        "killed": 10,
+        "not_exercised": 1,
+        "recall": 1.0,
+        "survived": 0
+      },
+      "wrong_content_type": {
+        "error": 0,
+        "killed": 2,
+        "not_exercised": 1,
+        "recall": 0.2857142857142857,
+        "survived": 5
+      }
+    },
+    "error": 0,
+    "killed": 41,
+    "not_exercised": 10,
+    "recall": 0.82,
+    "survived": 9
+  }
+}
