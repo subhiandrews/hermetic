@@ -113,8 +113,10 @@ Rules for the module:
   operation, or a read of an id that cannot exist) and asserts the status is below 500, with a
   message saying the service failed after an empty body. Never make the follow-up a request
   that changes or deletes anything the test did not create. Write no empty-body test for an
-  operation whose success would change the account a request authenticates as, or another
-  identity of the run: the rule on those accounts below covers it.
+  operation that the rules below restrict (one whose success would change the account a
+  request authenticates as or another identity of the run, one that crashes or stops the
+  service, one that switches something for the whole service): those rules decide what is
+  sent to it.
 - Use only ids, names, slugs and other values the test created itself (through the operations
   it needs) or, in a request that changes nothing, read from a list response.
   Never write a literal id or name the test did not create (a comment id 1, a user "bob"):

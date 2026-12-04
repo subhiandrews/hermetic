@@ -119,14 +119,17 @@ def test_the_system_prompt_probes_an_empty_body_and_then_a_follow_up() -> None:
     assert "one harmless follow-up with\n  `hermetic_client`" in SYSTEM_PROMPT
     assert "asserts the status is below 500" in SYSTEM_PROMPT
     assert "the service failed after an empty body" in SYSTEM_PROMPT
-    assert "Write no empty-body test for an\n  operation whose success would change" in (
+    assert "Write no empty-body test for an\n  operation that the rules below restrict" in (
+        SYSTEM_PROMPT
+    )
+    assert "one that crashes or stops the\n  service, one that switches something" in (
         SYSTEM_PROMPT
     )
 
 
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("10", "31281d39d55b"), (
+    assert (PROMPT_VERSION, digest) == ("10", "0fa4731aff37"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )
