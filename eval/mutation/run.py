@@ -34,6 +34,7 @@ from eval.mutation.operators import (
 )
 from eval.mutation.proxy import ProxyServer, Stats, split_target
 from hermetic.execute import resolve_target
+from hermetic.execute.auth import AuthError, login_file_path
 from hermetic.history.file_store import FileRunStore
 from hermetic.history.store import RunStoreError
 from hermetic.ingest import IngestError, ingest
@@ -215,6 +216,33 @@ def _sanity(execute: Executor, baseline: Baseline) -> dict[str, Any]:
     }
 
 
+def login_requests(auth_values: Sequence[str], target: str) -> frozenset[tuple[str, str]]:
+    """(method, full path) of each request `hermetic run` makes for a `login=FILE` credential.
+
+    `--auth login=FILE` and `--identity NAME=login=FILE` fetch the token with a request to the
+    run's `--target`, which here is the proxy. That request is the run's own, not one of the
+    suite's, so the proxy must pass it on untouched (mutated, it fails the run before any test).
+    """
+    _, base = split_target(target)
+    found: set[tuple[str, str]] = set()
+    for value in auth_values:
+        kind, _, path = value.partition("=")
+        if kind != "login":
+            continue
+        try:
+            found.add(("POST", base + login_file_path(path)))  # a login file's request is a POST
+        except AuthError as exc:
+            raise EvalError(f"--auth login=: {printable(str(exc))[:200]}") from exc
+    return frozenset(found)
+
+
+def login_operation_ids(routes: Routes, requests: frozenset[tuple[str, str]]) -> frozenset[str]:
+    """The spec's operations that those requests are: they are not mutated, so no mutant is made
+    for them (it could only come out not exercised, after a full run of the suite each)."""
+    found = (routes.operation_for(method, path) for method, path in sorted(requests))
+    return frozenset(op.operation_id for op in found if op is not None)
+
+
 def make_executor(
     *,
     suite: Path,
@@ -223,6 +251,7 @@ def make_executor(
     service: str,
     routes: Routes,
     auth_args: Sequence[str],
+    passthrough: frozenset[tuple[str, str]] = frozenset(),
     request_timeout: float,
     run_timeout: float,
     scratch: Path,
@@ -236,7 +265,7 @@ def make_executor(
         history = work / "runs"
         history.mkdir(parents=True)
         try:
-            with ProxyServer(target, routes, mutant) as proxy:
+            with ProxyServer(target, routes, mutant, passthrough) as proxy:
                 command = [
                     sys.executable,
                     "-c",
@@ -461,8 +490,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         target, note = resolve_target(args.target, model.servers)
         if note:
             print(f"target: {printable(note)}")
+        routes = Routes(model, target)
+        # --identity gives NAME=<an --auth value>; either may be a login the run makes itself.
+        passthrough = login_requests(
+            [*args.auth, *(v.partition("=")[2] for v in args.identity)], target
+        )
+        logins = login_operation_ids(routes, passthrough)
+        if logins:
+            print(f"not mutated, the run's own login: {printable(', '.join(sorted(logins)))}")
+        planned = model.model_copy(
+            update={"operations": [o for o in model.operations if o.operation_id not in logins]}
+        )
         mutants = plan_mutants(
-            model, seed=args.seed, per_operation=args.per_operation, max_mutants=args.mutants
+            planned, seed=args.seed, per_operation=args.per_operation, max_mutants=args.mutants
         )
         auth_args = [a for pair in (("--auth", v) for v in args.auth) for a in pair]
         auth_args += [a for pair in (("--identity", v) for v in args.identity) for a in pair]
@@ -476,8 +516,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 spec=args.spec,
                 target=target,
                 service=args.service,
-                routes=Routes(model, target),
+                routes=routes,
                 auth_args=auth_args,
+                passthrough=passthrough,
                 request_timeout=args.timeout,
                 run_timeout=args.run_timeout,
                 scratch=Path(scratch),

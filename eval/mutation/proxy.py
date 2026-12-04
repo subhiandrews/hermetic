@@ -8,6 +8,10 @@ request: method, path, query, headers and body go on as they came, except the ho
 and `Host`, which a proxy has to own. Redirects are not followed; the answer is passed on with its
 status, headers (hop-by-hop ones dropped) and body.
 
+A request named in `passthrough` (a method and a full path, such as the run's own login request) is
+forwarded and answered unchanged by every mutant, and is not counted as reaching an operation: the
+run's credentials are not part of what the suite is tested for.
+
 At most one mutant is active per proxy. The response of an operation the active mutant names (or
 every response, for `all_500`) is changed by the mutant's operator when the operator can change it.
 `Stats.fired` counts the responses changed; a mutant with none was not exercised.
@@ -67,6 +71,7 @@ class Stats:
     requests: int = 0
     reached: int = 0  # requests that matched the operation the mutant names
     fired: int = 0  # responses the mutant changed
+    passed_through: int = 0  # requests answered unchanged because they were named in `passthrough`
     errors: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
@@ -74,6 +79,7 @@ class Stats:
             "requests": self.requests,
             "reached": self.reached,
             "fired": self.fired,
+            "passed_through": self.passed_through,
             "errors": self.errors,
         }
 
@@ -112,10 +118,17 @@ def _forwarded(headers: Headers, *, drop: frozenset[bytes]) -> Headers:
 class ProxyApp:
     """The ASGI application. It runs in one event loop, so its `stats` need no lock."""
 
-    def __init__(self, target: str, routes: Routes, mutant: Mutant | None) -> None:
+    def __init__(
+        self,
+        target: str,
+        routes: Routes,
+        mutant: Mutant | None,
+        passthrough: frozenset[tuple[str, str]] = frozenset(),
+    ) -> None:
         self._origin, _ = split_target(target)
         self._routes = routes
         self._mutant = mutant
+        self._passthrough = passthrough
         self.stats = Stats()
         self._client: httpx.AsyncClient | None = None
 
@@ -181,6 +194,10 @@ class ProxyApp:
             await self._reply(send, 502, b"target unreachable", head=head)
             return
         status, upstream_headers, content = upstream
+        if (scope["method"], raw_path) in self._passthrough:
+            self.stats.passed_through += 1
+            await self._emit(send, status, upstream_headers, content, None, head=head)
+            return
         operation = self._routes.operation_for(scope["method"], scope["path"])
         if (
             self._mutant is not None
@@ -318,9 +335,15 @@ class ProxyApp:
 class ProxyServer:
     """A proxy listening on a free port of 127.0.0.1, for the length of a `with` block."""
 
-    def __init__(self, target: str, routes: Routes, mutant: Mutant | None) -> None:
+    def __init__(
+        self,
+        target: str,
+        routes: Routes,
+        mutant: Mutant | None,
+        passthrough: frozenset[tuple[str, str]] = frozenset(),
+    ) -> None:
         _, self._base_path = split_target(target)
-        self.app = ProxyApp(target, routes, mutant)
+        self.app = ProxyApp(target, routes, mutant, passthrough)
         self._sock: socket.socket | None = None
         self._server: Any = None
         self._thread: threading.Thread | None = None

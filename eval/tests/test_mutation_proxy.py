@@ -319,3 +319,22 @@ def test_a_url_httpx_rejects_is_a_recorded_502(upstream: Upstream, routes: Route
     asyncio.run(drive())
     assert sent[0]["status"] == 502
     assert len(app.stats.errors) == 1 and "InvalidURL" in app.stats.errors[0]
+
+
+def test_a_passthrough_request_is_answered_unchanged_by_every_mutant(
+    upstream: Upstream, routes: Routes
+) -> None:
+    named = frozenset({("POST", "/api/items")})  # stands for the run's own login request
+    for mutant in (
+        Mutant("m", "createItem", "server_error", {}),
+        Mutant(ALL_500, None, ALL_500, {}),
+    ):
+        everything = mutant.operator == ALL_500
+        with ProxyServer(upstream.url, routes, mutant, named) as proxy:
+            login = httpx.post(f"{proxy.url}/items", json={"name": "n"})
+            other = httpx.get(f"{proxy.url}/items")
+        assert login.status_code == 201  # what the target answered, not the mutant's 500
+        assert (other.status_code == 500) == everything
+        assert proxy.stats.passed_through == 1
+        assert proxy.stats.reached == 0  # not counted as reaching the mutated operation
+        assert proxy.stats.fired == (1 if everything else 0)

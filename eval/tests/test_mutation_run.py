@@ -20,11 +20,15 @@ from eval.mutation.run import (
     build_baseline,
     classify,
     evaluate,
+    login_operation_ids,
+    login_requests,
     main,
     render,
     summarize,
 )
 from eval.tests.upstream import SPEC, serve_upstream
+from hermetic.ingest import ingest
+from hermetic.routes import Routes
 
 M1 = Mutant("a:flip_status:1", "a", "flip_status", {"status": 404})
 M2 = Mutant("b:empty_body", "b", "empty_body", {})
@@ -349,3 +353,59 @@ def test_the_same_seed_gives_the_same_result(tmp_path: Path) -> None:
     _, first = run_cli(tmp_path, seed=5, name="a")
     _, second = run_cli(tmp_path, seed=5, name="b")
     assert first == second
+
+
+def login_file(tmp_path: Path, route: str = "/items") -> Path:
+    path = tmp_path / "login.json"
+    path.write_text(
+        json.dumps(
+            {
+                "request": f"POST {route}",
+                "body": {"name": "n"},
+                "token": "/id",
+                "header": "Authorization: Bearer {token}",
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_login_requests_find_the_run_own_login_under_the_base_path(tmp_path: Path) -> None:
+    file = login_file(tmp_path)
+    found = login_requests(["bearer=X", f"login={file}", "header:k=V"], "http://h:1/api/")
+    assert found == {("POST", "/api/items")}
+    assert login_requests(["bearer=X"], "http://h:1/api") == frozenset()
+
+
+def test_a_bad_login_file_is_a_one_line_error(tmp_path: Path) -> None:
+    (tmp_path / "bad.json").write_text("{}")
+    with pytest.raises(EvalError, match="--auth login="):
+        login_requests([f"login={tmp_path / 'bad.json'}"], "http://h:1/api")
+
+
+def test_the_login_operation_is_named_so_it_gets_no_mutant(tmp_path: Path) -> None:
+    spec = tmp_path / "openapi.yml"
+    spec.write_text(SPEC)
+    routes = Routes(ingest(spec), "http://h:1/api")
+    assert login_operation_ids(routes, frozenset({("POST", "/api/items")})) == {"createItem"}
+    assert login_operation_ids(routes, frozenset({("POST", "/api/nowhere")})) == frozenset()
+
+
+def test_main_leaves_the_login_operation_out_of_the_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = tmp_path / "openapi.yml"
+    spec.write_text(SPEC)
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    file = login_file(tmp_path)
+    # Nothing listens at this address, so the run fails after the plan is made: all this looks at.
+    main(
+        [
+            "--suite", str(suite), "--spec", str(spec), "--target", "http://127.0.0.1:1/api",
+            "--service", "items", "--auth", f"login={file}", "--control-runs", "1",
+            "--out", str(tmp_path / "out.json"), "--history-root", str(tmp_path),
+        ]
+    )  # fmt: skip
+    assert "not mutated, the run's own login: createItem" in capsys.readouterr().out

@@ -513,6 +513,12 @@ def _with_file_login(
     return Auth(fixed.headers, fixed.params, fixed.secrets, (*fixed.uses, use), login)
 
 
+def login_file_path(path: str) -> str:
+    """The path (under the target's base path) a login file's request goes to, once the file is
+    checked as `--auth login=FILE` checks it. For a tool that must know which request is a login."""
+    return _load_login_file(path).path
+
+
 @dataclass(frozen=True)
 class _LoginFile:
     """What a login file says, checked; the body still holds its `${NAME}` placeholders."""
