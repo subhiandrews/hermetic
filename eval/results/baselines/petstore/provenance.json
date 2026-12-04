@@ -11,14 +11,14 @@
   },
   "spec_hash": "283ba7bad320cf4e98519ed7fe416592c86cb75d172a5fd2b4c4173fbdcf7ca1",
   "evaluated_with": {
-    "hermetic": "eval/mutation as of PR #133 before its review fixes (branch commit 2fc3577); not re-run on 972463f. The markdown's 'Baseline failures' line was rendered by that earlier code (not de-duplicated or sorted as the merged run.py does), so a re-run on main may list it differently; the verdict counts are unaffected in kind but a fresh run on main is the stricter reference.",
+    "hermetic": "main at a5c3677 (includes the PR #133 review fixes); re-run on 2026-12-03, replacing the earlier run made before those fixes",
     "seed": 2,
     "mutants": 60,
     "per_operation": 8,
     "control_runs": 3,
     "auth": "--auth header:api_key=PETSTORE_API_KEY (value not recorded)"
   },
-  "reproduce": "uv run python -m eval.mutation.run --suite ~/hermetic-test-petstore/suite --spec ~/hermetic-test-petstore/openapi.json --target http://localhost:8083/api/v3 --service petstore3 --auth header:api_key=PETSTORE_API_KEY --mutants 60 --per-operation 8 --seed 2 --control-runs 3 --sanity --out eval/results/mutation-petstore3-b.json",
+  "reproduce": "uv run python -m eval.mutation.run --suite ~/hermetic-test-petstore/suite --spec ~/hermetic-test-petstore/openapi.json --target http://localhost:8083/api/v3 --service petstore3 --auth header:api_key=PETSTORE_API_KEY --mutants 60 --per-operation 8 --seed 2 --control-runs 3 --sanity --out eval/results/mutation-petstore3-main.json",
   "headline": {
     "killed": 41,
     "survived": 9,
@@ -31,6 +31,6 @@
     "remove_auth_check never fired: this Petstore never answers 401/403, so auth recall is not measured here.",
     "Survivors can be equivalent mutants; a test that never reaches an operation cannot kill its mutants.",
     "The latest petstore history run (20261202T155616Z-fc7e95) re-ran this suite without generating; its record has no prompt version.",
-    "Produced before PR #133's review fixes (killed requires the mutant to have fired and no proxy errors; control proxy errors are a problem). Re-run on main to get a baseline made by the merged code."
+    "Re-run on merged main gave the same verdict counts as the earlier pre-review run (41 killed, 9 survived, 10 not exercised, 0 errored); control 97 pass / 47 fail / 0 flaky; all_500 killed."
   ]
 }
