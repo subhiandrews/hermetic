@@ -31,7 +31,7 @@ from hermetic.usage import GenerationUsage
 # Bump when SYSTEM_PROMPT or build_prompt changes in a way that should rewrite every test.
 # SYSTEM_PROMPT is built from the validator's lists, so an edit there changes it too: a test
 # pins its hash and fails until someone decides whether to bump this.
-PROMPT_VERSION = "9"
+PROMPT_VERSION = "10"
 
 # A test the validator refuses costs a second paid call (or the operation goes without a test),
 # so the names validation refuses are listed.
@@ -105,6 +105,14 @@ Rules for the module:
   4xx or 422 whose description says validation failed, or the text states it. Otherwise a
   violation test asserts only that the status is not 5xx and is one the operation declares
   (or a 2xx), and its failure message says the spec does not promise rejection.
+- For an operation that is a POST, PUT or PATCH with a JSON request body, also write one test
+  that sends an empty body (`json={{}}`, or no body where the schema has required fields), under
+  the rule above: a 4xx is asserted only where the spec or docs promise it, else only that the
+  status is not 5xx. After that request the same test sends one harmless follow-up with
+  `hermetic_client` that the empty body should not affect (a repeat of a valid request for this
+  operation, or a read of an id that cannot exist) and asserts the status is below 500, with a
+  message saying the service failed after an empty body. Never make the follow-up a request
+  that changes or deletes anything the test did not create.
 - Use only ids, names, slugs and other values the test created itself (through the operations
   it needs) or, in a request that changes nothing, read from a list response.
   Never write a literal id or name the test did not create (a comment id 1, a user "bob"):

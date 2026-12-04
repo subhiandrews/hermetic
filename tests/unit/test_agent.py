@@ -113,9 +113,17 @@ def test_the_system_prompt_asks_for_tests_that_blame_the_service_only_when_it_is
     assert "accepts any 2xx status the spec declares for\n  it" in SYSTEM_PROMPT
 
 
+def test_the_system_prompt_probes_an_empty_body_and_then_a_follow_up() -> None:
+    assert "also write one test\n  that sends an empty body" in SYSTEM_PROMPT
+    assert "a 4xx is asserted only where the spec or docs promise it" in SYSTEM_PROMPT
+    assert "one harmless follow-up with\n  `hermetic_client`" in SYSTEM_PROMPT
+    assert "asserts the status is below 500" in SYSTEM_PROMPT
+    assert "the service failed after an empty body" in SYSTEM_PROMPT
+
+
 def test_editing_the_system_prompt_forces_a_prompt_version_decision() -> None:
     digest = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-    assert (PROMPT_VERSION, digest) == ("9", "6d69d9431f94"), (
+    assert (PROMPT_VERSION, digest) == ("10", "33fd96fb87a8"), (
         "SYSTEM_PROMPT changed (it includes the validator's name lists): bump PROMPT_VERSION if "
         "every test should be rewritten, then update this pin"
     )
