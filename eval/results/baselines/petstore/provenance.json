@@ -1,0 +1,35 @@
+{
+  "what": "Fault recall of the Petstore suite under the spec-driven mutation proxy (eval/mutation), the reference point for later prompt or generator changes.",
+  "service": "petstore (Swagger Petstore v3, swaggerapi/petstore3:latest 1.0.29)",
+  "suite": {
+    "path": "~/hermetic-test-petstore/suite",
+    "manifest_sha256": "e75f7b364197196f2a072bcb6d5e9556d592bc08a1e5325bf20a6812d5f0d818",
+    "generated_by_run": "20261202T141909Z-aca33b",
+    "prompt_version": "8",
+    "hermetic_version_at_generation": "0.7.0",
+    "generation_cost_usd": 0.4692
+  },
+  "spec_hash": "283ba7bad320cf4e98519ed7fe416592c86cb75d172a5fd2b4c4173fbdcf7ca1",
+  "evaluated_with": {
+    "hermetic": "main at 972463f (eval PR #133)",
+    "seed": 2,
+    "mutants": 60,
+    "per_operation": 8,
+    "control_runs": 3,
+    "auth": "--auth header:api_key=PETSTORE_API_KEY (value not recorded)"
+  },
+  "reproduce": "uv run python -m eval.mutation.run --suite ~/hermetic-test-petstore/suite --spec ~/hermetic-test-petstore/openapi.json --target http://localhost:8083/api/v3 --service petstore3 --auth header:api_key=PETSTORE_API_KEY --mutants 60 --per-operation 8 --seed 2 --control-runs 3 --sanity --out eval/results/mutation-petstore3-b.json",
+  "headline": {
+    "killed": 41,
+    "survived": 9,
+    "not_exercised": 10,
+    "recall": "41/50 = 82.0%",
+    "control": "97 passing in every run, 47 failing in every run, 0 flaky; all_500 killed (sanity ok)"
+  },
+  "caveats": [
+    "One service, one suite generation, one seed: a pointer, not a measurement; compare k=3 generations as mean and range.",
+    "remove_auth_check never fired: this Petstore never answers 401/403, so auth recall is not measured here.",
+    "Survivors can be equivalent mutants; a test that never reaches an operation cannot kill its mutants.",
+    "The latest petstore history run (20261202T155616Z-fc7e95) re-ran this suite without generating; its record has no prompt version."
+  ]
+}
