@@ -244,6 +244,11 @@
             "default": 0,
             "title": "Tests After Break",
             "type": "integer"
+          },
+          "transient": {
+            "default": 0,
+            "title": "Transient",
+            "type": "integer"
           }
         },
         "required": [
@@ -262,6 +267,11 @@
             },
             "title": "Canaries",
             "type": "array"
+          },
+          "fails_run": {
+            "default": false,
+            "title": "Fails Run",
+            "type": "boolean"
           }
         },
         "title": "CanaryReport",

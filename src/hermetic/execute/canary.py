@@ -15,7 +15,9 @@ each test. There are two, each with its own health rule:
   that exists can miss.
 
 The first test after which a canary stops being healthy is named; if it recovers and fails
-again, that is recorded as a new break.
+again, that is recorded as a new break. A failing probe after a test is sent once more after a
+short delay (`CONFIRM_DELAY`): only if that one fails too is it a break, and one that answers
+healthily again is counted as a transient failure and blamed on no test.
 
 What this cannot tell: a canary that answers does not prove the other operations do, and a
 break after a test may have a cause that is not the test (a crash, a timer). It is a finding
@@ -27,6 +29,7 @@ from __future__ import annotations
 import itertools
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -53,6 +56,7 @@ CANARY_TIMEOUT = 5.0  # seconds a probe waits: a hung service must not add 30 s 
 MAX_PROBES = 10_000  # requests the canary sends in one run
 SLOW_AFTER = 3  # no answers in a row after which the canary is sent only now and then
 SLOW_EVERY = 10  # ... that is, after every tenth test
+CONFIRM_DELAY = 0.5  # seconds between a failing probe and the one that confirms it
 MAX_VALUE_CHARS = 200  # the longest example or default a canary request carries
 
 # What a canary request may be made of: plain segments, and nothing that could move the path.
@@ -439,8 +443,12 @@ class CanaryWatch:
     the run (a service that was not healthy to begin with proves nothing). After that, the
     transition from healthy to failing is recorded once, naming the test that had just run.
     While it keeps failing, later tests are counted and not blamed; when it answers again that
-    is recorded and the next break is a new one. The probes are bounded: at most `MAX_PROBES`
-    for all of a run's canaries together,
+    is recorded and the next break is a new one. A failing probe is confirmed first: it is sent
+    again after `CONFIRM_DELAY`, and a break is recorded only when that fails too (and names the
+    test the first failing probe followed); one that is healthy again is counted as transient and
+    blamed on no test. The confirmation applies to the change from healthy to failing, never
+    while the canary is already broken. The probes are bounded: at most `MAX_PROBES`
+    for all of a run's canaries together (a confirmation is one of them),
     and after `SLOW_AFTER` unanswered probes in a row only every `SLOW_EVERY`th test is probed,
     so a hung service does not add a timeout to every test.
     """
@@ -452,7 +460,10 @@ class CanaryWatch:
         *,
         clock: Callable[[], str] = _now,
         budget: ProbeBudget | None = None,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
+        self._sleep = sleep
+        self._transient = 0
         self._budget = budget or ProbeBudget()
         self._operation = operation
         self._probe = probe
@@ -519,7 +530,22 @@ class CanaryWatch:
         elif healthy:
             self._last_healthy = answer.status
         elif not self._broken:
-            self._break(test_id, answer)
+            self._confirm(test_id, answer)
+
+    def _confirm(self, test_id: str, first: Answer) -> None:
+        """A probe failed after a healthy one: send it once more before blaming `test_id`."""
+        if self._budget.used >= MAX_PROBES:  # no request left to confirm with: no finding
+            self._stopped = True
+            self._note = f"the canary was not sent again after {MAX_PROBES} requests"
+            return
+        (self._sleep or time.sleep)(CONFIRM_DELAY)
+        again, healthy = self._ask()
+        self._silent = 0 if again.status is not None else self._silent + 1
+        if healthy:  # it answered again at once: a hiccup, not a break
+            self._transient += 1
+            self._last_healthy = again.status
+        else:
+            self._break(test_id, first)
 
     def _break(self, test_id: str, answer: Answer) -> None:
         self._broken = True
@@ -566,6 +592,7 @@ class CanaryWatch:
                 for b in self._breaks
             ],
             breaks_omitted=self._omitted,
+            transient=self._transient,
             tests_after_break=self._after,
             note=None if self._note is None else _clean(self._note, mask),
         )

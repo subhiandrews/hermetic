@@ -359,9 +359,11 @@ class HermeticPlugin:
         auth: Auth | None = None,
         responses: ResponseCheck | None = None,
         canary: Sequence[CanaryOperation] = (),
+        canary_sleep: Callable[[float], None] | None = None,
     ) -> None:
         self._responses = responses
         self._canary = list(canary)
+        self._canary_sleep = canary_sleep
         self._watches: list[CanaryWatch] = []
         self._canary_began = False
         self._canary_fault: str | None = None
@@ -556,7 +558,7 @@ class HermeticPlugin:
                 self._auth,
                 no_proxy=lambda: bool(self.configured_secrets()),
             )
-            watch = CanaryWatch(operation, probe, budget=budget)
+            watch = CanaryWatch(operation, probe, budget=budget, sleep=self._canary_sleep)
             self._watches.append(watch)
             watch.start()
 
