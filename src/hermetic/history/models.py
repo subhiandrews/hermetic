@@ -139,7 +139,8 @@ class Outage(_Frozen):
 
 CanaryState = Literal["watched", "unavailable"]
 MAX_CANARY_BREAKS = 20  # breaks a run records; `breaks_omitted` counts the rest
-MAX_CANARY_TEXT = 300  # characters of any one text the canary records
+MAX_CANARY_TEXT = 300  # characters of any one text the canary records, except a break's
+# test_id and recovered_after (kept exact so they match the test's result)
 
 
 class CanaryBreak(_Frozen):

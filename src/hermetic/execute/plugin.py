@@ -598,12 +598,7 @@ class HermeticPlugin:
             return self._finish_canary()
         except Exception as exc:  # informational: the results must still be read
             _logger.warning("service canary failed at report: %s", type(exc).__name__)
-            return [
-                unavailable(
-                    "the canary report could not be made (an error of its own)", c.name, c.kind
-                )
-                for c in self._canary
-            ]
+            return [unavailable(FAULT_REPORT, c.name, c.kind) for c in self._canary]
 
     def _finish_canary(self) -> list[CanaryProbeReport]:
         known = self.known_secrets()

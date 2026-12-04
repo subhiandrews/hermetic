@@ -351,6 +351,16 @@ def test_later_tests_are_counted_and_not_blamed() -> None:
     assert report.tests_after_break == 3 and report.breaks[0].tests_after == 3
 
 
+def test_a_second_break_answers_for_the_status_the_recovery_gave() -> None:
+    watcher = CanaryWatch(TOLERANT, Script(404, 404, 503, 201, 500))
+    watcher.start()
+    for test in ("t1", "t2", "t3", "t4"):
+        watcher.after_test(test)
+    first, second = watcher.report().breaks
+    assert (first.before, first.recovered_after) == (404, "t3")
+    assert (second.test_id, second.before, second.after) == ("t4", 201, 500)
+
+
 def test_a_recovery_is_recorded_and_a_second_break_is_a_new_finding() -> None:
     watcher = watch(Script(200, 200, 503, 200, 200, 404, 404, 200))
     for test in ("t1", "t2", "t3", "t4", "t5", "t6", "t7"):

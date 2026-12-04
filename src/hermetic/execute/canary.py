@@ -14,7 +14,8 @@ each test. There are two, each with its own health rule:
   working service says to a missing id. It sees a store a test corrupted, which a read of data
   that exists can miss.
 
-The first test after which a canary stops being healthy is named, once for each canary.
+The first test after which a canary stops being healthy is named; if it recovers and fails
+again, that is recorded as a new break.
 
 What this cannot tell: a canary that answers does not prove the other operations do, and a
 break after a test may have a cause that is not the test (a crash, a timer). It is a finding
@@ -309,7 +310,10 @@ class CanaryProbe:
     and whether a proxy may see the credential is decided as the test clients decide it. The
     credential, the redirect rule and the origin check are those of `hermetic_client`: only the
     target is ever called, and a redirect is not followed. Nothing is recorded as an exchange,
-    and the body of the answer is never read.
+    and the body of the answer is never read. A fresh connection per probe is deliberate: a
+    kept-alive one to a crashed or restarted service could report a stale or spurious no
+    answer, which is what the canary must see accurately; it costs at most two handshakes per
+    test.
     """
 
     def __init__(
@@ -467,6 +471,7 @@ class CanaryWatch:
         self._silent = 0 if answer.status is not None else self._silent + 1
         if healthy and self._broken:
             self._broken = False
+            self._last_healthy = answer.status  # the next break answers for this, not an older one
             self._silent = 0
             self._waited = 0
             if self._open is not None:
