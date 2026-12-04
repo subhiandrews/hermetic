@@ -15,11 +15,12 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from hermetic.cli import app
+from hermetic.cli import _broke, app
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth, AuthError
 from hermetic.execute.canary import (
     _SAFE_PATH,
+    CONFIRM_DELAY,
     MAX_PROBES,
     SLOW_AFTER,
     SLOW_EVERY,
@@ -50,7 +51,7 @@ from hermetic.ingest import ServiceModel, ingest
 from hermetic.ingest.models import Operation, Parameter, Response
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import render_markdown
-from hermetic.runner import run_suite
+from hermetic.runner import first_break, run_suite
 from tests.factories import make_record, make_result
 
 runner = CliRunner()
@@ -325,19 +326,23 @@ class Script:
         return Answer(value)
 
 
+def no_wait(_seconds: float) -> None:
+    """The delay before a confirming probe, skipped."""
+
+
 def watch(script: Script) -> CanaryWatch:
-    watcher = CanaryWatch(OPERATION, script, clock=lambda: "T")
+    watcher = CanaryWatch(OPERATION, script, clock=lambda: "T", sleep=no_wait)
     watcher.start()
     return watcher
 
 
 def test_the_first_break_names_the_test_that_had_just_run() -> None:
-    watcher = watch(Script(200, 200, 200, 500))
+    watcher = watch(Script(200, 200, 200, 500, 500))
     for test in ("t1", "t2", "t3"):
         watcher.after_test(test)
     report = watcher.report()
     assert report.state == "watched" and report.operation == "GET /ping"
-    assert report.probes == 4
+    assert report.probes == 5  # the one before the first test, one after each, one to confirm
     (found,) = report.breaks
     assert (found.test_id, found.before, found.after) == ("t3", 200, 500)
     assert found.detail == "answered 500" and found.at == "T" and found.recovered_after is None
@@ -354,7 +359,7 @@ def test_later_tests_are_counted_and_not_blamed() -> None:
 
 
 def test_a_second_break_answers_for_the_status_the_recovery_gave() -> None:
-    watcher = CanaryWatch(TOLERANT, Script(404, 404, 503, 201, 500))
+    watcher = CanaryWatch(TOLERANT, Script(404, 404, 503, 503, 201, 500, 500), sleep=no_wait)
     watcher.start()
     for test in ("t1", "t2", "t3", "t4"):
         watcher.after_test(test)
@@ -364,7 +369,7 @@ def test_a_second_break_answers_for_the_status_the_recovery_gave() -> None:
 
 
 def test_a_recovery_is_recorded_and_a_second_break_is_a_new_finding() -> None:
-    watcher = watch(Script(200, 200, 503, 200, 200, 404, 404, 200))
+    watcher = watch(Script(200, 200, 503, 503, 200, 200, 404, 404, 404, 200))
     for test in ("t1", "t2", "t3", "t4", "t5", "t6", "t7"):
         watcher.after_test(test)
     first, second = watcher.report().breaks
@@ -375,7 +380,7 @@ def test_a_recovery_is_recorded_and_a_second_break_is_a_new_finding() -> None:
 
 
 def test_a_service_that_flaps_is_a_bounded_number_of_findings() -> None:
-    watcher = watch(Script(*([200] + [500, 200] * (MAX_CANARY_BREAKS + 5))))
+    watcher = watch(Script(*([200] + [500, 500, 200] * (MAX_CANARY_BREAKS + 5))))
     for index in range(2 * (MAX_CANARY_BREAKS + 5)):
         watcher.after_test(f"t{index}")
     report = watcher.report()
@@ -384,7 +389,7 @@ def test_a_service_that_flaps_is_a_bounded_number_of_findings() -> None:
 
 
 def test_a_break_past_the_cap_is_counted_with_the_tests_after_it() -> None:
-    watcher = watch(Script(*([200] + [500, 200] * MAX_CANARY_BREAKS + [500])))
+    watcher = watch(Script(*([200] + [500, 500, 200] * MAX_CANARY_BREAKS + [500])))
     for index in range(2 * MAX_CANARY_BREAKS + 3):
         watcher.after_test(f"t{index}")
     report = watcher.report()
@@ -408,7 +413,7 @@ def test_no_answer_is_a_break_with_the_reason() -> None:
         watcher.after_test(test)
     (found,) = watcher.report().breaks
     assert (found.test_id, found.after, found.detail) == ("t1", None, "no answer: timeout")
-    assert found.recovered_after == "t3"
+    assert found.recovered_after == "t2"  # blamed for the first answer, not the confirming one
 
 
 def test_a_status_the_spec_does_not_document_is_a_break() -> None:
@@ -441,8 +446,9 @@ def test_the_canary_answering_again_ends_the_backoff() -> None:
     for index in range(SLOW_AFTER + SLOW_EVERY + 2):
         watcher.after_test(f"t{index}")
     report = watcher.report()
-    assert report.breaks[0].recovered_after == f"t{SLOW_AFTER + SLOW_EVERY - 1}"
-    assert report.breaks[1].test_id == f"t{SLOW_AFTER + SLOW_EVERY}"
+    # the confirming request is one of the unanswered ones, so the spacing begins a test sooner
+    assert report.breaks[0].recovered_after == f"t{SLOW_AFTER + SLOW_EVERY - 2}"
+    assert report.breaks[1].test_id == f"t{SLOW_AFTER + SLOW_EVERY - 1}"
 
 
 def test_the_canary_stops_after_its_request_budget() -> None:
@@ -558,6 +564,8 @@ class Service:
         self.status = 200
         self.delay = 0.0
         self.selective = False  # once broken, only a read of a missing id answers 500
+        self.flaky = False  # an empty POST makes the next read answer 500 once, then it recovers
+        self.fail_next = 0
         service = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -566,9 +574,13 @@ class Service:
                 body = self.rfile.read(length) if length else b""
                 service.requests.append((self.command, self.path, dict(self.headers.items())))
                 if self.command == "POST" and body.strip() == b"{}":
-                    service.broken = True
+                    service.broken = not service.flaky
+                    service.fail_next = 1 if service.flaky else 0
                 time.sleep(service.delay)
                 status = 500 if service.broken and self.command == "GET" else service.status
+                if service.fail_next and self.command == "GET":
+                    service.fail_next -= 1
+                    status = 500
                 if service.selective and self.command == "GET":
                     missing = "hermetic-canary-missing" in self.path
                     status = 500 if service.broken and missing else 404 if missing else 200
@@ -598,6 +610,12 @@ class Service:
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join()
+
+
+@pytest.fixture(autouse=True)
+def no_confirmation_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs through the plugin do not wait for the confirming probe."""
+    monkeypatch.setattr("hermetic.execute.canary.CONFIRM_DELAY", 0.0)
 
 
 @pytest.fixture
@@ -772,7 +790,7 @@ def test_a_run_names_the_test_after_which_the_service_stopped_answering(
     (found,) = canary.breaks
     assert found.test_id.endswith("test_create_user_empty_body")
     assert (found.before, found.after) == (200, 500)
-    assert canary.tests_after_break == 2 and canary.probes == 5
+    assert canary.tests_after_break == 2 and canary.probes == 6
     assert [r.status for r in record.results] == ["passed"] * 4
     culprit = next(r for r in record.results if r.test_id == found.test_id)
     assert len(culprit.warnings) == 1 and "service canary" in culprit.warnings[0]
@@ -1215,7 +1233,9 @@ TOLERANT = operation(kind="tolerant", path="/user/hermetic-canary-missing", temp
 
 
 def test_a_404_is_healthy_for_the_tolerant_canary_and_a_500_is_the_break() -> None:
-    watcher = CanaryWatch(TOLERANT, Script(404, 404, 400, 500, 404), clock=lambda: "T")
+    watcher = CanaryWatch(
+        TOLERANT, Script(404, 404, 400, 500, 500, 404), sleep=no_wait, clock=lambda: "T"
+    )
     watcher.start()
     for test in ("t1", "t2", "t3", "t4"):
         watcher.after_test(test)
@@ -1355,3 +1375,353 @@ def test_whole_words_only_so_an_innocent_name_is_not_excluded(tmp_path: Path) ->
     model = spec(tmp_path, paths)
     assert [looks_like_it_has_an_effect(op) for op in model.operations] == [False, False]
     assert tolerant(model).template == "/users/{userId}"
+
+
+# --- the confirming probe: a flap is not a break ---
+
+
+def test_a_failure_that_answers_healthily_again_is_transient_and_blames_no_test() -> None:
+    watcher = watch(Script(200, 500, 200, 200))
+    for test in ("t1", "t2"):
+        watcher.after_test(test)
+    report = watcher.report()
+    assert report.breaks == [] and report.transient == 1 and report.tests_after_break == 0
+    assert report.probes == 4  # the first, one per test, and the confirming one
+
+
+def test_every_kind_of_failure_is_confirmed_before_it_is_blamed() -> None:
+    for first in (500, 503, None, "timeout", "dropped", 404, 201):
+        watcher = watch(Script(200, first, 200))
+        watcher.after_test("t1")
+        report = watcher.report()
+        assert (report.breaks, report.transient) == ([], 1), first
+
+
+def test_a_failure_that_is_still_there_on_the_confirming_probe_is_a_break() -> None:
+    watcher = watch(Script(200, 503, 500))
+    watcher.after_test("t1")
+    report = watcher.report()
+    (found,) = report.breaks
+    # named for the test the first failing probe followed, and with what that probe answered
+    assert (found.test_id, found.before, found.after) == ("t1", 200, 503)
+    assert found.detail == "answered 503"
+    assert report.transient == 0 and report.probes == 3
+
+
+def test_a_failure_that_changes_its_kind_on_the_confirming_probe_is_still_a_break() -> None:
+    watcher = watch(Script(200, 500, "timeout"))
+    watcher.after_test("t1")
+    assert [(b.after, b.detail) for b in watcher.report().breaks] == [(500, "answered 500")]
+
+
+def test_the_confirming_probe_waits_first_and_only_on_the_change_to_failing() -> None:
+    waits: list[float] = []
+    script = Script(200, 200, 500, 500, 500, 500, 200, 200)
+    watcher = CanaryWatch(OPERATION, script, sleep=waits.append)
+    watcher.start()
+    for test in ("t1", "t2", "t3", "t4", "t5"):
+        watcher.after_test(test)
+    # t2 failed and was confirmed; t3 and t4 failed while broken (not confirmed); t5 is healthy
+    assert len(waits) == 1
+    report = watcher.report()
+    assert report.probes == 7 and [b.test_id for b in report.breaks] == ["t2"]
+    assert report.breaks[0].recovered_after == "t5" and report.breaks[0].tests_after == 3
+
+
+def test_a_failure_after_a_recovery_is_confirmed_again() -> None:
+    waits: list[float] = []
+    watcher = CanaryWatch(OPERATION, Script(200, 500, 500, 200, 500, 200, 200), sleep=waits.append)
+    watcher.start()
+    for test in ("t1", "t2", "t3", "t4"):
+        watcher.after_test(test)
+    report = watcher.report()
+    assert [b.test_id for b in report.breaks] == ["t1"]
+    assert report.breaks[0].recovered_after == "t2"
+    assert report.transient == 1 and len(waits) == 2  # the second failure was a hiccup
+
+
+def test_the_confirming_probe_counts_against_the_budget_and_the_backoff() -> None:
+    budget = ProbeBudget()
+    watcher = CanaryWatch(OPERATION, Script(200, None), budget=budget, sleep=no_wait)
+    watcher.start()
+    watcher.after_test("t1")
+    assert budget.used == 3  # the confirming probe is a request like the others
+    watcher.after_test("t2")  # two unanswered in a row, and this is the third
+    assert budget.used == 4
+    for index in range(SLOW_EVERY - 1):  # now spaced out: only every SLOW_EVERYth is sent
+        watcher.after_test(f"later{index}")
+    assert budget.used == 4
+    watcher.after_test("the tenth")
+    assert budget.used == 5
+
+
+def test_a_confirmation_that_answers_resets_the_unanswered_count() -> None:
+    script = Script(200, None, 200, None, 200)
+    watcher = watch(script)
+    for test in ("t1", "t2"):
+        watcher.after_test(test)
+    assert script.calls == 5 and watcher.report().transient == 2  # never spaced out
+
+
+def test_without_a_request_left_a_failure_cannot_be_confirmed_and_is_no_finding() -> None:
+    budget = ProbeBudget()
+    watcher = CanaryWatch(OPERATION, Script(200, 500), budget=budget, sleep=no_wait)
+    watcher.start()
+    budget.used = MAX_PROBES - 1
+    watcher.after_test("t1")
+    report = watcher.report()
+    assert report.breaks == [] and report.transient == 0
+    assert report.note is not None and str(MAX_PROBES) in report.note
+    watcher.after_test("t2")  # stopped
+    assert budget.used == MAX_PROBES
+
+
+def test_the_default_wait_is_short_and_is_a_real_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert 0 < CONFIRM_DELAY <= 1
+    slept: list[float] = []
+    monkeypatch.setattr("hermetic.execute.canary.time.sleep", slept.append)
+    watcher = CanaryWatch(OPERATION, Script(200, 500, 200))
+    watcher.start()
+    watcher.after_test("t1")
+    assert slept == [0.0]  # the autouse fixture set the delay to 0
+
+
+def test_an_older_report_has_no_transient_count_and_no_decision() -> None:
+    assert CanaryProbeReport(kind="strict", state="watched").transient == 0
+    assert CanaryReport().fails_run is False
+
+
+# --- --fail-on-break ---
+
+
+def say(result: Any) -> str:
+    return str(result.stderr)
+
+
+def test_with_the_flag_a_break_fails_the_run_and_one_line_names_the_culprit(
+    service: Service, tmp_path: Path
+) -> None:
+    suite = write_suite(tmp_path, HEALTHY, EMPTY_BODY, READ, ("test_zz", "assert True"))
+    result, store = run(tmp_path, service, suite, "--fail-on-break")
+    assert result.exit_code == 1
+    record = store.get("svc", store.list()[0].run_id)
+    assert record.canary is not None and record.canary.fails_run
+    (found,) = strict(record).breaks
+    lines = [line for line in say(result).splitlines() if "--fail-on-break" in line]
+    assert lines == [
+        f"service stopped answering after {found.test_id} (GET /user/{{name}}): "
+        "failing the run because of --fail-on-break"
+    ]
+    # nothing about the tests changed, the culprit included
+    assert [r.status for r in record.results] == ["passed"] * 4
+    assert all(r.cause is None for r in record.results)
+    assert "This run fails because of --fail-on-break" in result.output
+
+
+def test_the_default_is_off_and_the_same_break_changes_nothing(
+    service: Service, tmp_path: Path
+) -> None:
+    suite = write_suite(tmp_path, EMPTY_BODY, HEALTHY)
+    result, store = run(tmp_path, service, suite)
+    assert result.exit_code == 0 and "fail-on-break" not in say(result)
+    record = store.get("svc", store.list()[0].run_id)
+    assert strict(record).breaks and record.canary is not None and not record.canary.fails_run
+    assert "fails because of --fail-on-break" not in result.output
+
+
+def test_the_flag_can_be_turned_off_explicitly(service: Service, tmp_path: Path) -> None:
+    suite = write_suite(tmp_path, EMPTY_BODY, HEALTHY)
+    result, _ = run(tmp_path, service, suite, "--no-fail-on-break")
+    assert result.exit_code == 0
+
+
+def test_with_the_flag_and_no_break_the_run_passes(service: Service, tmp_path: Path) -> None:
+    suite = write_suite(tmp_path, HEALTHY, HEALTHY)
+    result, store = run(tmp_path, service, suite, "--fail-on-break")
+    assert result.exit_code == 0 and say(result) == ""
+    record = store.get("svc", store.list()[0].run_id)
+    assert record.canary is not None and not record.canary.fails_run
+    assert "fails because of" not in result.output
+
+
+def test_a_canary_that_was_unavailable_never_fails_the_run(
+    service: Service, tmp_path: Path
+) -> None:
+    service.status = 503
+    result, store = run(tmp_path, service, write_suite(tmp_path, HEALTHY), "--fail-on-break")
+    assert result.exit_code == 0 and "--fail-on-break" not in say(result)
+    record = store.get("svc", store.list()[0].run_id)
+    assert strict(record).state == "unavailable"
+    assert record.canary is not None and not record.canary.fails_run
+
+
+def test_a_failing_test_and_a_break_both_exit_1_and_the_line_is_still_said(
+    service: Service, tmp_path: Path
+) -> None:
+    suite = write_suite(tmp_path, EMPTY_BODY, ("test_bad", "assert False"))
+    result, store = run(tmp_path, service, suite, "--fail-on-break")
+    assert result.exit_code == 1
+    assert "failing the run because of --fail-on-break" in say(result)
+    record = store.get("svc", store.list()[0].run_id)
+    assert [r.status for r in record.results] == ["passed", "failed"]
+
+
+def test_a_transient_failure_does_not_fail_the_run(service: Service, tmp_path: Path) -> None:
+    service.flaky = True
+    suite = write_suite(tmp_path, HEALTHY, EMPTY_BODY, ("test_last", "assert True"))
+    result, store = run(tmp_path, service, suite, "--fail-on-break")
+    assert result.exit_code == 0, result.output
+    record = store.get("svc", store.list()[0].run_id)
+    canary = strict(record)
+    assert canary.breaks == [] and canary.transient == 1 and canary.probes == 5
+    assert all(not r.warnings for r in record.results)
+    assert "answered again on the next request" in result.output
+
+
+def test_the_petstore_pattern_fails_the_run_naming_the_tolerant_canary(
+    service: Service, tmp_path: Path
+) -> None:
+    service.selective = True
+    spec(tmp_path, users())
+    suite = write_suite(tmp_path, HEALTHY, EMPTY_BODY, ("test_after", "assert True"))
+    result = runner.invoke(
+        app,
+        [
+            "run", str(suite), "--target", service.url, "--service", "svc",
+            "--spec", str(tmp_path / "spec.json"), "--no-auth", "--fail-on-break",
+            "--history-dir", str(tmp_path / "h"),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 1
+    assert "test_create_user_empty_body (GET /user/{username}): failing the run" in say(result)
+    store = FileRunStore(tmp_path / "h")
+    record = store.get("svc", store.list()[0].run_id)
+    assert [r.status for r in record.results] == ["passed"] * 3
+
+
+def test_the_flag_without_the_canary_is_a_usage_error(service: Service, tmp_path: Path) -> None:
+    suite = write_suite(tmp_path, HEALTHY)
+    result, store = run(tmp_path, service, suite, "--fail-on-break", "--no-canary")
+    assert result.exit_code == 2
+    assert say(result).strip() == "error: --fail-on-break needs the canary: drop --no-canary"
+    assert service.requests == [] and store.list() == []
+
+
+def test_the_flag_without_a_spec_is_a_usage_error(service: Service, tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "run", str(write_suite(tmp_path, HEALTHY)), "--target", service.url, "--no-auth",
+            "--fail-on-break", "--history-dir", str(tmp_path / "h"),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 2
+    expected = "error: --fail-on-break needs --spec: the canary is chosen from it"
+    assert say(result).strip() == expected
+    assert service.requests == []
+
+
+class BrokenSink:
+    def publish(self, record: Any) -> None:
+        raise RuntimeError("sink down")
+
+
+def test_a_sink_that_fails_after_the_run_still_exits_1_for_a_break(
+    service: Service, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hermetic.cli.load_sinks", lambda *_a, **_k: [BrokenSink()])
+    suite = write_suite(tmp_path, EMPTY_BODY, HEALTHY)
+    result, _ = run(tmp_path, service, suite, "--fail-on-break")
+    assert result.exit_code == 1
+    assert "sink down" in say(result)
+    assert "failing the run because of --fail-on-break" in say(result)
+    (tmp_path / "ok").mkdir()
+    ok = write_suite(tmp_path / "ok", HEALTHY)
+    result, _ = run(tmp_path / "ok", service, ok, "--fail-on-break")
+    assert result.exit_code == 2  # no break: a sink failure alone is as it was
+    assert "--fail-on-break" not in say(result).replace("sink down", "")
+
+
+def test_the_line_is_masked_with_the_run_credentials_and_escaped(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secret = "s3cret-token-123456"
+    found = CanaryBreak(
+        test_id=f"t.py::test_\x1b[2J_{secret}", before=200, after=500, detail="answered 500"
+    )
+    probe = CanaryProbeReport(
+        kind="strict", operation=f"GET /x/{secret}", state="watched", breaks=[found]
+    )
+    record = make_record(canary=CanaryReport(canaries=[probe], fails_run=True))
+    auth = Auth({"Authorization": f"Bearer {secret}"}, {}, frozenset({secret}), ())
+    assert _broke(record, auth, "http://user:pw-9876@host:1") is True
+    line = capsys.readouterr().err
+    assert secret not in line and "\x1b" not in line
+    assert "\\x1b" in line and line.count("\n") == 1
+    assert line.endswith("because of --fail-on-break\n")
+
+
+def test_a_token_learned_during_the_run_is_masked_in_the_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Learned(Auth):
+        def all_secrets(self) -> frozenset[str]:
+            return frozenset({"fetched-token-777"})
+
+    found = CanaryBreak(test_id="t.py::test_fetched-token-777", before=1, after=500, detail="d")
+    probe = CanaryProbeReport(kind="strict", operation="GET /x", state="watched", breaks=[found])
+    record = make_record(canary=CanaryReport(canaries=[probe], fails_run=True))
+    assert _broke(record, Learned({}, {}, frozenset(), ()), "http://h") is True
+    assert "fetched-token-777" not in capsys.readouterr().err
+
+
+def test_without_a_decision_there_is_no_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _broke(make_record(), None, "http://h") is False
+    found = CanaryBreak(test_id="t", before=1, after=2, detail="d")
+    probe = CanaryProbeReport(kind="strict", state="watched", breaks=[found])
+    assert _broke(make_record(canary=CanaryReport(canaries=[probe])), None, "http://h") is False
+    marked = CanaryReport(canaries=[unavailable("x")], fails_run=True)  # cannot happen: no culprit
+    assert _broke(make_record(canary=marked), None, "http://h") is False
+    assert capsys.readouterr().err == ""
+
+
+def broken_probe(
+    kind: Literal["strict", "tolerant"], test: str, at: str | None
+) -> CanaryProbeReport:
+    found = CanaryBreak(test_id=test, before=200, after=500, detail="d", at=at)
+    return CanaryProbeReport(kind=kind, operation=f"GET /{kind}", state="watched", breaks=[found])
+
+
+def test_the_first_break_is_the_earliest_one_and_an_unavailable_canary_has_none() -> None:
+    assert first_break(CanaryReport()) is None
+    assert first_break(CanaryReport(canaries=[unavailable("x")])) is None
+    early, late = "2026-01-01T00:00:00", "2026-01-02T00:00:00"
+    both = CanaryReport(
+        canaries=[broken_probe("strict", "late", late), broken_probe("tolerant", "early", early)]
+    )
+    found = first_break(both)
+    assert found is not None and (found[0].kind, found[1].test_id) == ("tolerant", "early")
+    untimed = CanaryReport(
+        canaries=[broken_probe("strict", "a", None), broken_probe("tolerant", "b", None)]
+    )
+    found = first_break(untimed)
+    assert found is not None and found[1].test_id == "a"
+    mixed = CanaryReport(
+        canaries=[broken_probe("strict", "a", None), broken_probe("tolerant", "b", early)]
+    )
+    found = first_break(mixed)
+    assert found is not None and found[1].test_id == "b"
+
+
+def test_the_reports_say_the_run_fails_because_of_the_flag() -> None:
+    probe = CanaryProbeReport(
+        kind="strict", operation="GET /p", state="watched", probes=2, transient=2
+    )
+    record = make_record(canary=CanaryReport(canaries=[probe], fails_run=True))
+    markdown, html = render_markdown(record), render_html(record)
+    for text in (markdown, html):
+        assert "This run fails because of --fail-on-break" in text
+        assert "2 failures answered again on the next request" in text
+        assert "answered after every test" not in text  # two requests failed: not every test
+    off = make_record(canary=CanaryReport(canaries=[probe]))
+    assert "fails because of" not in render_markdown(off) + render_html(off)

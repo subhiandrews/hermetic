@@ -26,7 +26,13 @@ from hermetic.discover import (
 )
 from hermetic.discover import discover as run_discovery
 from hermetic.execute import ExecuteError, check_target, resolve_target
-from hermetic.execute.auth import AuthError, check_identity_name, parse_identities, resolve_auth
+from hermetic.execute.auth import (
+    Auth,
+    AuthError,
+    check_identity_name,
+    parse_identities,
+    resolve_auth,
+)
 from hermetic.execute.identities import check_identities
 from hermetic.execute.mocks import MockError, check_mock, check_mock_name
 from hermetic.generate import (
@@ -79,8 +85,9 @@ from hermetic.publish import (
     require_tests,
     write_suite_zip,
 )
+from hermetic.redact import mask_prose, url_secrets
 from hermetic.report import SinkContext, SinkError, load_sinks
-from hermetic.runner import run_suite
+from hermetic.runner import first_break, run_suite
 from hermetic.service import InvalidServiceError, resolve_service
 
 # Where `run` and `serve` read the history location from when --history-dir is not given: the
@@ -906,6 +913,17 @@ def run(
             "rate limit counts it.",
         ),
     ] = True,
+    fail_on_break: Annotated[
+        bool,
+        typer.Option(
+            "--fail-on-break/--no-fail-on-break",
+            help="Needs the canary. Exit 1 when a canary recorded a break, that is, the service "
+            "stopped answering after a test and still did not answer when sent once more, as "
+            "tests do. The run is recorded and reported as usual, one line names the first test "
+            "it followed, and no test's status changes (the test passed its own assertions). The "
+            "break is a finding about timing, not proof the test caused it. Off by default.",
+        ),
+    ] = False,
     config: ConfigOption = None,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
@@ -933,6 +951,12 @@ def run(
         raise typer.Exit(code=2)
     if model_id is not None and not generate_first:
         typer.echo("error: --model needs --generate: it picks what writes the tests", err=True)
+        raise typer.Exit(code=2)
+    if fail_on_break and not canary:
+        typer.echo("error: --fail-on-break needs the canary: drop --no-canary", err=True)
+        raise typer.Exit(code=2)
+    if fail_on_break and spec is None:
+        typer.echo("error: --fail-on-break needs --spec: the canary is chosen from it", err=True)
         raise typer.Exit(code=2)
     if seed_access_file and not (generate_first and identity):
         typer.echo(
@@ -1023,6 +1047,7 @@ def run(
             logs=log_sources,
             coverage=coverage_source,
             canary=canary,
+            fail_on_break=fail_on_break,
         )
     except (
         IngestError,
@@ -1043,8 +1068,10 @@ def run(
         record = exc.record if isinstance(exc, SinkError | RunStoreError) else None
         if record is None:
             raise typer.Exit(code=2) from exc
-        raise typer.Exit(code=1 if _any_failed(record) else 2) from exc
-    if _any_failed(record):
+        broke = _broke(record, credentials, target)  # always said, even when tests failed too
+        raise typer.Exit(code=1 if _any_failed(record) or broke else 2) from exc
+    broke = _broke(record, credentials, target)
+    if _any_failed(record) or broke:
         raise typer.Exit(code=1)
 
 
@@ -1177,6 +1204,29 @@ def _machine_hosts() -> list[str]:
     # IPv4 and IPv6 alike; an IPv6 address is bracketed and loses its zone, as in a `Host` header.
     addresses = {str(info[4][0]).partition("%")[0] for info in found}
     return [name, *sorted(f"[{a}]" if ":" in a else a for a in addresses)]
+
+
+def _broke(record: RunRecord, credentials: Auth | None, target: str) -> bool:
+    """Whether `--fail-on-break` fails the run; if so, say why on stderr, in one line.
+
+    The text was masked when the canary was reported; it is masked again with every credential
+    the run has now (a token a login fetched included) and made printable, as the other recorded
+    text the command prints.
+    """
+    canary = record.canary
+    found = first_break(canary) if canary is not None and canary.fails_run else None
+    if canary is None or found is None:
+        return False
+    probe, culprit = found
+    secrets = url_secrets(target).everything() | (
+        credentials.all_secrets() if credentials else set()
+    )
+    line = (
+        f"service stopped answering after {culprit.test_id} ({probe.operation}): "
+        "failing the run because of --fail-on-break"
+    )
+    typer.echo(printable(mask_prose(line, secrets)), err=True)
+    return True
 
 
 def _any_failed(record: RunRecord) -> bool:

@@ -281,6 +281,11 @@ CANARY_TITLES = {
 }
 
 
+FAILS_RUN = (
+    "This run fails because of --fail-on-break (exit code 1): the tests' own results are unchanged"
+)
+
+
 def probe_lines(canary: CanaryProbeReport) -> list[str]:
     """What one canary saw, one plain line each (the reports escape them): the read it sent
     after every test, and for each break the test it followed and what the canary answered
@@ -292,13 +297,18 @@ def probe_lines(canary: CanaryProbeReport) -> list[str]:
         return [f"{title}{what}: not run: {canary.reason or 'no reason was recorded'}"]
     name = canary.operation or "no operation"
     lines = []
-    if not canary.breaks and not canary.breaks_omitted:
+    if not canary.breaks and not canary.breaks_omitted and not canary.transient:
         lines.append(
             f"{title} {name}: {counted(canary.probes, 'request')}, answered after every test"
         )
     else:
         lines.append(
             f"{title} {name} is sent after every test; {counted(canary.probes, 'request')} sent"
+        )
+    if canary.transient:
+        lines.append(
+            f"{counted(canary.transient, 'failure')} answered again on the next request, sent "
+            "moments later: counted as transient, and no test is blamed"
         )
     for found in canary.breaks:
         before = "nothing healthy" if found.before is None else str(found.before)
@@ -325,6 +335,8 @@ def probe_lines(canary: CanaryProbeReport) -> list[str]:
 def canary_lines(canary: CanaryReport) -> list[str]:
     """The lines of every canary of a run, the strict one first."""
     lines = [line for probe in canary.canaries for line in probe_lines(probe)]
+    if canary.fails_run:
+        lines.append(FAILS_RUN)
     return lines or ["Not run: no canary was recorded"]
 
 

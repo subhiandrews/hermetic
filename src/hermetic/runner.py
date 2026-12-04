@@ -31,7 +31,7 @@ from hermetic.history import (
     SuiteChange,
     TestResult,
 )
-from hermetic.history.models import CanaryProbeReport, CanaryReport, Outage
+from hermetic.history.models import CanaryBreak, CanaryProbeReport, CanaryReport, Outage
 from hermetic.ingest import ServiceModel
 from hermetic.logs import LogSource
 from hermetic.redact import mask_prose, redact_url, url_secrets
@@ -89,9 +89,26 @@ def _canary_choice(
     return chosen, missing
 
 
-def _canary_report(probes: list[CanaryProbeReport]) -> CanaryReport:
-    """The run's canaries, the strict one first."""
-    return CanaryReport(canaries=sorted(probes, key=lambda p: p.kind != "strict"))
+def _canary_report(probes: list[CanaryProbeReport], *, fail_on_break: bool) -> CanaryReport:
+    """The run's canaries, the strict one first.
+
+    `fails_run` is set when `fail_on_break` is on and a watched canary recorded a break; a canary
+    that was unavailable has no break and never fails the run.
+    """
+    ordered = sorted(probes, key=lambda p: p.kind != "strict")
+    return CanaryReport(
+        canaries=ordered,
+        fails_run=fail_on_break and any(p.state == "watched" and p.breaks for p in ordered),
+    )
+
+
+def first_break(canary: CanaryReport) -> tuple[CanaryProbeReport, CanaryBreak] | None:
+    """The earliest recorded break of a run's canaries and the canary that saw it, or None.
+
+    Earliest by the time it was sent; the strict canary first on a tie or when no time is known.
+    """
+    found = [(p, b) for p in canary.canaries if p.state == "watched" for b in p.breaks]
+    return min(found, key=lambda pair: pair[1].at or "~", default=None)
 
 
 class _CodeCoverage:
@@ -148,6 +165,7 @@ def run_suite(
     logs: Mapping[str, LogSource] | None = None,
     coverage: tuple[str, CoverageSource] | None = None,
     canary: bool = True,
+    fail_on_break: bool = False,
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
 
@@ -160,7 +178,9 @@ def run_suite(
     With `canary` (the default), two safe reads of the spec (a strict one and a tolerant one that
     asks for an id that cannot exist) are sent after every test and the run records the first
     test after which the service stopped answering each (`execute/canary.py`); they need a
-    `model`, and without a read to use the record says so. They change no result.
+    `model`, and without a read to use the record says so. They change no result. With
+    `fail_on_break`, a recorded break also sets `record.canary.fails_run`, which the caller turns
+    into a failing exit code; no test's status or cause changes.
 
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
@@ -218,7 +238,9 @@ def run_suite(
         cause_groups_omitted=cause_groups_omitted,
         spec_coverage=_coverage_or_none(model, results, target) if model else None,
         code_coverage=code_coverage,
-        canary=_canary_report([*canary_missing, *canary_reports]) if canary else None,
+        canary=_canary_report([*canary_missing, *canary_reports], fail_on_break=fail_on_break)
+        if canary
+        else None,
     )
     try:
         store.save(record)
