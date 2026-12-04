@@ -908,9 +908,9 @@ def run(
             "exist, healthy on any answer below 500) before the first test and after every test, "
             "with the run's credential, and record the first test after which the service stops "
             "answering each. It skips a GET whose name suggests an effect (logout, login, reset, "
-            "token, ...), by name only. It adds up to two requests per test and changes no "
-            "result. --no-canary turns it off, for a service where even that is too much, or a "
-            "rate limit counts it.",
+            "token, ...), by name only. It adds up to two requests per test (four when a failing "
+            "probe is confirmed) and changes no test result. --no-canary turns it off, for a "
+            "service where even that is too much, or a rate limit counts it.",
         ),
     ] = True,
     fail_on_break: Annotated[
