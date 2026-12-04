@@ -29,7 +29,7 @@ from hermetic.history.models import (
     MAX_CANARY_BREAKS,
     MAX_CANARY_TEXT,
     CanaryBreak,
-    CanaryReport,
+    CanaryProbeReport,
 )
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation, Parameter
@@ -75,14 +75,21 @@ class CanaryOperation:
     statuses: frozenset[int]  # the 2xx codes the spec declares for it
     any_2xx: bool  # it declares `2XX`
     needs_credential: bool
+    # `strict`: a documented 2xx is healthy. `tolerant`: it asks for an id that cannot exist, and
+    # any answer below 500 is healthy (a 404 or 400 is what a service that works answers).
+    kind: Literal["strict", "tolerant"] = "strict"
 
     @property
     def name(self) -> str:
         return f"{self.method} {self.template}"
 
     def accepts(self, status: int | None) -> bool:
-        """Whether `status` is a documented 2xx answer."""
-        if status is None or not 200 <= status < 300:
+        """Whether `status` is a healthy answer: a documented 2xx, or below 500 when tolerant."""
+        if status is None:
+            return False
+        if self.kind == "tolerant":
+            return status < 500
+        if not 200 <= status < 300:
             return False
         return self.any_2xx or status in self.statuses
 
@@ -93,7 +100,7 @@ def has_default_credential(auth: Auth | None) -> bool:
 
 
 def choose_canary(model: ServiceModel, *, has_credential: bool) -> CanaryOperation | str:
-    """The canary operation for `model`, or the reason there is none.
+    """The strict canary operation for `model`, or the reason there is none.
 
     The first operation in spec order that is a `GET` with no request body, no parameter that
     needs a value the spec does not give (a required one must have an `example`, a `default`, a
@@ -115,7 +122,55 @@ def choose_canary(model: ServiceModel, *, has_credential: bool) -> CanaryOperati
     return "every safe read in the spec needs a credential and the run has none"
 
 
-def _candidate(operation: Operation) -> CanaryOperation | None:
+_WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _family(path: str) -> str:
+    return path.strip("/").split("/", 1)[0]
+
+
+def choose_tolerant(model: ServiceModel, *, has_credential: bool) -> CanaryOperation | str:
+    """The tolerant canary operation for `model`, or the reason there is none.
+
+    A `GET` with no request body whose one value the spec does not give is a required path
+    parameter of type string or integer (every other required parameter has a stated value).
+    It is sent an id that cannot exist, so a healthy service answers 404 or 400, and one whose
+    store a test has corrupted answers 5xx, which the strict canary (a read of data that exists)
+    can miss. One that needs no credential comes before any that does. Of those, the one in the
+    path family (its first segment) that the spec lets tests write to most, by `POST`, `PUT`,
+    `PATCH` and `DELETE` operations, is chosen, as that is where a test is most likely to leave
+    something broken; a tie goes to the first in spec order. A pure function of the spec.
+    """
+    found = [c for c in (_candidate(op, tolerant=True) for op in model.operations) if c]
+    open_ones = [c for c in found if not c.needs_credential]
+    eligible = open_ones or (found if has_credential else [])
+    if not eligible:
+        return (
+            "the spec has no GET operation with one required path parameter (a string or an "
+            "integer) and no other value it does not state"
+            if not found
+            else "every such read in the spec needs a credential and the run has none"
+        )
+    writes: dict[str, int] = {}
+    for op in model.operations:
+        if op.method.upper() in _WRITES:
+            writes[_family(op.path)] = writes.get(_family(op.path), 0) + 1
+    return max(eligible, key=lambda c: writes.get(_family(c.template), 0))
+
+
+MISSING_STRING = "hermetic-canary-missing"
+MISSING_INTEGER = "2147483646"
+
+
+def _missing_id(parameter: Parameter) -> str | None:
+    """An id that cannot exist, for a path parameter the spec gives no value for."""
+    schema = parameter.json_schema
+    if parameter.location != "path" or not isinstance(schema, dict) or _stated(schema):
+        return None
+    return {"string": MISSING_STRING, "integer": MISSING_INTEGER}.get(str(schema.get("type")))
+
+
+def _candidate(operation: Operation, *, tolerant: bool = False) -> CanaryOperation | None:
     if operation.method.upper() != "GET" or operation.request_body is not None:
         return None
     if operation.deprecated:
@@ -128,18 +183,24 @@ def _candidate(operation: Operation) -> CanaryOperation | None:
             any_2xx = True
         elif code.isascii() and code.isdigit() and len(code) == 3 and code.startswith("2"):
             statuses.add(int(code))
-    if not statuses and not any_2xx:
+    if not tolerant and not statuses and not any_2xx:
         return None
     by_location: dict[str, dict[str, str]] = {"path": {}, "query": {}, "header": {}}
+    invented = 0
     for parameter in operation.parameters:
         if not parameter.required and parameter.location != "path":
             continue  # optional: left out, so the service's own default applies
         if parameter.location == "cookie":
             return None  # a cookie is state: the canary never sends one
         text = _value(parameter)
+        if text is None and tolerant and not invented:
+            text = _missing_id(parameter)
+            invented += text is not None
         if text is None:
             return None
         by_location[parameter.location][parameter.name] = text
+    if tolerant and not invented:
+        return None  # nothing to make up: this one is a strict canary's
     path = _fill(operation.path, by_location["path"])
     if path is None:
         return None
@@ -155,6 +216,7 @@ def _candidate(operation: Operation) -> CanaryOperation | None:
         statuses=frozenset(statuses),
         any_2xx=any_2xx,
         needs_credential=bool(operation.required_security()),
+        kind="tolerant" if tolerant else "strict",
     )
 
 
@@ -295,14 +357,22 @@ def _clean(text: str, mask: Callable[[str], str] = _same) -> str:
     return printable(mask(text))[:MAX_CANARY_TEXT]
 
 
+class ProbeBudget:
+    """The requests all of a run's canaries have sent, so the bound counts them together."""
+
+    def __init__(self) -> None:
+        self.used = 0
+
+
 class CanaryWatch:
     """The canary's state: healthy, then broken by one test, then perhaps healthy again.
 
-    Before the first test the canary must answer a documented 2xx, or it is `unavailable` for
+    Before the first test the canary must answer healthily, or it is `unavailable` for
     the run (a service that was not healthy to begin with proves nothing). After that, the
     transition from healthy to failing is recorded once, naming the test that had just run.
     While it keeps failing, later tests are counted and not blamed; when it answers again that
-    is recorded and the next break is a new one. The probes are bounded: at most `MAX_PROBES`,
+    is recorded and the next break is a new one. The probes are bounded: at most `MAX_PROBES`
+    for all of a run's canaries together,
     and after `SLOW_AFTER` unanswered probes in a row only every `SLOW_EVERY`th test is probed,
     so a hung service does not add a timeout to every test.
     """
@@ -313,7 +383,9 @@ class CanaryWatch:
         probe: Callable[[], Answer],
         *,
         clock: Callable[[], str] = _now,
+        budget: ProbeBudget | None = None,
     ) -> None:
+        self._budget = budget or ProbeBudget()
         self._operation = operation
         self._probe = probe
         self._clock = clock
@@ -333,6 +405,7 @@ class CanaryWatch:
 
     def _ask(self) -> tuple[Answer, bool]:
         self._probes += 1
+        self._budget.used += 1
         answer = self._probe()
         return answer, self._operation.accepts(answer.status)
 
@@ -361,7 +434,7 @@ class CanaryWatch:
                 if self._waited < SLOW_EVERY:
                     return
                 self._waited = 0
-        if self._probes >= MAX_PROBES:
+        if self._budget.used >= MAX_PROBES:
             self._stopped = True
             self._note = f"the canary was not sent again after {MAX_PROBES} requests"
             return
@@ -403,17 +476,19 @@ class CanaryWatch:
         """Say something about the canary's own working, for the record."""
         self._note = text
 
-    def report(self, mask: Callable[[str], str] = _same) -> CanaryReport:
+    def report(self, mask: Callable[[str], str] = _same) -> CanaryProbeReport:
         """The record. `mask` hides what the run knows to be secret at the time it is called."""
         name = _clean(self._operation.name, mask)
         if not self._available:
-            return CanaryReport(
+            return CanaryProbeReport(
+                kind=self._operation.kind,
                 operation=name,
                 state="unavailable",
                 reason=_clean(self._reason or "the canary did not run", mask),
                 probes=self._probes,
             )
-        return CanaryReport(
+        return CanaryProbeReport(
+            kind=self._operation.kind,
             operation=name,
             state="watched",
             probes=self._probes,
@@ -444,8 +519,13 @@ def _describe(answer: Answer) -> str:
     return f"answered {answer.status}, not a documented 2xx"
 
 
-def unavailable(reason: str, operation: str | None = None) -> CanaryReport:
+def unavailable(
+    reason: str, operation: str | None = None, kind: Literal["strict", "tolerant"] = "strict"
+) -> CanaryProbeReport:
     """A report for a canary that was not run, and why."""
-    return CanaryReport(
-        operation=operation, state="unavailable", reason=printable(reason)[:MAX_CANARY_TEXT]
+    return CanaryProbeReport(
+        kind=kind,
+        operation=operation,
+        state="unavailable",
+        reason=printable(reason)[:MAX_CANARY_TEXT],
     )

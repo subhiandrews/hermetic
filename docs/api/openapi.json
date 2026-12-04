@@ -171,8 +171,8 @@
         "title": "CanaryBreak",
         "type": "object"
       },
-      "CanaryReport": {
-        "description": "What the service canary saw: one safe read, sent after every test (`execute/canary.py`).\n\n`watched`: it answered a documented 2xx before the first test and was sent again after each\ntest. `unavailable`: it was not run, or did not pass before the first test; `reason` says why.",
+      "CanaryProbeReport": {
+        "description": "What one canary saw: one safe read, sent after every test (`execute/canary.py`).\n\n`strict` reads data that exists and is healthy on a documented 2xx; `tolerant` asks for an id\nthat cannot exist and is healthy on any answer below 500. `watched`: it was healthy before\nthe first test and was sent again after each test. `unavailable`: it was not run, or was not\nhealthy before the first test; `reason` says why.",
         "properties": {
           "breaks": {
             "items": {
@@ -185,6 +185,14 @@
             "default": 0,
             "title": "Breaks Omitted",
             "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "strict",
+              "tolerant"
+            ],
+            "title": "Kind",
+            "type": "string"
           },
           "note": {
             "anyOf": [
@@ -239,8 +247,23 @@
           }
         },
         "required": [
+          "kind",
           "state"
         ],
+        "title": "CanaryProbeReport",
+        "type": "object"
+      },
+      "CanaryReport": {
+        "description": "The service canaries of a run: the strict one and the tolerant one, each on its own.",
+        "properties": {
+          "canaries": {
+            "items": {
+              "$ref": "#/components/schemas/CanaryProbeReport"
+            },
+            "title": "Canaries",
+            "type": "array"
+          }
+        },
         "title": "CanaryReport",
         "type": "object"
       },

@@ -21,7 +21,7 @@ from hermetic.history.migrate import (
     head_revision,
     upgrade,
 )
-from hermetic.history.models import CanaryBreak, CanaryReport
+from hermetic.history.models import CanaryBreak, CanaryProbeReport, CanaryReport
 from hermetic.history.sql_models import Base, PayloadRow, RunRow, ServiceRow, TestResultRow
 from hermetic.history.sql_store import SqlRunStore, make_engine, sqlalchemy_url
 from tests.factories import make_record, make_result
@@ -419,10 +419,17 @@ def test_a_run_saved_before_the_canary_reads_without_one_and_the_next_keeps_it(
     assert upgrade(location) == "0004"
     assert store.get("default", "old").canary is None
     canary = CanaryReport(
-        operation="GET /ping",
-        state="watched",
-        probes=2,
-        breaks=[CanaryBreak(test_id="t", before=200, after=None, detail="no answer: timeout")],
+        canaries=[
+            CanaryProbeReport(
+                kind="tolerant",
+                operation="GET /ping/{id}",
+                state="watched",
+                probes=2,
+                breaks=[
+                    CanaryBreak(test_id="t", before=404, after=None, detail="no answer: timeout")
+                ],
+            )
+        ]
     )
     store.save(rich_record(run_id="new", canary=canary))
     assert store.get("default", "new").canary == canary

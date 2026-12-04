@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -14,9 +14,15 @@ import httpx
 import pytest
 
 from hermetic.execute.auth import NO_PROXY, Auth, AuthError
-from hermetic.execute.canary import CanaryOperation, CanaryProbe, CanaryWatch
+from hermetic.execute.canary import (
+    CanaryOperation,
+    CanaryProbe,
+    CanaryWatch,
+    ProbeBudget,
+    unavailable,
+)
 from hermetic.execute.mocks import Declared, MockControl, Mocks
-from hermetic.history.models import CanaryReport, Exchange, NoResponse, TestResult, TestStatus
+from hermetic.history.models import CanaryProbeReport, Exchange, NoResponse, TestResult, TestStatus
 from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (
@@ -351,11 +357,11 @@ class HermeticPlugin:
         mocks: dict[str, str] | None = None,
         auth: Auth | None = None,
         responses: ResponseCheck | None = None,
-        canary: CanaryOperation | None = None,
+        canary: Sequence[CanaryOperation] = (),
     ) -> None:
         self._responses = responses
-        self._canary = canary
-        self._watch: CanaryWatch | None = None
+        self._canary = list(canary)
+        self._watches: list[CanaryWatch] = []
         self._canary_began = False
         self._canary_fault: str | None = None
         self._target = target
@@ -535,26 +541,32 @@ class HermeticPlugin:
         return outcome
 
     def _canary_begin(self) -> None:
-        if self._canary is None or self._canary_began:
+        if not self._canary or self._canary_began:
             return
         self._canary_began = True
         self._canary_guard("start", self._canary_start)
 
     def _canary_start(self) -> None:
-        assert self._canary is not None
-        probe = CanaryProbe(
-            self._canary,
-            self._target,
-            self._auth,
-            no_proxy=lambda: bool(self.configured_secrets()),
-        )
-        self._watch = CanaryWatch(self._canary, probe)
-        self._watch.start()
+        budget = ProbeBudget()
+        for operation in self._canary:
+            probe = CanaryProbe(
+                operation,
+                self._target,
+                self._auth,
+                no_proxy=lambda: bool(self.configured_secrets()),
+            )
+            watch = CanaryWatch(operation, probe, budget=budget)
+            self._watches.append(watch)
+            watch.start()
 
     def _canary_after(self, nodeid: str) -> None:
-        watch = self._watch
-        if watch is not None and self._canary_fault is None:
-            self._canary_guard("check", lambda: watch.after_test(self._canary_id(nodeid)))
+        if self._watches and self._canary_fault is None:
+            self._canary_guard("check", lambda: self._canary_check(nodeid))
+
+    def _canary_check(self, nodeid: str) -> None:
+        test_id = self._canary_id(nodeid)
+        for watch in self._watches:
+            watch.after_test(test_id)
 
     def _canary_id(self, nodeid: str) -> str:
         """The test's id as its result records it, so the canary names the same test."""
@@ -574,30 +586,34 @@ class HermeticPlugin:
             _logger.warning("service canary failed at %s: %s", what, type(exc).__name__)
             self._canary_fault = f"the canary stopped after an error of its own (at {what})"
 
-    def finish_canary(self) -> CanaryReport | None:
-        """The canary's report, after the tests; the culprit of each break is warned on its result.
+    def finish_canary(self) -> list[CanaryProbeReport]:
+        """The canaries' reports, after the tests; each culprit is warned on its result.
 
         Masked with every credential the run has seen by now, a token a login fetched included.
         A warning is added to the result and nothing else changes: no status, no cause.
         """
-        if self._canary is None:
-            return None
-        if self._watch is None:
-            return CanaryReport(
-                operation=self._canary.name,
-                state="unavailable",
-                reason=self._canary_fault or "no test ran, so the canary was not sent",
-            )
         known = self.known_secrets()
-        report = self._watch.report(lambda text: mask_prose(text, known))
-        if self._canary_fault is not None:
-            field = "note" if report.state == "watched" else "reason"
-            report = report.model_copy(update={field: self._canary_fault})
-        if report.state == "watched":
-            self._warn_culprits(report)
-        return report
+        reports: list[CanaryProbeReport] = []
+        for index, operation in enumerate(self._canary):
+            if index >= len(self._watches):  # no test ran, or it could not start
+                reports.append(
+                    unavailable(
+                        self._canary_fault or "no test ran, so the canary was not sent",
+                        operation.name,
+                        operation.kind,
+                    )
+                )
+                continue
+            report = self._watches[index].report(lambda text: mask_prose(text, known))
+            if self._canary_fault is not None:
+                field = "note" if report.state == "watched" else "reason"
+                report = report.model_copy(update={field: self._canary_fault})
+            if report.state == "watched":
+                self._warn_culprits(report)
+            reports.append(report)
+        return reports
 
-    def _warn_culprits(self, report: CanaryReport) -> None:
+    def _warn_culprits(self, report: CanaryProbeReport) -> None:
         by_id = {result.test_id: index for index, result in enumerate(self.results)}
         for found in report.breaks:
             index = by_id.get(found.test_id)
@@ -606,8 +622,8 @@ class HermeticPlugin:
             after = "no answer" if found.after is None else f"answered {found.after}"
             before = "never answered" if found.before is None else f"answered {found.before}"
             warning = (
-                f"service canary: {report.operation} {before} before this test and "
-                f"{after} after it ({found.detail}); the service may have been broken by it"
+                f"service canary ({report.kind}): {report.operation} {before} before this test "
+                f"and {after} after it ({found.detail}); the service may have been broken by it"
             )
             old = self.results[index]
             self.results[index] = old.model_copy(update={"warnings": [*old.warnings, warning]})

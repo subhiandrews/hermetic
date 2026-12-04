@@ -26,8 +26,10 @@ from hermetic.execute.canary import (
     CanaryOperation,
     CanaryProbe,
     CanaryWatch,
+    ProbeBudget,
     _candidate,
     choose_canary,
+    choose_tolerant,
     has_default_credential,
     no_answer_kind,
     unavailable,
@@ -38,6 +40,7 @@ from hermetic.history.models import (
     MAX_CANARY_BREAKS,
     MAX_CANARY_TEXT,
     CanaryBreak,
+    CanaryProbeReport,
     CanaryReport,
 )
 from hermetic.ingest import ServiceModel, ingest
@@ -278,6 +281,18 @@ def test_the_default_credential_is_what_hermetic_client_would_send() -> None:
     assert has_default_credential(Auth({}, {"k": "v"}, frozenset(), ()))
 
 
+def strict(record: Any) -> CanaryProbeReport:
+    """The strict canary of a record."""
+    assert record.canary is not None
+    found: CanaryProbeReport = record.canary.canaries[0]
+    assert found.kind == "strict"
+    return found
+
+
+def both_unavailable(reason: str) -> CanaryReport:
+    return CanaryReport(canaries=[unavailable(reason), unavailable(reason, None, "tolerant")])
+
+
 # --- the state machine ---
 
 OPERATION = CanaryOperation(
@@ -454,6 +469,7 @@ class Service:
         self.broken = False
         self.status = 200
         self.delay = 0.0
+        self.selective = False  # once broken, only a read of a missing id answers 500
         service = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -465,6 +481,9 @@ class Service:
                     service.broken = True
                 time.sleep(service.delay)
                 status = 500 if service.broken and self.command == "GET" else service.status
+                if service.selective and self.command == "GET":
+                    missing = "hermetic-canary-missing" in self.path
+                    status = 500 if service.broken and missing else 404 if missing else 200
                 if self.path.startswith("/redirect"):
                     self.send_response(302)
                     self.send_header("Location", "http://elsewhere.invalid/x")
@@ -659,8 +678,8 @@ def test_a_run_names_the_test_after_which_the_service_stopped_answering(
     assert result.exit_code == 0, result.output  # no status, cause or exit code is changed
     (summary,) = store.list()
     record = store.get("svc", summary.run_id)
-    canary = record.canary
-    assert canary is not None and canary.state == "watched"
+    canary = strict(record)
+    assert canary.state == "watched"
     assert canary.operation == "GET /user/{name}"
     (found,) = canary.breaks
     assert found.test_id.endswith("test_create_user_empty_body")
@@ -683,7 +702,7 @@ def test_canary_requests_are_not_the_tests_exchanges_or_coverage(
     record = store.get("svc", store.list()[0].run_id)
     assert all(r.exchanges == [] for r in record.results)
     assert record.spec_coverage is not None and record.spec_coverage.operations.covered == 0
-    assert record.canary is not None and record.canary.probes == 3
+    assert strict(record).probes == 3
     assert [r[0] for r in service.requests] == ["GET"] * 3
 
 
@@ -704,8 +723,8 @@ def test_a_run_without_a_spec_says_the_canary_could_not_be_chosen(
     record = run_suite(
         write_suite(tmp_path, HEALTHY), service.url, FileRunStore(tmp_path / "h"), [], service="s"
     )
-    assert record.canary is not None and record.canary.state == "unavailable"
-    assert record.canary.reason is not None and "--spec" in record.canary.reason
+    assert [c.state for c in record.canary.canaries] == ["unavailable", "unavailable"]  # type: ignore[union-attr]
+    assert strict(record).reason is not None and "--spec" in str(strict(record).reason)
     assert service.requests == []
 
 
@@ -717,8 +736,8 @@ def test_a_spec_with_no_safe_read_says_so_and_sends_nothing(
         write_suite(tmp_path, HEALTHY), service.url, FileRunStore(tmp_path / "h"), [],
         service="s", model=model,
     )  # fmt: skip
-    assert record.canary is not None and record.canary.state == "unavailable"
-    assert record.canary.operation is None and service.requests == []
+    assert strict(record).state == "unavailable" and strict(record).operation is None
+    assert service.requests == []
 
 
 def test_a_service_unhealthy_from_the_start_is_not_a_finding(
@@ -727,8 +746,8 @@ def test_a_service_unhealthy_from_the_start_is_not_a_finding(
     service.status = 503
     result, store = run(tmp_path, service, write_suite(tmp_path, HEALTHY, HEALTHY))
     record = store.get("svc", store.list()[0].run_id)
-    assert record.canary is not None and record.canary.state == "unavailable"
-    assert record.canary.breaks == [] and record.canary.probes == 1
+    assert strict(record).state == "unavailable"
+    assert strict(record).breaks == [] and strict(record).probes == 1
     assert "did not pass its own canary" in result.output
     assert all(not r.warnings for r in record.results)
 
@@ -741,7 +760,7 @@ def test_a_failing_test_keeps_its_status_and_the_exit_code(
     assert result.exit_code == 1
     record = store.get("svc", store.list()[0].run_id)
     assert [r.status for r in record.results] == ["passed", "failed"]
-    assert record.canary is not None and len(record.canary.breaks) == 1
+    assert len(strict(record).breaks) == 1
 
 
 def test_the_credential_of_the_run_is_sent_by_the_canary_and_masked_in_the_record(
@@ -772,20 +791,22 @@ def test_the_credential_of_the_run_is_sent_by_the_canary_and_masked_in_the_recor
     assert result.exit_code == 0, result.output
     assert {r[2]["X-Key"] for r in service.requests} == {"canary-key-98765"}
     record = FileRunStore(tmp_path / "h").get("svc", FileRunStore(tmp_path / "h").list()[0].run_id)
-    assert record.canary is not None and record.canary.state == "watched"
+    assert strict(record).state == "watched"
     assert "canary-key-98765" not in record.model_dump_json()
 
 
-def execute(tmp_path: Path, service: Service, suite: Path, **options: Any) -> list[CanaryReport]:
-    reports: list[CanaryReport] = []
+def execute(
+    tmp_path: Path, service: Service, suite: Path, **options: Any
+) -> list[CanaryProbeReport]:
+    reports: list[CanaryProbeReport] = []
     execute_suite(
-        suite, service.url, canary=operation(path="/user/x"), canary_reports=reports, **options
+        suite, service.url, canary=[operation(path="/user/x")], canary_reports=reports, **options
     )
     return reports
 
 
 def test_the_plugin_reports_nothing_without_a_canary(service: Service, tmp_path: Path) -> None:
-    reports: list[CanaryReport] = []
+    reports: list[CanaryProbeReport] = []
     execute_suite(write_suite(tmp_path, HEALTHY), service.url, canary_reports=reports)
     assert reports == [] and service.requests == []
 
@@ -812,10 +833,10 @@ def test_a_fault_of_the_canary_never_costs_the_run_its_results(
 
     monkeypatch.setattr(CanaryWatch, "after_test", explode)
     suite = write_suite(tmp_path, HEALTHY, ("test_healthy_too", "assert True"))
-    reports: list[CanaryReport] = []
+    reports: list[CanaryProbeReport] = []
     with caplog.at_level(logging.WARNING):
         results = execute_suite(
-            suite, service.url, canary=operation(path="/ping"), canary_reports=reports
+            suite, service.url, canary=[operation(path="/ping")], canary_reports=reports
         )
     assert [r.status for r in results] == ["passed", "passed"]
     (report,) = reports
@@ -833,11 +854,11 @@ def test_a_canary_that_cannot_start_is_unavailable_and_the_run_goes_on(
         raise RuntimeError("bug")
 
     monkeypatch.setattr(CanaryWatch, "start", explode)
-    reports: list[CanaryReport] = []
+    reports: list[CanaryProbeReport] = []
     results = execute_suite(
         write_suite(tmp_path, HEALTHY),
         service.url,
-        canary=operation(path="/ping"),
+        canary=[operation(path="/ping")],
         canary_reports=reports,
     )
     assert [r.status for r in results] == ["passed"]
@@ -852,16 +873,16 @@ def test_a_probe_construction_fault_is_guarded_too(
         raise RuntimeError("bug")
 
     monkeypatch.setattr("hermetic.execute.plugin.CanaryProbe.__init__", explode)
-    reports: list[CanaryReport] = []
+    reports: list[CanaryProbeReport] = []
     execute_suite(
         write_suite(tmp_path, HEALTHY), service.url,
-        canary=operation(path="/ping"), canary_reports=reports,
+        canary=[operation(path="/ping")], canary_reports=reports,
     )  # fmt: skip
     assert reports[0].state == "unavailable"
 
 
 def test_the_canary_names_a_test_its_result_does_not_have_by_its_node_id() -> None:
-    plugin = HermeticPlugin("http://127.0.0.1:9", timeout=1.0, canary=OPERATION)
+    plugin = HermeticPlugin("http://127.0.0.1:9", timeout=1.0, canary=[OPERATION])
     assert plugin._canary_id("t.py::test_x") == "t.py::test_x"
 
 
@@ -893,8 +914,7 @@ def test_a_parametrized_test_is_named_as_its_result_names_it(
     )  # fmt: skip
     assert result.exit_code == 0, result.output
     record = FileRunStore(tmp_path / "h").get("svc", FileRunStore(tmp_path / "h").list()[0].run_id)
-    assert record.canary is not None
-    (found,) = record.canary.breaks
+    (found,) = strict(record).breaks
     assert found.test_id == record.results[0].test_id
     assert "secret-case-value-1" not in found.test_id
 
@@ -902,8 +922,8 @@ def test_a_parametrized_test_is_named_as_its_result_names_it(
 # --- reports ---
 
 
-def reported(canary: CanaryReport) -> tuple[str, str]:
-    record = make_record(canary=canary)
+def reported(canary: CanaryProbeReport) -> tuple[str, str]:
+    record = make_record(canary=CanaryReport(canaries=[canary]))
     return render_markdown(record), render_html(record)
 
 
@@ -919,8 +939,9 @@ BREAK = {
 
 
 def test_the_reports_name_the_culprit_and_say_what_followed() -> None:
-    canary = CanaryReport.model_validate(
+    canary = CanaryProbeReport.model_validate(
         {
+            "kind": "strict",
             "operation": "GET /a_b",
             "state": "watched",
             "probes": 7,
@@ -946,14 +967,16 @@ def test_the_reports_name_the_culprit_and_say_what_followed() -> None:
 
 
 def test_a_healthy_canary_is_one_line_and_an_unavailable_one_says_why() -> None:
-    healthy = CanaryReport(operation="GET /ping", state="watched", probes=3)
+    healthy = CanaryProbeReport(kind="strict", operation="GET /ping", state="watched", probes=3)
     markdown, html = reported(healthy)
-    assert "GET /ping: 3 requests, answered after every test" in markdown
+    assert "Canary GET /ping: 3 requests, answered after every test" in markdown
     assert "Stopped answering" not in markdown and "Stopped answering" not in html
-    off = CanaryReport(state="unavailable", reason="no <script> here")
+    off = CanaryProbeReport(kind="strict", state="unavailable", reason="no <script> here")
     markdown, html = reported(off)
-    assert "Not run: no" in markdown and "&lt;script&gt;" in html and "<script>" not in html
-    assert "Not run: no reason" in reported(CanaryReport(state="unavailable"))[0]
+    assert "not run: no" in markdown and "&lt;script&gt;" in html and "<script>" not in html
+    assert (
+        "not run: no reason" in reported(CanaryProbeReport(kind="strict", state="unavailable"))[0]
+    )
 
 
 def test_a_record_without_a_canary_has_no_section() -> None:
@@ -990,17 +1013,191 @@ def test_a_fault_choosing_the_canary_is_logged_and_recorded_not_raised(
             model=model,
         )
     assert record.results[0].status == "passed"
-    assert record.canary == unavailable("choosing the canary operation failed")
-    assert "the service canary could not be chosen" in caplog.text and service.requests == []
+    assert strict(record) == unavailable("choosing the canary operation failed")
+    assert record.canary is not None and record.canary.canaries[1].state == "unavailable"
+    assert "the strict service canary could not be chosen" in caplog.text and service.requests == []
 
 
 def test_a_break_whose_test_has_no_result_is_reported_without_a_warning() -> None:
-    plugin = HermeticPlugin("http://127.0.0.1:9", timeout=1.0, canary=OPERATION)
+    plugin = HermeticPlugin("http://127.0.0.1:9", timeout=1.0, canary=[OPERATION])
     plugin._warn_culprits(
-        CanaryReport(
+        CanaryProbeReport(
+            kind="strict",
             operation="GET /ping",
             state="watched",
             breaks=[CanaryBreak(test_id="gone", before=200, after=500, detail="answered 500")],
         )
     )
     assert plugin.results == []
+
+
+# --- the tolerant canary ---
+
+
+def users() -> dict[str, Any]:
+    return {
+        "/user/login": get(),
+        "/user/{username}": get(param("username", "path")),
+        "/user": {"post": {"operationId": "createUser", "responses": OK}},
+        "/store/order/{orderId}": get(param("orderId", "path", {"type": "integer"})),
+    }
+
+
+def tolerant(model: ServiceModel, *, credential: bool = False) -> CanaryOperation:
+    found = choose_tolerant(model, has_credential=credential)
+    assert isinstance(found, CanaryOperation), found
+    return found
+
+
+def test_the_tolerant_canary_asks_for_an_id_that_cannot_exist(tmp_path: Path) -> None:
+    model = spec(tmp_path, {"/pets/{id}": get(param("id", "path"))})
+    operation = tolerant(model)
+    assert operation.kind == "tolerant" and operation.path == "/pets/hermetic-canary-missing"
+    assert operation.accepts(404) and operation.accepts(400) and operation.accepts(200)
+    assert not operation.accepts(500) and not operation.accepts(None)
+    ints = spec(tmp_path, {"/n/{id}": get(param("id", "path", {"type": "integer"}))})
+    assert tolerant(ints).path == "/n/2147483646"
+
+
+def test_the_tolerant_canary_is_in_the_family_the_spec_lets_tests_write_to_most(
+    tmp_path: Path,
+) -> None:
+    assert tolerant(spec(tmp_path, users())).template == "/user/{username}"
+    writes = {**users(), "/store/order": {"post": {"operationId": "o", "responses": OK}}}
+    writes["/store/order/{orderId}"]["delete"] = {
+        "parameters": [param("orderId", "path", {"type": "integer"})],
+        "responses": OK,
+    }
+    assert tolerant(spec(tmp_path, writes)).template == "/store/order/{orderId}"  # 2 vs 1
+
+
+def test_a_tie_in_writes_goes_to_the_first_in_spec_order(tmp_path: Path) -> None:
+    model = spec(
+        tmp_path, {"/a/{id}": get(param("id", "path")), "/b/{id}": get(param("id", "path"))}
+    )
+    assert tolerant(model).template == "/a/{id}"
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        {"/x": get()},  # nothing to make up
+        {"/x/{id}": get(param("id", "path", {"type": "boolean"}))},
+        {"/x/{id}": get(param("id", "path", {"type": "string", "example": ".."}))},
+        {"/x/{id}/{other}": get(param("id", "path"), param("other", "path"))},  # two unknowns
+        {"/x/{id}": get(param("id", "path"), param("q", "query"))},  # a second unknown
+        {"/x/{id}": get(param("id", "path"), param("c", "cookie", {"example": "a"}))},
+        {"/x/{id}": get(param("id", "path"), deprecated=True)},
+    ],
+)
+def test_an_operation_that_needs_more_than_one_made_up_id_is_not_tolerant(
+    tmp_path: Path, paths: dict[str, Any]
+) -> None:
+    reason = choose_tolerant(spec(tmp_path, paths), has_credential=True)
+    assert isinstance(reason, str) and "no GET operation with one required path" in reason
+
+
+def test_a_tolerant_canary_can_carry_other_stated_values(tmp_path: Path) -> None:
+    model = spec(
+        tmp_path,
+        {
+            "/x/{id}": get(
+                param("id", "path"), param("v", "query", {"type": "string", "example": "1"})
+            )
+        },
+    )
+    assert tolerant(model).query == {"v": "1"}
+
+
+def test_a_protected_tolerant_read_needs_a_credential_and_comes_after_an_open_one(
+    tmp_path: Path,
+) -> None:
+    schemes = {"securitySchemes": {"key": {"type": "apiKey", "in": "header", "name": "K"}}}
+    secured = {"/a/{id}": get(param("id", "path"), security=[{"key": []}])}
+    model = spec(tmp_path, secured, components=schemes)
+    assert tolerant(model, credential=True).needs_credential
+    reason = choose_tolerant(model, has_credential=False)
+    assert isinstance(reason, str) and "needs a credential" in reason
+    both = {**secured, "/b/{id}": get(param("id", "path"))}
+    assert tolerant(spec(tmp_path, both, components=schemes), credential=True).template == "/b/{id}"
+
+
+TOLERANT = operation(kind="tolerant", path="/user/hermetic-canary-missing", template="/user/{u}")
+
+
+def test_a_404_is_healthy_for_the_tolerant_canary_and_a_500_is_the_break() -> None:
+    watcher = CanaryWatch(TOLERANT, Script(404, 404, 400, 500, 404), clock=lambda: "T")
+    watcher.start()
+    for test in ("t1", "t2", "t3", "t4"):
+        watcher.after_test(test)
+    report = watcher.report()
+    assert report.kind == "tolerant" and report.state == "watched"
+    (found,) = report.breaks
+    assert (found.test_id, found.before, found.after) == ("t3", 400, 500)
+    assert found.recovered_after == "t4"
+
+
+def test_the_tolerant_canary_must_be_healthy_before_the_first_test() -> None:
+    watcher = CanaryWatch(TOLERANT, Script(503))
+    watcher.start()
+    watcher.after_test("t1")
+    report = watcher.report()
+    assert report.state == "unavailable" and report.kind == "tolerant"
+    assert report.reason is not None and "answered 503" in report.reason
+
+
+def test_the_probe_budget_is_shared_by_every_canary() -> None:
+    budget = ProbeBudget()
+    first = CanaryWatch(OPERATION, Script(200), budget=budget)
+    second = CanaryWatch(TOLERANT, Script(404), budget=budget)
+    first.start()
+    second.start()
+    for index in range(MAX_PROBES):
+        first.after_test(f"t{index}")
+        second.after_test(f"t{index}")
+    assert budget.used == MAX_PROBES
+    assert first.report().probes + second.report().probes == MAX_PROBES
+    assert second.report().note is not None
+
+
+def test_the_petstore_pattern_is_caught_by_the_tolerant_canary_not_the_strict_one(
+    service: Service, tmp_path: Path
+) -> None:
+    service.selective = True
+    spec(tmp_path, users())
+    model_file = tmp_path / "spec.json"
+    suite = write_suite(tmp_path, HEALTHY, EMPTY_BODY, ("test_after", "assert True"))
+    result = runner.invoke(
+        app,
+        [
+            "run", str(suite), "--target", service.url, "--service", "svc",
+            "--spec", str(model_file), "--no-auth", "--history-dir", str(tmp_path / "h"),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    store = FileRunStore(tmp_path / "h")
+    record = store.get("svc", store.list()[0].run_id)
+    assert record.canary is not None
+    first, second = record.canary.canaries
+    assert (first.kind, first.operation, first.breaks) == ("strict", "GET /user/login", [])
+    assert (second.kind, second.operation) == ("tolerant", "GET /user/{username}")
+    (found,) = second.breaks
+    assert found.test_id.endswith("test_create_user_empty_body")
+    assert (found.before, found.after) == (404, 500)
+    assert "Canary for a missing id" in result.output
+    culprit = next(r for r in record.results if r.test_id == found.test_id)
+    assert culprit.warnings and "(tolerant)" in culprit.warnings[0]
+    assert [r.status for r in record.results] == ["passed"] * 3
+
+
+def test_a_run_with_no_test_reports_every_canary_as_not_sent(
+    service: Service, tmp_path: Path
+) -> None:
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "test_api.py").write_text("raise RuntimeError('collection fails')\n")
+    reports: list[CanaryProbeReport] = []
+    execute_suite(suite, service.url, canary=[OPERATION, TOLERANT], canary_reports=reports)
+    assert [(r.kind, r.state) for r in reports] == [("strict", "unavailable")] * 1 + [
+        ("tolerant", "unavailable")
+    ]

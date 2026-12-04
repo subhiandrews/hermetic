@@ -159,23 +159,35 @@ class CanaryBreak(_Frozen):
     recovered_after: str | None = None
 
 
-class CanaryReport(_Frozen):
-    """What the service canary saw: one safe read, sent after every test (`execute/canary.py`).
+CanaryKind = Literal["strict", "tolerant"]
 
-    `watched`: it answered a documented 2xx before the first test and was sent again after each
-    test. `unavailable`: it was not run, or did not pass before the first test; `reason` says why.
+
+class CanaryProbeReport(_Frozen):
+    """What one canary saw: one safe read, sent after every test (`execute/canary.py`).
+
+    `strict` reads data that exists and is healthy on a documented 2xx; `tolerant` asks for an id
+    that cannot exist and is healthy on any answer below 500. `watched`: it was healthy before
+    the first test and was sent again after each test. `unavailable`: it was not run, or was not
+    healthy before the first test; `reason` says why.
     """
 
+    kind: CanaryKind
     operation: str | None = None  # `GET /pets`; None when none could be chosen
     state: CanaryState
     reason: str | None = None  # why it is unavailable
     probes: int = 0  # requests sent, the one before the first test included
     breaks: list[CanaryBreak] = Field(default_factory=list)
     breaks_omitted: int = 0  # breaks past MAX_CANARY_BREAKS
-    # Tests that ran while the canary was failing, counting every break: the failures among them
+    # Tests that ran while this canary was failing, counting every break: the failures among them
     # may be consequences of the break, not faults of their own.
     tests_after_break: int = 0
     note: str | None = None  # a limit it reached (probes stopped, backed off) or a fault of its own
+
+
+class CanaryReport(_Frozen):
+    """The service canaries of a run: the strict one and the tolerant one, each on its own."""
+
+    canaries: list[CanaryProbeReport] = Field(default_factory=list)
 
 
 class CauseGroup(_Frozen):

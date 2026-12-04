@@ -7,6 +7,7 @@ import secrets
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from hermetic import __version__
 from hermetic.coverage.models import CodeCoverage, SpecCoverage
@@ -17,6 +18,7 @@ from hermetic.execute.auth import Auth
 from hermetic.execute.canary import (
     CanaryOperation,
     choose_canary,
+    choose_tolerant,
     has_default_credential,
     unavailable,
 )
@@ -29,7 +31,7 @@ from hermetic.history import (
     SuiteChange,
     TestResult,
 )
-from hermetic.history.models import CanaryReport, Outage
+from hermetic.history.models import CanaryProbeReport, CanaryReport, Outage
 from hermetic.ingest import ServiceModel
 from hermetic.logs import LogSource
 from hermetic.redact import mask_prose, redact_url, url_secrets
@@ -58,21 +60,38 @@ def _coverage_or_none(
 
 def _canary_choice(
     model: ServiceModel | None, auth: Auth | None
-) -> tuple[CanaryOperation | None, CanaryReport | None]:
-    """The canary operation to send, or the report that says there is none and why.
+) -> tuple[list[CanaryOperation], list[CanaryProbeReport]]:
+    """The canary operations to send (strict, then tolerant), and a report for each that has none.
 
-    The canary is informational: a fault choosing it is logged and recorded as the reason.
+    The canary is informational: a fault choosing one is logged and recorded as the reason.
     """
     if model is None:
-        return None, unavailable("there is no --spec to choose a canary operation from")
-    try:
-        chosen = choose_canary(model, has_credential=has_default_credential(auth))
-    except Exception:  # informational: the run goes on without it
-        _logger.warning("the service canary could not be chosen", exc_info=True)
-        return None, unavailable("choosing the canary operation failed")
-    if isinstance(chosen, str):
-        return None, unavailable(chosen)
-    return chosen, None
+        reason = "there is no --spec to choose a canary operation from"
+        return [], [unavailable(reason), unavailable(reason, kind="tolerant")]
+    credential = has_default_credential(auth)
+    chosen: list[CanaryOperation] = []
+    missing: list[CanaryProbeReport] = []
+    kinds: list[tuple[Literal["strict", "tolerant"], Callable[..., CanaryOperation | str]]] = [
+        ("strict", choose_canary),
+        ("tolerant", choose_tolerant),
+    ]
+    for kind, choose in kinds:
+        try:
+            found = choose(model, has_credential=credential)
+        except Exception:  # informational: the run goes on without it
+            _logger.warning("the %s service canary could not be chosen", kind, exc_info=True)
+            missing.append(unavailable("choosing the canary operation failed", None, kind))
+            continue
+        if isinstance(found, str):
+            missing.append(unavailable(found, None, kind))
+        else:
+            chosen.append(found)
+    return chosen, missing
+
+
+def _canary_report(probes: list[CanaryProbeReport]) -> CanaryReport:
+    """The run's canaries, the strict one first."""
+    return CanaryReport(canaries=sorted(probes, key=lambda p: p.kind != "strict"))
 
 
 class _CodeCoverage:
@@ -138,9 +157,10 @@ def run_suite(
     tests begin and asked for the service's code coverage when they end; whatever it does, the run
     is recorded, with the reason when it failed.
 
-    With `canary` (the default), one safe read of the spec is sent after every test and the run
-    records the first test after which the service stopped answering it (`execute/canary.py`);
-    it needs a `model`, and without a read to use the record says so. It changes no result.
+    With `canary` (the default), two safe reads of the spec (a strict one and a tolerant one that
+    asks for an id that cannot exist) are sent after every test and the run records the first
+    test after which the service stopped answering each (`execute/canary.py`); they need a
+    `model`, and without a read to use the record says so. They change no result.
 
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
@@ -158,8 +178,8 @@ def run_suite(
 
         code = _CodeCoverage(coverage[0], coverage[1], secrets)
         code_failed = code.begin()
-    canary_op, canary_report = _canary_choice(model, auth) if canary else (None, None)
-    canary_reports: list[CanaryReport] = []
+    canary_ops, canary_missing = _canary_choice(model, auth) if canary else ([], [])
+    canary_reports: list[CanaryProbeReport] = []
     results = execute_suite(
         suite,
         target,
@@ -169,7 +189,7 @@ def run_suite(
         responses=responses,
         logs=logs,
         outages=outages,
-        canary=canary_op,
+        canary=canary_ops,
         canary_reports=canary_reports,
     )
     finished = datetime.now(UTC)
@@ -198,7 +218,7 @@ def run_suite(
         cause_groups_omitted=cause_groups_omitted,
         spec_coverage=_coverage_or_none(model, results, target) if model else None,
         code_coverage=code_coverage,
-        canary=canary_report or (canary_reports[0] if canary_reports else None),
+        canary=_canary_report([*canary_missing, *canary_reports]) if canary else None,
     )
     try:
         store.save(record)

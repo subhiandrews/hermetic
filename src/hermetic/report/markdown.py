@@ -8,6 +8,7 @@ import typer
 
 from hermetic.coverage.models import Axis, CodeCoverage, SpecCoverage, lines_percent, percent
 from hermetic.history.models import (
+    CanaryProbeReport,
     CanaryReport,
     Cause,
     CauseGroup,
@@ -274,24 +275,36 @@ def _code_coverage(code: CodeCoverage) -> list[str]:
     return lines
 
 
-def canary_lines(canary: CanaryReport) -> list[str]:
-    """What the service canary saw, one plain line each (the reports escape them): the safe
-    read it sent after every test, and for each break the test it followed and what the
-    canary answered before and after. The html report uses the same words. A canary that was
-    never broken has one line, so a healthy run says so without a section of its own."""
-    name = canary.operation or "no operation"
+CANARY_TITLES = {
+    "strict": "Canary",
+    "tolerant": "Canary for a missing id (any answer below 500 is healthy)",
+}
+
+
+def probe_lines(canary: CanaryProbeReport) -> list[str]:
+    """What one canary saw, one plain line each (the reports escape them): the safe read it sent
+    after every test, and for each break the test it followed and what the canary answered
+    before and after. The html report uses the same words. A canary that was never broken has one
+    line, so a healthy run says so without a section of its own."""
+    title = CANARY_TITLES[canary.kind]
     if canary.state == "unavailable":
-        return [f"Not run: {canary.reason or 'no reason was recorded'}"]
+        what = f" {canary.operation}" if canary.operation else ""
+        return [f"{title}{what}: not run: {canary.reason or 'no reason was recorded'}"]
+    name = canary.operation or "no operation"
     lines = []
     if not canary.breaks and not canary.breaks_omitted:
-        lines.append(f"{name}: {counted(canary.probes, 'request')}, answered after every test")
+        lines.append(
+            f"{title} {name}: {counted(canary.probes, 'request')}, answered after every test"
+        )
     else:
-        lines.append(f"{name} is sent after every test; {counted(canary.probes, 'request')} sent")
+        lines.append(
+            f"{title} {name} is sent after every test; {counted(canary.probes, 'request')} sent"
+        )
     for found in canary.breaks:
         before = "nothing healthy" if found.before is None else str(found.before)
         at = f", at {found.at}" if found.at else ""
         lines.append(
-            f"Stopped answering after {found.test_id}: it had answered {before}, then "
+            f"Stopped answering after {found.test_id} ({name}): it had answered {before}, then "
             f"{found.detail}{at}; {counted(found.tests_after, 'test')} ran after it while it "
             "still failed"
         )
@@ -307,6 +320,12 @@ def canary_lines(canary: CanaryReport) -> list[str]:
     if canary.note:
         lines.append(f"Note: {canary.note}")
     return lines
+
+
+def canary_lines(canary: CanaryReport) -> list[str]:
+    """The lines of every canary of a run, the strict one first."""
+    lines = [line for probe in canary.canaries for line in probe_lines(probe)]
+    return lines or ["Not run: no canary was recorded"]
 
 
 def _canary(canary: CanaryReport) -> list[str]:
