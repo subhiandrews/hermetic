@@ -34,7 +34,12 @@ from hermetic.execute.canary import (
 )
 from hermetic.execute.plugin import HermeticPlugin
 from hermetic.history import FileRunStore
-from hermetic.history.models import MAX_CANARY_BREAKS, MAX_CANARY_TEXT, CanaryReport
+from hermetic.history.models import (
+    MAX_CANARY_BREAKS,
+    MAX_CANARY_TEXT,
+    CanaryBreak,
+    CanaryReport,
+)
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.ingest.models import Operation, Parameter, Response
 from hermetic.report.html_sink import render_html
@@ -962,3 +967,40 @@ def test_an_older_record_without_the_field_reads_as_none() -> None:
     from hermetic.history import RunRecord
 
     assert RunRecord.model_validate(data).canary is None
+
+
+def test_a_fault_choosing_the_canary_is_logged_and_recorded_not_raised(
+    service: Service,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def explode(model: ServiceModel, *, has_credential: bool) -> str:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr("hermetic.runner.choose_canary", explode)
+    model = spec(tmp_path, {"/ping": get()})
+    with caplog.at_level(logging.WARNING):
+        record = run_suite(
+            write_suite(tmp_path, HEALTHY),
+            service.url,
+            FileRunStore(tmp_path / "h"),
+            [],
+            service="s",
+            model=model,
+        )
+    assert record.results[0].status == "passed"
+    assert record.canary == unavailable("choosing the canary operation failed")
+    assert "the service canary could not be chosen" in caplog.text and service.requests == []
+
+
+def test_a_break_whose_test_has_no_result_is_reported_without_a_warning() -> None:
+    plugin = HermeticPlugin("http://127.0.0.1:9", timeout=1.0, canary=OPERATION)
+    plugin._warn_culprits(
+        CanaryReport(
+            operation="GET /ping",
+            state="watched",
+            breaks=[CanaryBreak(test_id="gone", before=200, after=500, detail="answered 500")],
+        )
+    )
+    assert plugin.results == []
