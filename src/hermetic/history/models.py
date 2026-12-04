@@ -137,6 +137,47 @@ class Outage(_Frozen):
     trace_id: str | None = None  # that test's trace id; older records have none
 
 
+CanaryState = Literal["watched", "unavailable"]
+MAX_CANARY_BREAKS = 20  # breaks a run records; `breaks_omitted` counts the rest
+MAX_CANARY_TEXT = 300  # characters of any one text the canary records
+
+
+class CanaryBreak(_Frozen):
+    """The canary stopped answering as it had: the first test after which that was so.
+
+    Read it as "the service was healthy before this test and not after it", not as proof that the
+    test did it: a background cause (a crash, a timer) looks the same from here.
+    """
+
+    test_id: str  # the test that had just run, as its own result names it
+    before: int | None  # what the canary answered before it (None: never answered healthy)
+    after: int | None  # what it answered after it; None when it got no answer
+    detail: str  # one short line, for example `answered 500` or `no answer: timeout`
+    at: str | None = None  # when the canary was sent (ISO 8601, UTC)
+    tests_after: int = 0  # tests that ran after it while the canary still failed
+    # The test after which the canary answered healthy again; None while it did not.
+    recovered_after: str | None = None
+
+
+class CanaryReport(_Frozen):
+    """What the service canary saw: one safe read, sent after every test (`execute/canary.py`).
+
+    `watched`: it answered a documented 2xx before the first test and was sent again after each
+    test. `unavailable`: it was not run, or did not pass before the first test; `reason` says why.
+    """
+
+    operation: str | None = None  # `GET /pets`; None when none could be chosen
+    state: CanaryState
+    reason: str | None = None  # why it is unavailable
+    probes: int = 0  # requests sent, the one before the first test included
+    breaks: list[CanaryBreak] = Field(default_factory=list)
+    breaks_omitted: int = 0  # breaks past MAX_CANARY_BREAKS
+    # Tests that ran while the canary was failing, counting every break: the failures among them
+    # may be consequences of the break, not faults of their own.
+    tests_after_break: int = 0
+    note: str | None = None  # a limit it reached (probes stopped, backed off) or a fault of its own
+
+
 class CauseGroup(_Frozen):
     """Tests of a run that most likely went wrong for one reason, as the reports list them.
 
@@ -228,6 +269,10 @@ class RunRecord(_Frozen):
     # was given `--coverage` (`coverage/sources.py`); when the source failed it says why. None
     # without the option, and in older records.
     code_coverage: CodeCoverage | None = None
+    # A safe read sent after every test, to name the first test after which the service stopped
+    # answering it (`execute/canary.py`). None when the run was started with --no-canary, and in
+    # older records.
+    canary: CanaryReport | None = None
 
 
 class RunSummary(_Frozen):

@@ -169,6 +169,40 @@ def test_code_coverage_and_its_headline_survive_every_store(store: RunStore) -> 
     assert by_id["broken"].lines_percent is None  # a source that failed has no headline
 
 
+CANARY = {
+    "operation": "GET /ping",
+    "state": "watched",
+    "probes": 4,
+    "breaks": [
+        {
+            "test_id": "t::bad",
+            "before": 200,
+            "after": None,
+            "detail": "no answer: timeout",
+            "at": "2026-01-01T00:00:00+00:00",
+            "tests_after": 2,
+            "recovered_after": "t::later",
+        }
+    ],
+    "breaks_omitted": 1,
+    "tests_after_break": 2,
+    "note": "a note",
+}
+
+
+def test_the_canary_survives_every_store(store: RunStore) -> None:
+    with_canary = make_record("with", canary=CANARY, results=[make_result("passed")])
+    store.save(with_canary)
+    store.save(make_record("without"))
+    store.save(make_record("off", canary={"state": "unavailable", "reason": "no safe read"}))
+    assert store.get("default", "with") == with_canary
+    assert store.get("default", "with").canary is not None
+    assert store.get("default", "with").canary.breaks[0].test_id == "t::bad"  # type: ignore[union-attr]
+    assert store.get("default", "without").canary is None
+    off = store.get("default", "off").canary
+    assert off is not None and off.state == "unavailable" and off.operation is None
+
+
 @pytest.mark.parametrize(
     "service,run_id", [("default", "nope"), ("beta", "r1"), ("../x", "r1"), ("default", "../x")]
 )

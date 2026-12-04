@@ -89,6 +89,8 @@ class RunRow(Base):
     # Added by migration 0003; null for runs saved before it and for runs without --coverage.
     code_coverage: Mapped[object | None] = mapped_column(Json)
     lines_percent: Mapped[float | None] = mapped_column(Float)
+    # Added by migration 0004; null for runs saved before it and for runs without a canary.
+    canary: Mapped[object | None] = mapped_column(Json)
 
     results: Mapped[list[TestResultRow]] = relationship(order_by="TestResultRow.position")
 

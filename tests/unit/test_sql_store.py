@@ -21,6 +21,7 @@ from hermetic.history.migrate import (
     head_revision,
     upgrade,
 )
+from hermetic.history.models import CanaryBreak, CanaryReport
 from hermetic.history.sql_models import Base, PayloadRow, RunRow, ServiceRow, TestResultRow
 from hermetic.history.sql_store import SqlRunStore, make_engine, sqlalchemy_url
 from tests.factories import make_record, make_result
@@ -387,7 +388,7 @@ def test_a_run_saved_before_spec_coverage_reads_without_it(tmp_path: Path) -> No
                 "0, 'passed', 0, 0, 0, 0, 0, 0, 0, 0, '{}', '[]', '[]', '[]', '[]')"
             )
         )
-    assert upgrade(location) == head_revision() == "0003"
+    assert upgrade(location) == head_revision() == "0004"
     store = SqlRunStore(location)
     assert store.get("default", "old").spec_coverage is None
     (summary,) = store.list()
@@ -395,6 +396,36 @@ def test_a_run_saved_before_spec_coverage_reads_without_it(tmp_path: Path) -> No
     assert store.get("default", "old").code_coverage is None
     assert store.coverage("default", "old").code is None
     assert summary.lines_percent is None
+    assert store.get("default", "old").canary is None
+
+
+def test_a_run_saved_before_the_canary_reads_without_one_and_the_next_keeps_it(
+    tmp_path: Path,
+) -> None:
+    location = database(tmp_path)
+    store = SqlRunStore(location)
+    command.upgrade(_config(location), "0003")
+    with make_engine(location).begin() as connection:
+        connection.execute(text("INSERT INTO services (id, name) VALUES (1, 'default')"))
+        connection.execute(
+            text(
+                "INSERT INTO runs (service_id, run_id, started_at, finished_at, target, "
+                "tool_version, schema_version, unauthenticated, status, passed, failed, errors, "
+                "skipped, added, modified, dropped, cause_groups_omitted, doc_hashes, changes, "
+                "auth, outages, cause_groups) VALUES (1, 'old', 'a', 'b', 'http://svc', '0', 1, "
+                "0, 'passed', 0, 0, 0, 0, 0, 0, 0, 0, '{}', '[]', '[]', '[]', '[]')"
+            )
+        )
+    assert upgrade(location) == "0004"
+    assert store.get("default", "old").canary is None
+    canary = CanaryReport(
+        operation="GET /ping",
+        state="watched",
+        probes=2,
+        breaks=[CanaryBreak(test_id="t", before=200, after=None, detail="no answer: timeout")],
+    )
+    store.save(rich_record(run_id="new", canary=canary))
+    assert store.get("default", "new").canary == canary
 
 
 def test_an_unreachable_database_is_a_migration_error_that_hides_the_url(tmp_path: Path) -> None:

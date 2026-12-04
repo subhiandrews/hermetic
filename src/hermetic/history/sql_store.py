@@ -67,6 +67,7 @@ _RUN_COLUMNS = (
     "cause_groups_omitted",
     "spec_coverage",
     "code_coverage",
+    "canary",
 )
 _RESULT_COLUMNS = (
     "test_id",

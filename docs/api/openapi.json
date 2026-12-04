@@ -101,6 +101,149 @@
         "title": "Axis",
         "type": "object"
       },
+      "CanaryBreak": {
+        "description": "The canary stopped answering as it had: the first test after which that was so.\n\nRead it as \"the service was healthy before this test and not after it\", not as proof that the\ntest did it: a background cause (a crash, a timer) looks the same from here.",
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "recovered_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered After"
+          },
+          "test_id": {
+            "title": "Test Id",
+            "type": "string"
+          },
+          "tests_after": {
+            "default": 0,
+            "title": "Tests After",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "test_id",
+          "before",
+          "after",
+          "detail"
+        ],
+        "title": "CanaryBreak",
+        "type": "object"
+      },
+      "CanaryReport": {
+        "description": "What the service canary saw: one safe read, sent after every test (`execute/canary.py`).\n\n`watched`: it answered a documented 2xx before the first test and was sent again after each\ntest. `unavailable`: it was not run, or did not pass before the first test; `reason` says why.",
+        "properties": {
+          "breaks": {
+            "items": {
+              "$ref": "#/components/schemas/CanaryBreak"
+            },
+            "title": "Breaks",
+            "type": "array"
+          },
+          "breaks_omitted": {
+            "default": 0,
+            "title": "Breaks Omitted",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "probes": {
+            "default": 0,
+            "title": "Probes",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "watched",
+              "unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tests_after_break": {
+            "default": 0,
+            "title": "Tests After Break",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "CanaryReport",
+        "type": "object"
+      },
       "CauseGroup": {
         "description": "Tests of a run that most likely went wrong for one reason, as the reports list them.\n\nFor `test`, `operation` is the setup operation that refused and `status` its answer; for\nthe others, `status` is the answer (None: no answer came) from `operations` operations.\nA `service` group is split further by `signature`, the error the service logged.",
         "properties": {
@@ -948,6 +1091,16 @@
             },
             "title": "Auth",
             "type": "array"
+          },
+          "canary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CanaryReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cause_groups": {
             "items": {
