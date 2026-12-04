@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -13,8 +14,15 @@ import httpx
 import pytest
 
 from hermetic.execute.auth import NO_PROXY, Auth, AuthError
+from hermetic.execute.canary import (
+    CanaryOperation,
+    CanaryProbe,
+    CanaryWatch,
+    ProbeBudget,
+    unavailable,
+)
 from hermetic.execute.mocks import Declared, MockControl, Mocks
-from hermetic.history.models import Exchange, NoResponse, TestResult, TestStatus
+from hermetic.history.models import CanaryProbeReport, Exchange, NoResponse, TestResult, TestStatus
 from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (
@@ -36,6 +44,9 @@ from hermetic.security.response import ResponseCheck
 from hermetic.trace import new_trace_id, send_trace
 
 MAX_MESSAGE_CHARS = 4000
+
+_logger = logging.getLogger(__name__)
+FAULT_REPORT = "the canary report could not be made (an error of its own)"
 
 
 ANONYMOUS_MARK = "hermetic_anonymous"
@@ -347,8 +358,13 @@ class HermeticPlugin:
         mocks: dict[str, str] | None = None,
         auth: Auth | None = None,
         responses: ResponseCheck | None = None,
+        canary: Sequence[CanaryOperation] = (),
     ) -> None:
         self._responses = responses
+        self._canary = list(canary)
+        self._watches: list[CanaryWatch] = []
+        self._canary_began = False
+        self._canary_fault: str | None = None
         self._target = target
         self._timeout = timeout
         self._mocks = mocks or {}
@@ -510,6 +526,116 @@ class HermeticPlugin:
                 mocks.finish()
             finally:
                 self._unreset |= mocks.pending()  # retried before the next test
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_protocol(
+        self, item: pytest.Item, nextitem: pytest.Item | None
+    ) -> Generator[None, object, object]:
+        """Send the service canary before the first test and after each one (`canary.py`).
+
+        After the test's teardown, so what the test (and its fixtures) did is over, and outside
+        its recording: the canary's requests are not the test's exchanges.
+        """
+        self._canary_begin()
+        outcome = yield
+        self._canary_after(item.nodeid)
+        return outcome
+
+    def _canary_begin(self) -> None:
+        if not self._canary or self._canary_began:
+            return
+        self._canary_began = True
+        self._canary_guard("start", self._canary_start)
+
+    def _canary_start(self) -> None:
+        budget = ProbeBudget()
+        for operation in self._canary:
+            probe = CanaryProbe(
+                operation,
+                self._target,
+                self._auth,
+                no_proxy=lambda: bool(self.configured_secrets()),
+            )
+            watch = CanaryWatch(operation, probe, budget=budget)
+            self._watches.append(watch)
+            watch.start()
+
+    def _canary_after(self, nodeid: str) -> None:
+        if self._watches and self._canary_fault is None:
+            self._canary_guard("check", lambda: self._canary_check(nodeid))
+
+    def _canary_check(self, nodeid: str) -> None:
+        test_id = self._canary_id(nodeid)
+        for watch in self._watches:
+            watch.after_test(test_id)
+
+    def _canary_id(self, nodeid: str) -> str:
+        """The test's id as its result records it, so the canary names the same test."""
+        position = self._position.get(nodeid)
+        if position is not None:
+            return self.results[position].test_id
+        return self._test_id(nodeid, self.known_secrets())
+
+    def _canary_guard(self, what: str, action: Callable[[], None]) -> None:
+        """Run a canary step; whatever goes wrong with it is noted, and the canary stops.
+
+        The canary is informational: a fault of its own must not lose the run or fail a test.
+        """
+        try:
+            action()
+        except Exception as exc:  # a bug here must never cost the run its results
+            _logger.warning("service canary failed at %s: %s", what, type(exc).__name__)
+            self._canary_fault = f"the canary stopped after an error of its own (at {what})"
+
+    def finish_canary(self) -> list[CanaryProbeReport]:
+        """The canaries' reports, after the tests; each culprit is warned on its result.
+
+        Masked with every credential the run has seen by now, a token a login fetched included.
+        A warning is added to the result and nothing else changes: no status, no cause. A fault
+        of its own is logged and recorded as the reason, and never loses the run's results.
+        """
+        try:
+            return self._finish_canary()
+        except Exception as exc:  # informational: the results must still be read
+            _logger.warning("service canary failed at report: %s", type(exc).__name__)
+            return [unavailable(FAULT_REPORT, c.name, c.kind) for c in self._canary]
+
+    def _finish_canary(self) -> list[CanaryProbeReport]:
+        known = self.known_secrets()
+        reports: list[CanaryProbeReport] = []
+        for index, operation in enumerate(self._canary):
+            if index >= len(self._watches):  # no test ran, or it could not start
+                reports.append(
+                    unavailable(
+                        self._canary_fault or "no test ran, so the canary was not sent",
+                        operation.name,
+                        operation.kind,
+                    )
+                )
+                continue
+            report = self._watches[index].report(lambda text: mask_prose(text, known))
+            if self._canary_fault is not None:
+                field = "note" if report.state == "watched" else "reason"
+                report = report.model_copy(update={field: self._canary_fault})
+            if report.state == "watched":
+                self._warn_culprits(report)
+            reports.append(report)
+        return reports
+
+    def _warn_culprits(self, report: CanaryProbeReport) -> None:
+        by_id = {result.test_id: index for index, result in enumerate(self.results)}
+        for found in report.breaks:
+            index = by_id.get(found.test_id)
+            if index is None:
+                continue
+            after = "no answer" if found.after is None else f"answered {found.after}"
+            before = "never answered" if found.before is None else f"answered {found.before}"
+            warning = (
+                f"service canary ({report.kind}): {report.operation} {before} before this test "
+                f"and {after} after it ({found.detail}); the service may have been broken by it"
+            )
+            old = self.results[index]
+            self.results[index] = old.model_copy(update={"warnings": [*old.warnings, warning]})
 
     def pytest_runtest_setup(self) -> None:
         """Put back a mock whose reset failed, so one failure does not spoil the tests after it.

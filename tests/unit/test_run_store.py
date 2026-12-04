@@ -27,7 +27,7 @@ from hermetic.history import (
 )
 from hermetic.history.file_store import _ServiceDir
 from hermetic.history.migrate import upgrade
-from hermetic.history.models import MAX_CURL_CHARS, MAX_CURLS, RECENT_RUNS, TestStatus
+from hermetic.history.models import MAX_CURL_CHARS, MAX_CURLS, RECENT_RUNS, CanaryReport, TestStatus
 from hermetic.history.sql_store import SqlRunStore
 from hermetic.web import create_app
 from tests.factories import make_record, make_result
@@ -167,6 +167,46 @@ def test_code_coverage_and_its_headline_survive_every_store(store: RunStore) -> 
     assert by_id["with"].lines_percent == 75.0
     assert by_id["without"].lines_percent is None
     assert by_id["broken"].lines_percent is None  # a source that failed has no headline
+
+
+CANARY = {
+    "canaries": [
+        {
+            "kind": "strict",
+            "operation": "GET /ping",
+            "state": "watched",
+            "probes": 4,
+            "breaks": [
+                {
+                    "test_id": "t::bad",
+                    "before": 200,
+                    "after": None,
+                    "detail": "no answer: timeout",
+                    "at": "2026-01-01T00:00:00+00:00",
+                    "tests_after": 2,
+                    "recovered_after": "t::later",
+                }
+            ],
+            "breaks_omitted": 1,
+            "tests_after_break": 2,
+            "note": "a note",
+        },
+        {"kind": "tolerant", "state": "unavailable", "reason": "no read of a missing id"},
+    ]
+}
+
+
+def test_the_canary_survives_every_store(store: RunStore) -> None:
+    with_canary = make_record("with", canary=CANARY, results=[make_result("passed")])
+    store.save(with_canary)
+    store.save(make_record("without"))
+    store.save(make_record("off", canary={"canaries": []}))
+    assert store.get("default", "with") == with_canary
+    got = store.get("default", "with").canary
+    assert got is not None and got.canaries[0].breaks[0].test_id == "t::bad"
+    assert got.canaries[1].kind == "tolerant" and got.canaries[1].operation is None
+    assert store.get("default", "without").canary is None
+    assert store.get("default", "off").canary == CanaryReport()
 
 
 @pytest.mark.parametrize(

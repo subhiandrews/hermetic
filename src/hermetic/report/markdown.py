@@ -8,6 +8,8 @@ import typer
 
 from hermetic.coverage.models import Axis, CodeCoverage, SpecCoverage, lines_percent, percent
 from hermetic.history.models import (
+    CanaryProbeReport,
+    CanaryReport,
     Cause,
     CauseGroup,
     LogExcerpt,
@@ -273,6 +275,64 @@ def _code_coverage(code: CodeCoverage) -> list[str]:
     return lines
 
 
+CANARY_TITLES = {
+    "strict": "Canary",
+    "tolerant": "Canary for a missing id (any answer below 500 is healthy)",
+}
+
+
+def probe_lines(canary: CanaryProbeReport) -> list[str]:
+    """What one canary saw, one plain line each (the reports escape them): the read it sent
+    after every test, and for each break the test it followed and what the canary answered
+    before and after. The html report uses the same words. A canary that was never broken has one
+    line, so a healthy run says so without a section of its own."""
+    title = CANARY_TITLES[canary.kind]
+    if canary.state == "unavailable":
+        what = f" {canary.operation}" if canary.operation else ""
+        return [f"{title}{what}: not run: {canary.reason or 'no reason was recorded'}"]
+    name = canary.operation or "no operation"
+    lines = []
+    if not canary.breaks and not canary.breaks_omitted:
+        lines.append(
+            f"{title} {name}: {counted(canary.probes, 'request')}, answered after every test"
+        )
+    else:
+        lines.append(
+            f"{title} {name} is sent after every test; {counted(canary.probes, 'request')} sent"
+        )
+    for found in canary.breaks:
+        before = "nothing healthy" if found.before is None else str(found.before)
+        at = f", at {found.at}" if found.at else ""
+        lines.append(
+            f"Stopped answering after {found.test_id} ({name}): it had answered {before}, then "
+            f"{found.detail}{at}; {counted(found.tests_after, 'test')} ran after it while it "
+            "still failed"
+        )
+        if found.recovered_after:
+            lines.append(f"Answered again after {found.recovered_after}")
+    if canary.breaks_omitted:
+        lines.append(f"and {counted(canary.breaks_omitted, 'more break')}")
+    if canary.tests_after_break:
+        lines.append(
+            f"{counted(canary.tests_after_break, 'test')} ran while the canary was failing: "
+            "their failures may be consequences of the break, not faults of their own"
+        )
+    if canary.note:
+        lines.append(f"Note: {canary.note}")
+    return lines
+
+
+def canary_lines(canary: CanaryReport) -> list[str]:
+    """The lines of every canary of a run, the strict one first."""
+    lines = [line for probe in canary.canaries for line in probe_lines(probe)]
+    return lines or ["Not run: no canary was recorded"]
+
+
+def _canary(canary: CanaryReport) -> list[str]:
+    lines = ["", "## Service health between tests", ""]
+    return lines + [f"- {_escape(line)}" for line in canary_lines(canary)]
+
+
 def _outage(outage: Outage) -> list[str]:
     lines = ["", f"### During {_escape(outage.test_id)}"]
     if outage.operation_id:
@@ -315,6 +375,8 @@ def render_markdown(record: RunRecord) -> str:
         lines += _spec_coverage(record.spec_coverage)
     if record.code_coverage:
         lines += _code_coverage(record.code_coverage)
+    if record.canary:
+        lines += _canary(record.canary)
     if record.cause_groups:
         # First: a run of many failures is read by the few reasons behind them, a security
         # finding before any of them.

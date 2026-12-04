@@ -892,6 +892,20 @@ def run(
             "with no credential or a junk one). --no-security turns off both.",
         ),
     ] = True,
+    canary: Annotated[
+        bool,
+        typer.Option(
+            "--canary/--no-canary",
+            help="With --spec: send two GETs the spec presents as safe (a strict one whose "
+            "parameters the spec gives values for, and a tolerant one for an id that cannot "
+            "exist, healthy on any answer below 500) before the first test and after every test, "
+            "with the run's credential, and record the first test after which the service stops "
+            "answering each. It skips a GET whose name suggests an effect (logout, login, reset, "
+            "token, ...), by name only. It adds up to two requests per test and changes no "
+            "result. --no-canary turns it off, for a service where even that is too much, or a "
+            "rate limit counts it.",
+        ),
+    ] = True,
     config: ConfigOption = None,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
@@ -1008,6 +1022,7 @@ def run(
             check_responses=security,
             logs=log_sources,
             coverage=coverage_source,
+            canary=canary,
         )
     except (
         IngestError,
