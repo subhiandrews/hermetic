@@ -282,7 +282,7 @@ CANARY_TITLES = {
 
 
 def probe_lines(canary: CanaryProbeReport) -> list[str]:
-    """What one canary saw, one plain line each (the reports escape them): the safe read it sent
+    """What one canary saw, one plain line each (the reports escape them): the read it sent
     after every test, and for each break the test it followed and what the canary answered
     before and after. The html report uses the same words. A canary that was never broken has one
     line, so a healthy run says so without a section of its own."""

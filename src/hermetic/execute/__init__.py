@@ -53,9 +53,10 @@ def execute_suite(
     be read is noted on the test and never fails the run. A list given as `outages` is filled
     with the times the target stopped answering during the run, each with the request it began
     with and, with `logs`, what was printed around it. With `canary` operations (see `canary.py`),
-    those safe reads are sent before the first test and after each one, outside the tests' own
-    exchanges, and a list given as `canary_reports` gets its report; the test after which the
-    service stopped answering it carries a warning, and no test's status changes. Failing tests
+    those reads (ones the spec presents as safe) are sent before the first test and after each
+    one, outside the tests' own exchanges, and a list given as `canary_reports` gets its report;
+    the test after which the service stopped answering it carries a warning, and no test's status
+    changes. Failing tests
     are results, not errors; ExecuteError means the run itself broke (bad path, no tests,
     internal pytest error, a mock name or URL that is unusable).
     """

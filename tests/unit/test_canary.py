@@ -29,9 +29,11 @@ from hermetic.execute.canary import (
     CanaryWatch,
     ProbeBudget,
     _candidate,
+    _words,
     choose_canary,
     choose_tolerant,
     has_default_credential,
+    looks_like_it_has_an_effect,
     no_answer_kind,
     unavailable,
 )
@@ -1122,6 +1124,7 @@ def test_a_break_whose_test_has_no_result_is_reported_without_a_warning() -> Non
 
 def users() -> dict[str, Any]:
     return {
+        "/health": get(),
         "/user/login": get(),
         "/user/{username}": get(param("username", "path")),
         "/user": {"post": {"operationId": "createUser", "responses": OK}},
@@ -1265,7 +1268,7 @@ def test_the_petstore_pattern_is_caught_by_the_tolerant_canary_not_the_strict_on
     record = store.get("svc", store.list()[0].run_id)
     assert record.canary is not None
     first, second = record.canary.canaries
-    assert (first.kind, first.operation, first.breaks) == ("strict", "GET /user/login", [])
+    assert (first.kind, first.operation, first.breaks) == ("strict", "GET /health", [])
     assert (second.kind, second.operation) == ("tolerant", "GET /user/{username}")
     (found,) = second.breaks
     assert found.test_id.endswith("test_create_user_empty_body")
@@ -1287,3 +1290,68 @@ def test_a_run_with_no_test_reports_every_canary_as_not_sent(
     assert [(r.kind, r.state) for r in reports] == [("strict", "unavailable")] * 1 + [
         ("tolerant", "unavailable")
     ]
+
+
+# --- a GET whose name suggests an effect ---
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/user/logout", "/user/login", "/cache/reset", "/session/revoke", "/oauth/token",
+     "/auth/signIn", "/admin/shutdown", "/jobs/stop", "/x/refresh-token", "/a_b/purge"],
+)  # fmt: skip
+def test_a_get_named_like_an_effect_is_never_the_canary(tmp_path: Path, path: str) -> None:
+    model = spec(tmp_path, {path: get(), "/ok": get()})
+    assert chosen(model).name == "GET /ok"
+
+
+def test_the_operation_id_counts_as_well_as_the_path() -> None:
+    plain = bare(path="/a")
+    assert not looks_like_it_has_an_effect(plain)
+    assert looks_like_it_has_an_effect(plain.model_copy(update={"operation_id": "logoutUser"}))
+    assert looks_like_it_has_an_effect(plain.model_copy(update={"operation_id": "signIn"}))
+    assert _candidate(plain.model_copy(update={"operation_id": "clear_cache"})) is None
+
+
+def test_the_tolerant_canary_skips_them_too(tmp_path: Path) -> None:
+    paths = {
+        "/session/{id}/logout": get(param("id", "path")),
+        "/pets/{id}": get(param("id", "path")),
+    }
+    assert tolerant(spec(tmp_path, paths)).template == "/pets/{id}"
+
+
+def test_with_only_such_reads_the_canaries_are_unavailable_and_say_why(tmp_path: Path) -> None:
+    model = spec(
+        tmp_path,
+        {"/user/logout": get(), "/session/{id}/revoke": get(param("id", "path"))},
+    )
+    for found in (
+        choose_canary(model, has_credential=True),
+        choose_tolerant(model, has_credential=True),
+    ):
+        assert isinstance(found, str) and "name suggests an effect" in found
+
+
+def test_the_reason_does_not_mention_names_when_none_was_skipped(tmp_path: Path) -> None:
+    model = spec(tmp_path, {"/a": {"post": {"responses": OK}}})
+    for found in (
+        choose_canary(model, has_credential=True),
+        choose_tolerant(model, has_credential=True),
+    ):
+        assert isinstance(found, str) and "effect" not in found
+
+
+def test_whole_words_only_so_an_innocent_name_is_not_excluded(tmp_path: Path) -> None:
+    assert {"get", "user", "by", "name"} <= _words("getUserByName")
+    assert {"users", "user", "id"} <= _words("/users/{userId}")
+    assert "token" not in _words("/users/{userId}")
+    assert {"pet", "id"} <= _words("/pet/{petId}")
+    assert "login" in _words("/user/login")
+    paths = {
+        "/users/{userId}": get(param("userId", "path", {"type": "integer"})),
+        "/pet/{petId}": get(param("petId", "path", {"type": "integer"})),
+    }
+    model = spec(tmp_path, paths)
+    assert [looks_like_it_has_an_effect(op) for op in model.operations] == [False, False]
+    assert tolerant(model).template == "/users/{userId}"

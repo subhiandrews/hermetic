@@ -896,12 +896,14 @@ def run(
         bool,
         typer.Option(
             "--canary/--no-canary",
-            help="With --spec: send two safe GETs of the spec (a strict one whose parameters the "
-            "spec gives values for, and a tolerant one for an id that cannot exist, healthy on "
-            "any answer below 500) before the first test and after every test, with the run's "
-            "credential, and record the first test after which the service stops answering each. "
-            "It adds up to two requests per test and changes no result. --no-canary turns it "
-            "off, for a service where even that is too much, or a rate limit counts it.",
+            help="With --spec: send two GETs the spec presents as safe (a strict one whose "
+            "parameters the spec gives values for, and a tolerant one for an id that cannot "
+            "exist, healthy on any answer below 500) before the first test and after every test, "
+            "with the run's credential, and record the first test after which the service stops "
+            "answering each. It skips a GET whose name suggests an effect (logout, login, reset, "
+            "token, ...), by name only. It adds up to two requests per test and changes no "
+            "result. --no-canary turns it off, for a service where even that is too much, or a "
+            "rate limit counts it.",
         ),
     ] = True,
     config: ConfigOption = None,

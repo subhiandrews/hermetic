@@ -1,4 +1,4 @@
-"""The service canaries: safe reads sent after every test, to name the first test that broke them.
+"""The service canaries: reads the spec presents as safe, sent after every test to name a break.
 
 A generated test can leave the service in a state where it still answers, but wrongly (one
 `POST /user` with an empty body made every later write and every read of an unknown user answer
@@ -24,6 +24,7 @@ about the order of events, not a verdict, and it changes no test's status.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 from collections.abc import Callable
@@ -105,6 +106,42 @@ class CanaryOperation:
         return self.any_2xx or status in self.statuses
 
 
+# A GET whose operation id or path has one of these as a whole word looks like it has an effect (it
+# ends a session, clears a cache, mints a credential) and is never chosen: the canary is sent after
+# every test with the run's credential. A guess from names only; a GET with an effect and an
+# innocent name can still be chosen.
+SIDE_EFFECT_WORDS = frozenset(
+    {
+        "logout", "signout", "revoke", "reset", "clear", "flush", "invalidate", "expire", "purge",
+        "destroy", "terminate", "shutdown", "restart", "kill", "stop", "delete", "remove",
+        "login", "signin", "token", "authorize", "refresh",
+    }
+)  # fmt: skip
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+
+
+def _words(text: str) -> set[str]:
+    """The lower-cased words of an id or a path: split on anything that is not a letter or a
+    digit, and at camelCase boundaries (`getUserByName` is get, user, by, name). Two words next
+    to each other also count as one (`logOut`, `signIn`), so a camelCase spelling is caught."""
+    words = [word.lower() for word in _WORD.findall(text)]
+    return {*words, *(a + b for a, b in itertools.pairwise(words))}
+
+
+def looks_like_it_has_an_effect(operation: Operation) -> bool:
+    """Whether the operation's id or path names a side effect or a credential mint."""
+    return bool((_words(operation.operation_id) | _words(operation.path)) & SIDE_EFFECT_WORDS)
+
+
+def _skipped_note(model: ServiceModel) -> str:
+    """What to add to a reason when GETs were left out by name, or nothing."""
+    if any(
+        op.method.upper() == "GET" and looks_like_it_has_an_effect(op) for op in model.operations
+    ):
+        return "; GETs whose name suggests an effect (logout, login, reset, token, ...) are skipped"
+    return ""
+
+
 def has_default_credential(auth: Auth | None) -> bool:
     """Whether the run's default identity sends a credential (what `hermetic_client` carries)."""
     return auth is not None and bool(auth.headers or auth.params or auth.login)
@@ -118,13 +155,14 @@ def choose_canary(model: ServiceModel, *, has_credential: bool) -> CanaryOperati
     `const`, a non-empty `examples` or an `enum`), and a documented 2xx answer. One that needs
     no credential comes before any that does; one that does is used only when the run has a
     default credential to send.
+    A GET whose name suggests an effect is skipped (`SIDE_EFFECT_WORDS`).
     A pure function of the spec.
     """
     candidates = [c for c in map(_candidate, model.operations) if c is not None]
     if not candidates:
         return (
             "the spec has no GET operation without a request body that documents a 2xx answer "
-            "and needs no parameter value the spec does not give"
+            "and needs no parameter value the spec does not give" + _skipped_note(model)
         )
     for candidate in candidates:
         if not candidate.needs_credential:
@@ -151,7 +189,8 @@ def choose_tolerant(model: ServiceModel, *, has_credential: bool) -> CanaryOpera
     can miss. One that needs no credential comes before any that does. Of those, the one in the
     path family (its first segment) that the spec lets tests write to most, by `POST`, `PUT`,
     `PATCH` and `DELETE` operations, is chosen, as that is where a test is most likely to leave
-    something broken; a tie goes to the first in spec order. A pure function of the spec.
+    something broken; a tie goes to the first in spec order. A GET whose name suggests an effect
+    is skipped (`SIDE_EFFECT_WORDS`). A pure function of the spec.
     """
     found = [c for c in (_candidate(op, tolerant=True) for op in model.operations) if c]
     open_ones = [c for c in found if not c.needs_credential]
@@ -159,7 +198,7 @@ def choose_tolerant(model: ServiceModel, *, has_credential: bool) -> CanaryOpera
     if not eligible:
         return (
             "the spec has no GET operation with one required path parameter (a string or an "
-            "integer) and no other value it does not state"
+            "integer) and no other value it does not state" + _skipped_note(model)
             if not found
             else "every such read in the spec needs a credential and the run has none"
         )
@@ -185,7 +224,7 @@ def _missing_id(parameter: Parameter) -> str | None:
 def _candidate(operation: Operation, *, tolerant: bool = False) -> CanaryOperation | None:
     if operation.method.upper() != "GET" or operation.request_body is not None:
         return None
-    if operation.deprecated:
+    if operation.deprecated or looks_like_it_has_an_effect(operation):
         return None
     statuses: set[int] = set()
     any_2xx = False

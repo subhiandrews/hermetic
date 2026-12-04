@@ -172,7 +172,7 @@
         "type": "object"
       },
       "CanaryProbeReport": {
-        "description": "What one canary saw: one safe read, sent after every test (`execute/canary.py`).\n\n`strict` reads data that exists and is healthy on a documented 2xx; `tolerant` asks for an id\nthat cannot exist and is healthy on any answer below 500. `watched`: it was healthy before\nthe first test and was sent again after each test. `unavailable`: it was not run, or was not\nhealthy before the first test; `reason` says why.",
+        "description": "What one canary saw: a read the spec presents as safe, sent after every test.\n\nSee `execute/canary.py`.\n\n`strict` reads data that exists and is healthy on a documented 2xx; `tolerant` asks for an id\nthat cannot exist and is healthy on any answer below 500. `watched`: it was healthy before\nthe first test and was sent again after each test. `unavailable`: it was not run, or was not\nhealthy before the first test; `reason` says why.",
         "properties": {
           "breaks": {
             "items": {

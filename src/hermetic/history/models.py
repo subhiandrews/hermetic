@@ -164,7 +164,9 @@ CanaryKind = Literal["strict", "tolerant"]
 
 
 class CanaryProbeReport(_Frozen):
-    """What one canary saw: one safe read, sent after every test (`execute/canary.py`).
+    """What one canary saw: a read the spec presents as safe, sent after every test.
+
+    See `execute/canary.py`.
 
     `strict` reads data that exists and is healthy on a documented 2xx; `tolerant` asks for an id
     that cannot exist and is healthy on any answer below 500. `watched`: it was healthy before
@@ -282,9 +284,9 @@ class RunRecord(_Frozen):
     # was given `--coverage` (`coverage/sources.py`); when the source failed it says why. None
     # without the option, and in older records.
     code_coverage: CodeCoverage | None = None
-    # A safe read sent after every test, to name the first test after which the service stopped
-    # answering it (`execute/canary.py`). None when the run was started with --no-canary, and in
-    # older records.
+    # Reads the spec presents as safe, sent after every test, to name the first test after which
+    # the service stopped answering them (`execute/canary.py`). None when the run was started
+    # with --no-canary, and in older records.
     canary: CanaryReport | None = None
 
 
