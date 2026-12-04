@@ -19,6 +19,7 @@ from hermetic.cli import app
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth, AuthError
 from hermetic.execute.canary import (
+    _SAFE_PATH,
     MAX_PROBES,
     SLOW_AFTER,
     SLOW_EVERY,
@@ -48,7 +49,7 @@ from hermetic.ingest.models import Operation, Parameter, Response
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import render_markdown
 from hermetic.runner import run_suite
-from tests.factories import make_record
+from tests.factories import make_record, make_result
 
 runner = CliRunner()
 OK = {"200": {"description": "ok"}}
@@ -441,14 +442,89 @@ def test_the_canary_stops_after_its_request_budget() -> None:
     assert report.note is not None and str(MAX_PROBES) in report.note
 
 
-def test_text_in_the_report_is_masked_printable_and_cut() -> None:
+def test_text_in_the_report_is_masked_and_a_test_id_is_kept_exactly() -> None:
     watcher = watch(Script(200, "timeout"))
-    watcher.after_test("t\x1b[2Jx[tok-123456]" + "y" * 1000)
-    watcher.note("see tok-123456 \x1b[0m")
-    report = watcher.report(lambda text: text.replace("tok-123456", "[REDACTED]"))
+    odd = "t\x1b[2Jx" + "y" * 1000
+    watcher.after_test(odd)
+    report = watcher.report(lambda text: text.replace("no answer", "[REDACTED]"))
     (found,) = report.breaks
-    assert "\x1b" not in found.test_id and len(found.test_id) == MAX_CANARY_TEXT
-    assert report.note == "see [REDACTED] \\x1b[0m"
+    assert found.test_id == odd  # the id a result has, whatever it holds
+    assert found.detail == "[REDACTED]: timeout"
+
+
+def test_the_safe_path_rule_and_how_fast_it_decides() -> None:
+    accepted = ["/", "/a", "/a/b", "/a/", "/a%20b/c.d_e~f-g"]
+    rejected = ["", "a", "//", "/a//b", "//a", "/a b", "/a?b", "/a:b", "/a@b", "/a+b"]
+    assert all(_SAFE_PATH.fullmatch(path) for path in accepted)
+    assert not any(_SAFE_PATH.fullmatch(path) for path in rejected)
+    started = time.perf_counter()
+    for tail in ":@+":
+        assert _SAFE_PATH.fullmatch("/" + "a" * 50_000 + tail) is None
+        assert _SAFE_PATH.fullmatch("/" + "a/" * 25_000 + tail) is None
+    assert time.perf_counter() - started < 2  # a nested quantifier takes longer than the universe
+
+
+def test_an_id_longer_than_the_text_limit_still_gets_its_warning(
+    service: Service, tmp_path: Path
+) -> None:
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    long = "x" * 400
+    (suite / "test_api.py").write_text(
+        "import pytest\n"
+        f"@pytest.mark.parametrize('v', [1, 2], ids=[{long!r}, 'second'])\n"
+        "def test_case(hermetic_client, v):\n"
+        "    assert hermetic_client.post('/user', json={}).status_code == 201\n"
+    )
+    result, store = run(tmp_path, service, suite)
+    assert result.exit_code == 0, result.output
+    record = store.get("svc", store.list()[0].run_id)
+    (found,) = strict(record).breaks
+    (culprit,) = [r for r in record.results if r.test_id == found.test_id]
+    assert len(found.test_id) > MAX_CANARY_TEXT and culprit.warnings
+
+
+def test_a_control_character_in_an_id_is_matched_to_its_result() -> None:
+    plugin = HermeticPlugin("http://127.0.0.1:9", timeout=1.0, canary=[OPERATION])
+    odd = "t.py::test_x[a\x1bb]"
+    plugin.results.append(make_result("passed", test_id=odd))
+    plugin._warn_culprits(
+        CanaryProbeReport(
+            kind="strict",
+            operation="GET /ping",
+            state="watched",
+            breaks=[CanaryBreak(test_id=odd, before=200, after=500, detail="answered 500")],
+        )
+    )
+    assert "service canary (strict)" in plugin.results[0].warnings[0]
+
+
+def test_a_fault_making_the_report_is_logged_and_the_run_keeps_its_results(
+    service: Service,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def explode(self: CanaryWatch, mask: Any = None) -> None:
+        raise RuntimeError("bug with tok-secret-1")
+
+    monkeypatch.setattr(CanaryWatch, "report", explode)
+    reports: list[CanaryProbeReport] = []
+    with caplog.at_level(logging.WARNING):
+        results = execute_suite(
+            write_suite(tmp_path, HEALTHY),
+            service.url,
+            canary=[operation(path="/ping"), TOLERANT],
+            canary_reports=reports,
+        )
+    assert [r.status for r in results] == ["passed"]
+    assert [(r.kind, r.state) for r in reports] == [
+        ("strict", "unavailable"),
+        ("tolerant", "unavailable"),
+    ]
+    assert "error of its own" in str(reports[0].reason)
+    assert "service canary failed at report: RuntimeError" in caplog.text
+    assert "secret" not in caplog.text
 
 
 def test_an_unavailable_report_is_masked_too() -> None:

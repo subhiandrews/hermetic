@@ -1,11 +1,20 @@
-"""The service canary: a safe read sent after every test, to name the first test that broke it.
+"""The service canaries: safe reads sent after every test, to name the first test that broke them.
 
 A generated test can leave the service in a state where it still answers, but wrongly (one
-`POST /user` with an empty body made every later request answer 500). The damage then shows up
-as failures of the tests that follow, never of the test that caused it. The canary is a cheap
-health check that code, not the generator, decides on: one `GET` of the spec that needs no body
-and no parameter value that the spec does not give, sent once before the first test and again
-after each test. The first test after which it stops answering a documented 2xx is named.
+`POST /user` with an empty body made every later write and every read of an unknown user answer
+500). The damage then shows up as failures of the tests that follow, never of the test that
+caused it. The canaries are cheap health checks that code, not the generator, decides on, each a
+`GET` of the spec that needs no request body, sent once before the first test and again after
+each test. There are two, each with its own health rule:
+
+- the strict one needs every value to come from the spec (an example, default, const or enum),
+  and is healthy on a documented 2xx answer;
+- the tolerant one is sent an id that cannot exist (the one value the spec does not give, a
+  required path parameter), and is healthy on any answer below 500, since a 404 or 400 is what a
+  working service says to a missing id. It sees a store a test corrupted, which a read of data
+  that exists can miss.
+
+The first test after which a canary stops being healthy is named, once for each canary.
 
 What this cannot tell: a canary that answers does not prove the other operations do, and a
 break after a test may have a cause that is not the test (a crash, a timer). It is a finding
@@ -34,7 +43,6 @@ from hermetic.history.models import (
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation, Parameter
 from hermetic.net import is_header_token, origin_of
-from hermetic.provision.stubs import sample
 from hermetic.text import printable
 
 _logger = logging.getLogger(__name__)
@@ -46,7 +54,9 @@ SLOW_EVERY = 10  # ... that is, after every tenth test
 MAX_VALUE_CHARS = 200  # the longest example or default a canary request carries
 
 # What a canary request may be made of: plain segments, and nothing that could move the path.
-_SAFE_PATH = re.compile(r"/(?:[A-Za-z0-9._~%-]+/?)*")
+# One segment, then more after a `/`, and a last `/` at most: no empty segment, and nothing nested
+# that could backtrack (the path is matched before any probe, for every candidate).
+_SAFE_PATH = re.compile(r"/(?:[A-Za-z0-9._~%-]+(?:/[A-Za-z0-9._~%-]+)*/?)?")
 _TEMPLATE = re.compile(r"\{([^{}/]+)\}")
 # Headers a spec may declare as parameters that the transport or the credential owns.
 _RESERVED_HEADERS = frozenset(
@@ -104,8 +114,9 @@ def choose_canary(model: ServiceModel, *, has_credential: bool) -> CanaryOperati
 
     The first operation in spec order that is a `GET` with no request body, no parameter that
     needs a value the spec does not give (a required one must have an `example`, a `default`, a
-    `const` or an `enum`), and a documented 2xx answer. One that needs no credential comes before
-    any that does; one that does is used only when the run has a default credential to send.
+    `const`, a non-empty `examples` or an `enum`), and a documented 2xx answer. One that needs
+    no credential comes before any that does; one that does is used only when the run has a
+    default credential to send.
     A pure function of the spec.
     """
     candidates = [c for c in map(_candidate, model.operations) if c is not None]
@@ -223,13 +234,13 @@ def _candidate(operation: Operation, *, tolerant: bool = False) -> CanaryOperati
 def _value(parameter: Parameter) -> str | None:
     """The value the spec gives a parameter, as the text a request carries; None if it gives none.
 
-    Only what the spec states counts (see `sample`, which would invent one from the type): an
+    Only what the spec states counts (never one invented from the type): an
     invented id would answer 404 and the canary would look broken before the first test.
     """
     schema = parameter.json_schema
     if not isinstance(schema, dict) or not _stated(schema):
         return None
-    value = sample(schema)
+    value = _stated_value(schema)
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
@@ -241,10 +252,24 @@ def _value(parameter: Parameter) -> str | None:
     return None  # none, empty, an array or object, or text a request line could not carry
 
 
+_NONE: Any = object()  # no value stated (None is a value a spec can state)
+
+
+def _stated_value(schema: dict[str, Any]) -> Any:
+    """The value a schema states: `example`, `default`, `const`, then the first of a non-empty
+    `examples` or `enum`; `_NONE` when it states none."""
+    for key in ("example", "default", "const"):
+        if key in schema:
+            return schema[key]
+    for key in ("examples", "enum"):
+        values = schema.get(key)
+        if isinstance(values, list) and values:
+            return values[0]
+    return _NONE
+
+
 def _stated(schema: dict[str, Any]) -> bool:
-    if any(key in schema for key in ("example", "default", "const")):
-        return True
-    return any(isinstance(schema.get(key), list) and schema[key] for key in ("examples", "enum"))
+    return _stated_value(schema) is not _NONE
 
 
 def _fill(template: str, values: dict[str, str]) -> str | None:
@@ -472,10 +497,6 @@ class CanaryWatch:
     def _set(self, index: int, **changes: Any) -> None:
         self._breaks[index] = self._breaks[index].model_copy(update=changes)
 
-    def note(self, text: str) -> None:
-        """Say something about the canary's own working, for the record."""
-        self._note = text
-
     def report(self, mask: Callable[[str], str] = _same) -> CanaryProbeReport:
         """The record. `mask` hides what the run knows to be secret at the time it is called."""
         name = _clean(self._operation.name, mask)
@@ -495,11 +516,7 @@ class CanaryWatch:
             breaks=[
                 b.model_copy(
                     update={
-                        "test_id": _clean(b.test_id),
                         "detail": _clean(b.detail, mask),
-                        "recovered_after": None
-                        if b.recovered_after is None
-                        else _clean(b.recovered_after),
                     }
                 )
                 for b in self._breaks

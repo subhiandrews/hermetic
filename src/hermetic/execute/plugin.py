@@ -46,6 +46,7 @@ from hermetic.trace import new_trace_id, send_trace
 MAX_MESSAGE_CHARS = 4000
 
 _logger = logging.getLogger(__name__)
+FAULT_REPORT = "the canary report could not be made (an error of its own)"
 
 
 ANONYMOUS_MARK = "hermetic_anonymous"
@@ -590,8 +591,21 @@ class HermeticPlugin:
         """The canaries' reports, after the tests; each culprit is warned on its result.
 
         Masked with every credential the run has seen by now, a token a login fetched included.
-        A warning is added to the result and nothing else changes: no status, no cause.
+        A warning is added to the result and nothing else changes: no status, no cause. A fault
+        of its own is logged and recorded as the reason, and never loses the run's results.
         """
+        try:
+            return self._finish_canary()
+        except Exception as exc:  # informational: the results must still be read
+            _logger.warning("service canary failed at report: %s", type(exc).__name__)
+            return [
+                unavailable(
+                    "the canary report could not be made (an error of its own)", c.name, c.kind
+                )
+                for c in self._canary
+            ]
+
+    def _finish_canary(self) -> list[CanaryProbeReport]:
         known = self.known_secrets()
         reports: list[CanaryProbeReport] = []
         for index, operation in enumerate(self._canary):

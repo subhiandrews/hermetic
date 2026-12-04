@@ -181,7 +181,7 @@ class CanaryProbeReport(_Frozen):
     # Tests that ran while this canary was failing, counting every break: the failures among them
     # may be consequences of the break, not faults of their own.
     tests_after_break: int = 0
-    note: str | None = None  # a limit it reached (probes stopped, backed off) or a fault of its own
+    note: str | None = None  # the probe limit it stopped at, or a fault of its own
 
 
 class CanaryReport(_Frozen):
