@@ -112,7 +112,9 @@ Rules for the module:
   `hermetic_client` that the empty body should not affect (a repeat of a valid request for this
   operation, or a read of an id that cannot exist) and asserts the status is below 500, with a
   message saying the service failed after an empty body. Never make the follow-up a request
-  that changes or deletes anything the test did not create.
+  that changes or deletes anything the test did not create. Write no empty-body test for an
+  operation whose success would change the account a request authenticates as, or another
+  identity of the run: the rule on those accounts below covers it.
 - Use only ids, names, slugs and other values the test created itself (through the operations
   it needs) or, in a request that changes nothing, read from a list response.
   Never write a literal id or name the test did not create (a comment id 1, a user "bob"):
