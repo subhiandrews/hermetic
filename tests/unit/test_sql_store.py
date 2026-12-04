@@ -189,6 +189,7 @@ def test_an_uninitialised_database_says_how_to_initialise_it(tmp_path: Path) -> 
         lambda: store.result("default", "r1", "t"),
         lambda: store.curls("default", "r1"),
         lambda: store.coverage("default", "r1"),
+        lambda: store.canary("default", "r1"),
         lambda: store.save(make_record()),
     ):
         with pytest.raises(RunStoreError, match="hermetic db upgrade"):
@@ -267,6 +268,27 @@ def test_a_coverage_column_that_is_not_valid_is_reported_corrupt(url: str) -> No
         connection.execute(text('UPDATE runs SET spec_coverage = \'{"operations": "bogus"}\''))
     with pytest.raises(RunStoreError, match="corrupt") as raised:
         store.coverage("default", "r1")
+    assert "bogus" not in str(raised.value)
+
+
+def test_the_canary_is_read_without_the_results(url: str) -> None:
+    store = SqlRunStore(url)
+    canary = {"canaries": [{"kind": "strict", "state": "watched", "probes": 2}]}
+    store.save(make_record("r1", canary=canary, results=[make_result("failed", curl="c")]))
+    with make_engine(url).begin() as connection:
+        connection.execute(text("DROP TABLE test_result_payloads"))
+        connection.execute(text("DROP TABLE test_results"))
+    found = store.canary("default", "r1").canary
+    assert found is not None and found.canaries[0].probes == 2
+
+
+def test_a_canary_column_that_is_not_valid_is_reported_corrupt(url: str) -> None:
+    store = SqlRunStore(url)
+    store.save(make_record("r1"))
+    with make_engine(url).begin() as connection:
+        connection.execute(text('UPDATE runs SET canary = \'{"canaries": "bogus"}\''))
+    with pytest.raises(RunStoreError, match="corrupt") as raised:
+        store.canary("default", "r1")
     assert "bogus" not in str(raised.value)
 
 

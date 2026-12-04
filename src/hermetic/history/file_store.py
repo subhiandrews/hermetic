@@ -18,6 +18,7 @@ from hermetic.history.models import (
     Cause,
     FailedCurls,
     ResultsPage,
+    RunCanary,
     RunRecord,
     RunSummary,
     ServiceSummary,
@@ -199,6 +200,9 @@ class FileRunStore:
     def coverage(self, service: str, run_id: str) -> RunCoverage:
         record = self.get(service, run_id)
         return RunCoverage(spec=record.spec_coverage, code=record.code_coverage)
+
+    def canary(self, service: str, run_id: str) -> RunCanary:
+        return RunCanary(canary=self.get(service, run_id).canary)
 
     def list(self, service: str | None = None) -> Summaries:
         self._migrate_flat_history()

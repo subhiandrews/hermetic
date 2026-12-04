@@ -199,6 +199,15 @@ class CanaryReport(_Frozen):
     fails_run: bool = False
 
 
+class RunCanary(_Frozen):
+    """What the dashboard reads of a run's canaries, apart from its results.
+
+    `canary` is None when the run has none (it ran with --no-canary, or before the canary).
+    """
+
+    canary: CanaryReport | None = None
+
+
 class CauseGroup(_Frozen):
     """Tests of a run that most likely went wrong for one reason, as the reports list them.
 

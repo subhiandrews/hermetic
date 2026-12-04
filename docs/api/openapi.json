@@ -1089,6 +1089,23 @@
         "title": "ResultsPage",
         "type": "object"
       },
+      "RunCanary": {
+        "description": "What the dashboard reads of a run's canaries, apart from its results.\n\n`canary` is None when the run has none (it ran with --no-canary, or before the canary).",
+        "properties": {
+          "canary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CanaryReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "RunCanary",
+        "type": "object"
+      },
       "RunCoverage": {
         "description": "Everything the dashboard shows about what a run covered, one field per kind.\n\nA field is None when the run has none of that kind (it was recorded before the feature, or\nno spec was given).",
         "properties": {
@@ -2180,6 +2197,90 @@
           }
         },
         "summary": "Get a whole run",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/services/{service}/runs/{run_id}/canary": {
+      "get": {
+        "description": "What the run's service canaries saw, without its results: for each canary the read it\nsent after every test, the probes sent, the breaks (the test after which it first\nstopped answering) and the failures that answered again at once (`transient`).\n`canary` is null when the run recorded none (`--no-canary`, or an older run).",
+        "operationId": "getRunCanary",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run id, unique only within its service.",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run id, unique only within its service.",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCanary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such run for that service."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Get the service canaries of a run",
         "tags": [
           "runs"
         ]

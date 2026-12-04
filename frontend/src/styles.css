@@ -373,6 +373,8 @@ code {
   padding: 2px 8px;
   white-space: nowrap;
 }
+.tag-fail { color: var(--fail-fg); background: var(--fail-bg); border-color: var(--fail-border); }
+.tag-transient { color: var(--skip-fg); background: var(--skip-bg); border-color: var(--skip-fg); }
 .dot {
   flex: 0 0 auto;
   width: 28px;
@@ -664,6 +666,20 @@ code {
 .cov-uncovered summary {
   cursor: pointer;
   color: var(--muted-2);
+}
+
+/* Service canary panel */
+.canary-breaks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.canary-break {
+  border-left: 3px solid var(--fail-bar);
+  padding-left: 10px;
 }
 
 /* Run page */

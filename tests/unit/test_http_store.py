@@ -311,3 +311,17 @@ def test_a_coverage_reply_that_is_not_a_coverage_is_refused() -> None:
     with pytest.raises(RunStoreError, match="not valid") as raised:
         store.coverage("default", "r1")
     assert "marker" not in str(raised.value)
+
+
+def test_the_canary_of_a_run_is_read_from_its_own_route() -> None:
+    body = '{"canary": {"canaries": [{"kind": "strict", "state": "watched", "transient": 1}]}}'
+    found = store_over(answer(200, body)).canary("default", "r1").canary
+    assert found is not None and found.canaries[0].transient == 1
+    assert store_over(answer(200, '{"canary": null}')).canary("default", "r1").canary is None
+
+
+def test_a_canary_reply_that_is_not_a_canary_is_refused() -> None:
+    store = store_over(answer(200, '{"canary": {"canaries": "marker"}}'))
+    with pytest.raises(RunStoreError, match="not valid") as raised:
+        store.canary("default", "r1")
+    assert "marker" not in str(raised.value)

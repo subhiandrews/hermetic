@@ -14,6 +14,7 @@ from hermetic.history.models import (
     Cause,
     FailedCurls,
     ResultsPage,
+    RunCanary,
     RunRecord,
     RunSummary,
     ServiceSummary,
@@ -140,6 +141,9 @@ class HttpRunStore:
 
     def coverage(self, service: str, run_id: str) -> RunCoverage:
         return self._read(self._run_path(service, run_id) + "/coverage", RunCoverage)
+
+    def canary(self, service: str, run_id: str) -> RunCanary:
+        return self._read(self._run_path(service, run_id) + "/canary", RunCanary)
 
     def list(self, service: str | None = None) -> Summaries:
         if service is not None and not is_valid_service(service):  # nothing can be filed there

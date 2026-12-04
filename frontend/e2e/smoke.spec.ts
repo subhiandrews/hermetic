@@ -41,6 +41,21 @@ function runRecord() {
       body_fields: { covered: 0, total: 0 },
       security: { covered: 0, total: 0 },
     },
+    canary: {
+      fails_run: true,
+      canaries: [
+        {
+          kind: "strict",
+          state: "watched",
+          operation: "GET /owners",
+          probes: 4,
+          transient: 1,
+          breaks: [
+            { test_id: FAILING_TEST, before: 200, after: 500, detail: "answered 500", tests_after: 1 },
+          ],
+        },
+      ],
+    },
     results: [
       {
         ...base,
@@ -85,6 +100,10 @@ test("home to a test in three clicks, and the copy buttons work", async ({ page,
   await expect(page.getByRole("heading", { name: /Schema mismatches/ })).toBeVisible();
   await expect(page.getByRole("link", { name: FAILING_TEST })).toBeVisible();
   await expect(page.getByRole("region", { name: "Spec coverage" })).toContainText("1 of 2");
+  const canary = page.getByRole("region", { name: "Service canary" });
+  await expect(canary).toContainText("Confirmed break");
+  await expect(canary).toContainText(`first stopped answering after ${FAILING_TEST}`);
+  await expect(canary).toContainText("Transient");
 
   // The same page switches to everything, with no new page load.
   await page.getByRole("button", { name: /^All results/ }).click();

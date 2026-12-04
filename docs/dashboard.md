@@ -153,6 +153,10 @@ cd frontend && npm ci && npm run dev    # the page, proxying /api to it
 
 `hermetic serve` alone has no page; the React app in `frontend/` is the page. For a production build, `npm run build` writes static files for any web server that proxies `/api/` and `/healthz` to the API; `frontend/nginx/` shows the headers it expects.
 
+## What the run page shows about the service canary
+
+A run that recorded the service canaries (see `docs/architecture.md`, Execute and report) has a "Service canary" panel above its coverage. It opens with the verdict: "Confirmed break" with the test the service first stopped answering after (named as where it was noticed, not as proof of the cause) and, when the run was failed by `--fail-on-break`, a line saying so; "Healthy" when every canary answered after every test; or "Not run" when no canary could watch the service. Below it, each canary shows its operation, the requests sent, its breaks (what it answered before and after, how many tests ran while it still failed, and the test after which it answered again) and, apart from the breaks and in a different colour, its transient failures: ones that answered again on the next request and blame no test. A run with no canary data (`--no-canary`, or recorded before the canary) shows no panel. It reads `GET /api/services/<service>/runs/<run_id>/canary`, which does not load the results.
+
 ## What the pages show about coverage
 
 A run recorded with a spec carries what it exercised of that spec. The run page has a "Spec coverage" panel above its results (operations, documented responses, parameters, body fields and security schemes, each as covered of total with a percent, and the items not covered under a collapsed "Not covered" line), and the service's history page shows the latest run's operations and responses percentages and one pair per run. A run without a spec, and runs recorded before coverage existed, show a dash and a note instead.

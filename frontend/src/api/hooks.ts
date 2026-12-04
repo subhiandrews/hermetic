@@ -27,6 +27,14 @@ export function useRunCoverage(service: string, runId: string) {
   });
 }
 
+/** What the run's service canaries saw, read apart from its results. */
+export function useRunCanary(service: string, runId: string) {
+  return useQuery({
+    queryKey: ["canary", service, runId],
+    queryFn: ({ signal }) => api.canary(service, runId, signal),
+  });
+}
+
 /** Results of one run with the given statuses, a page at a time. */
 export function useResultPages(service: string, runId: string, statuses: TestStatus[], enabled = true) {
   const query = useInfiniteQuery({

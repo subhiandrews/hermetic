@@ -26,6 +26,7 @@ from hermetic.history import (
     GenerationUsage,
     ResultNotFoundError,
     ResultsPage,
+    RunCanary,
     RunNotFoundError,
     RunRecord,
     RunStore,
@@ -434,6 +435,22 @@ def create_app(
         (`code`, with its reason when the report could not be read). A field is null when the
         run recorded none of that kind (an older run, no spec was given, or no `--coverage`)."""
         return store.coverage(service, run_id)
+
+    @app.get(
+        "/api/services/{service}/runs/{run_id}/canary",
+        tags=["runs"],
+        summary="Get the service canaries of a run",
+        operation_id="getRunCanary",
+        responses=_NO_RUN,
+    )
+    def get_run_canary(
+        service: Annotated[str, _SERVICE], run_id: Annotated[str, _RUN_ID]
+    ) -> RunCanary:
+        """What the run's service canaries saw, without its results: for each canary the read it
+        sent after every test, the probes sent, the breaks (the test after which it first
+        stopped answering) and the failures that answered again at once (`transient`).
+        `canary` is null when the run recorded none (`--no-canary`, or an older run)."""
+        return store.canary(service, run_id)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz(response: Response) -> dict[str, str]:

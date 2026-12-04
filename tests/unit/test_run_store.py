@@ -218,6 +218,23 @@ def test_coverage_of_a_missing_run_is_not_found(store: RunStore, service: str, r
         store.coverage(service, run_id)
 
 
+@pytest.mark.parametrize(
+    "service,run_id", [("default", "nope"), ("beta", "r1"), ("../x", "r1"), ("default", "../x")]
+)
+def test_canary_of_a_missing_run_is_not_found(store: RunStore, service: str, run_id: str) -> None:
+    store.save(make_record("r1"))
+    with pytest.raises(RunNotFoundError):
+        store.canary(service, run_id)
+
+
+def test_the_canary_of_a_run_is_served_alone(store: RunStore) -> None:
+    store.save(make_record("with", canary=CANARY, results=[make_result("passed")]))
+    store.save(make_record("without"))
+    got = store.canary("default", "with").canary
+    assert got is not None and got.canaries[0].breaks[0].test_id == "t::bad"
+    assert store.canary("default", "without").canary is None
+
+
 def test_saving_the_same_run_id_replaces_it(store: RunStore) -> None:
     store.save(make_record("r1", results=[make_result("failed")]))
     store.save(make_record("r1", results=[make_result("passed")]))
