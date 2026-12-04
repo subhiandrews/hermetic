@@ -133,7 +133,8 @@ Limits, so a number is not read as more than it is:
   can kill a mutant; they count as tests here.
 - A request or response body over 16 MiB is refused with a 502 or 413 and recorded in the proxy's
   errors rather than passed through.
-- The login operation is not scored, and a test that calls that same method and path itself is
+- The login operation is not scored (unless its path has parameters: then it is still mutated,
+  and only the login's own path is passed through), and a test that calls that same method and path itself is
   answered unmodified too (the proxy cannot tell the run's login from the suite's). A token
   refresh during a long run is covered the same way. An OAuth2 `--auth` login is not handled
   here: its token request goes to the spec's token URL, through the proxy like any other.

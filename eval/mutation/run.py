@@ -238,9 +238,11 @@ def login_requests(auth_values: Sequence[str], target: str) -> frozenset[tuple[s
 
 def login_operation_ids(routes: Routes, requests: frozenset[tuple[str, str]]) -> frozenset[str]:
     """The spec's operations that those requests are: they are not mutated, so no mutant is made
-    for them (it could only come out not exercised, after a full run of the suite each)."""
+    for them (it could only come out not exercised, after a full run of the suite each). An
+    operation whose path has parameters is kept: the suite reaches it on other paths, and only the
+    login's own path is passed through."""
     found = (routes.operation_for(method, path) for method, path in sorted(requests))
-    return frozenset(op.operation_id for op in found if op is not None)
+    return frozenset(op.operation_id for op in found if op is not None and "{" not in op.path)
 
 
 def make_executor(

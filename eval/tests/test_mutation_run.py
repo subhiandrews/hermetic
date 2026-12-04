@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -390,22 +391,36 @@ def test_the_login_operation_is_named_so_it_gets_no_mutant(tmp_path: Path) -> No
     routes = Routes(ingest(spec), "http://h:1/api")
     assert login_operation_ids(routes, frozenset({("POST", "/api/items")})) == {"createItem"}
     assert login_operation_ids(routes, frozenset({("POST", "/api/nowhere")})) == frozenset()
+    # A templated path is reached on other paths too: it keeps its mutants.
+    assert login_operation_ids(routes, frozenset({("GET", "/api/items/1")})) == frozenset()
 
 
-def test_main_leaves_the_login_operation_out_of_the_plan(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("flag", ["--auth", "--identity"])
+def test_main_leaves_the_login_operation_out_of_the_plan_and_passes_it_through(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    flag: str,
 ) -> None:
     spec = tmp_path / "openapi.yml"
     spec.write_text(SPEC)
     suite = tmp_path / "suite"
     suite.mkdir()
     file = login_file(tmp_path)
-    # Nothing listens at this address, so the run fails after the plan is made: all this looks at.
+    value = f"login={file}" if flag == "--auth" else f"second=login={file}"
+    seen: dict[str, Any] = {}
+
+    def fake_executor(**kwargs: Any) -> Any:
+        seen.update(kwargs)
+        raise EvalError("stop after the plan")
+
+    monkeypatch.setattr("eval.mutation.run.make_executor", fake_executor)
     main(
         [
             "--suite", str(suite), "--spec", str(spec), "--target", "http://127.0.0.1:1/api",
-            "--service", "items", "--auth", f"login={file}", "--control-runs", "1",
+            "--service", "items", flag, value, "--control-runs", "1",
             "--out", str(tmp_path / "out.json"), "--history-root", str(tmp_path),
         ]
     )  # fmt: skip
     assert "not mutated, the run's own login: createItem" in capsys.readouterr().out
+    assert seen["passthrough"] == frozenset({("POST", "/api/items")})
