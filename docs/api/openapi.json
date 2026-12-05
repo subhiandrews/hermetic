@@ -5683,9 +5683,6 @@
             },
             "description": "Validation Error"
           },
-          "429": {
-            "description": "Too many requests: wait for `Retry-After` seconds."
-          },
           "500": {
             "content": {
               "application/json": {

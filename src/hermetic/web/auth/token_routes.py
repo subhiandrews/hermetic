@@ -49,7 +49,6 @@ _NO_TOKEN: Responses = {
         "description": f"{NO_ACCOUNTS}; or no open token with that id "
         "(also for another person's token, when the caller is a Developer)."
     },
-    429: NO_MAIL_RESPONSES[429],
 }
 _LIST: Responses = {
     401: SESSION_RESPONSES[401],
