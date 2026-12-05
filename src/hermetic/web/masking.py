@@ -84,15 +84,19 @@ MAX_SECRET_LENGTH = (
 MAX_SECRET_CHARS = 128 * 1024  # characters of all credentials together: bounds a trie's memory
 MAX_PATTERN_DEPTH = 64  # nested groups of a pattern: far below the recursion limit of `re`
 # Work to scan the record's text: its characters times what one position can cost, which is
-# the alternatives the trie offers along its widest path plus how often a value's start
-# repeats itself (see `_work`). One unit is 0.6 to 2.2 ns of regex time (measured on an Apple
-# M-series laptop, CPython 3.13: 1000 values with different first characters over text of one
-# of them cost 2.2 ns per value and character; one value of 4096 `a` and a text of `a` cost
-# 0.65 ns per character), so one scan of a record at the limit takes 0.3 to 1.1 s, and a
-# record is scanned a few times. A handful of credentials over some megabytes is far below
-# it (10 values, 10 MB: 1e8), and so is the largest record the tests build (1000 values, 8 MB:
-# 2.5e8).
-MAX_WORK = 5 * 10**8
+# the alternatives the trie offers along its widest path plus how much the values' starts repeat
+# themselves, added up over the values and capped at one value's length (see `_work`). The budget
+# is set from the time of a whole `mask_record` (learning, the masking scan, the whole-string
+# scan and the last check: each reads the text), measured on an Apple M-series laptop, CPython
+# 3.13: 1000 values with different first characters over text of one of them took 4.2 ns per
+# unit (1.35 s at 3.2e8), 10 random tokens over 10 MB of prose 3.6 ns (0.64 s at 1.8e8), 1000
+# values sharing a prefix over 8 MB 1.8 ns, 32 rotations of one block over text of the block 1.1
+# ns. So a record at the limit costs about one second of CPU (0.5 to 1.3 s here; a slower
+# machine or a different mix scales it, and the figure is a bound on the estimate, not a promise
+# of the exact time). `re` holds the GIL for the whole of a scan, so an ingest at the limit can
+# stall the server's event loop for about that long: a stated, accepted bound (the per-token
+# ingest rate limit and the body cap decide how often it can happen).
+MAX_WORK = 3 * 10**8
 
 # A value already masked (quoted or not) is left alone: that is idempotence.
 _NOT_MASKED = r"(?!['\"]?\[REDACTED\])"
@@ -329,13 +333,13 @@ def _learn(record: RunRecord) -> Secrets:
     return secrets
 
 
-def _repeats(value: str) -> int:
+def _repeats(value: str) -> tuple[int, str]:
     """How often the start of `value` repeats itself at most (1 for a random token, 4096 for
-    4096 `a`): the prefix function, as `max(k / smallest period of value[:k])`. A text made of
-    that repeat matches a long prefix of the value at every position, which is the part of the
-    per-position cost that does not come from branching."""
+    4096 `a`): the prefix function, as `max(k / smallest period of value[:k])`, and the `value[:k]`
+    that repeats so. A text made of that repeat matches a long prefix of the value at every
+    position, which is the part of the per-position cost that does not come from branching."""
     border = [0] * len(value)
-    best = 1
+    best, head = 1, 0
     k = 0
     for i in range(1, len(value)):
         while k and value[i] != value[k]:
@@ -343,17 +347,30 @@ def _repeats(value: str) -> int:
         if value[i] == value[k]:
             k += 1
         border[i] = k
-        best = max(best, -(-(i + 1) // (i + 1 - k)))
-    return best
+        repeats = -(-(i + 1) // (i + 1 - k))
+        if repeats > best:
+            best, head = repeats, i + 1
+    return best, value[:head]
 
 
 def _work(secrets: Secrets, text_length: int) -> int:
     """The most a scan of `text_length` characters for the values of `secrets` costs, in the
-    units of `MAX_WORK`: at each position, the alternatives tried plus the characters compared."""
+    units of `MAX_WORK`: at each position, the alternatives tried plus the characters compared.
+
+    The characters compared at a position are those of the value that matches there, so values
+    that cover each other's shifted starts (rotations of one block of text) add up: the repeat
+    term is the sum of what each value's repeating start repeats, capped at the longest a value
+    can be. Values that share that start (`ccc...c-001`, `ccc...c-002`) share the walk along it
+    and count once, and a value with no repeat counts for the one comparison every value costs."""
     values = {v for v in secrets.everything() if v}
     if not values:
         return 0
-    per_position = trie_fanout(values) + max(map(_repeats, values))
+    by_head: dict[str, int] = {}
+    for value in values:
+        count, head = _repeats(value)
+        if count > 1:
+            by_head[head] = count
+    per_position = trie_fanout(values) + min(MAX_SECRET_LENGTH, max(1, sum(by_head.values())))
     return text_length * per_position
 
 

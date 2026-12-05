@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from hermetic.contract.record import LogExcerpt, Outage, RunRecord
 from hermetic.history import Exchange, FileRunStore
-from hermetic.redact import REDACTED, PatternTooDeep, Secrets, secrets_pattern
+from hermetic.redact import REDACTED, PatternTooDeep, Secrets, secrets_pattern, trie_fanout
 from hermetic.web import masking
 from hermetic.web.app import create_app
 from hermetic.web.auth.tokens import new_api_token
@@ -327,6 +327,61 @@ def test_the_work_of_a_value_counts_its_branches_and_how_it_repeats() -> None:
     assert masking._work(Secrets(credentials={"abababab"}), 100) == 400
     # Two values, two branches at the root: 2 tried, and each value is one unit.
     assert masking._work(Secrets(credentials={"abcdefgh", "bcdefghi"}), 100) == 300
+
+
+def test_the_repeats_of_the_values_add_up_and_are_capped_at_one_values_length() -> None:
+    # Two values that repeat (8 and 4 times) are tried one after another: 8 + 4, and the two
+    # branches at the root, per position.
+    assert masking._work(Secrets(credentials={"aaaaaaaa", "bcbcbcbc"}), 100) == 100 * (2 + 8 + 4)
+    # A value that does not repeat adds nothing beside one that does.
+    assert masking._work(Secrets(credentials={"aaaaaaaa", "xyzuvwst"}), 100) == 100 * (2 + 8)
+    many = {f"{chr(0x100 + i)}" * 200 for i in range(40)}  # 40 values of 200 repeats: 8000
+    assert masking._work(Secrets(credentials=many), 1) == 40 + MAX_SECRET_LENGTH
+    # Values that share the repeating start share the walk along it: it counts once.
+    shared = {"c" * 30 + f"-{i:03d}" for i in range(50)}
+    assert masking._work(Secrets(credentials=shared), 1) == trie_fanout(shared) + 30
+
+
+def rotations(block: str, length: int) -> list[str]:
+    """One value per rotation of `block`: `length` - 1 characters of it, then a character that
+    never follows in a text of the block."""
+    out = []
+    for i in range(len(block)):
+        turned = block[i:] + block[:i]
+        out.append((turned * (length // len(block) + 1))[: length - 1] + "#")
+    return out
+
+
+BLOCK = "abcdefghijklmnopqrstuvwxyzABCDEF"
+
+
+def test_rotations_of_one_block_over_text_of_it_are_refused_before_they_are_scanned() -> None:
+    """32 values of 4096 characters (exactly `MAX_SECRET_CHARS`) that start where each other's
+    starts shifted, and megabytes of the block: each position compares thousands of characters,
+    which one value's repeats alone (128) would not show."""
+    values = rotations(BLOCK, MAX_SECRET_LENGTH)
+    assert sum(map(len, values)) == MAX_SECRET_CHARS
+    started = time.perf_counter()
+    with pytest.raises(Unmaskable, match="too much text"):
+        mask_record(many_keys_record(values, BLOCK * 90_000))  # 2.9 million characters
+    assert time.perf_counter() - started < 5.0
+
+
+def test_a_record_just_under_the_work_budget_is_masked_within_a_loose_time() -> None:
+    values = rotations("abcd", MAX_SECRET_LENGTH)
+    secrets = Secrets(credentials=set(values))
+    per_position = masking._work(secrets, 1)
+    base = many_keys_record(values, "")
+    base_length = sum(map(len, masking._strings(base.model_dump(mode="python"))))
+    room = masking.MAX_WORK // per_position - base_length - 100  # what is left for the text
+    text = "abcd" * (room // 4) + values[1][:50]
+    record = many_keys_record(values, text)
+    length = sum(map(len, masking._strings(record.model_dump(mode="python"))))
+    assert masking.MAX_WORK * 0.9 < masking._work(secrets, length) <= masking.MAX_WORK
+    started = time.perf_counter()
+    masked = mask_record(record)
+    assert time.perf_counter() - started < 20.0
+    assert "#" not in (masked.results[0].message or "")
 
 
 def test_values_with_distinct_first_characters_over_text_of_one_of_them_are_refused() -> None:
