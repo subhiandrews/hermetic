@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -127,7 +128,7 @@ VALID: dict[str, dict[str, Any]] = {
         "new_password": "another horse battery",
     },
 }
-CONTROLS = ["\x00", "\x07", "\n", "\x1f", "\x7f"]
+CONTROLS = ["\x00", "\x07", "\n", "\x1f", "\x7f", "\ud800", "\udfff"]
 
 
 def test_every_route_has_a_valid_body_listed_here(env: Env) -> None:
@@ -140,7 +141,11 @@ def test_a_control_character_in_any_field_of_any_route_is_a_422(env: Env, contro
     for method, path in body_routes(env.app):
         for field, value in VALID[path].items():
             body = {**VALID[path], field: f"{value[:2]}{control}{value[2:]}"}
-            reply = env.client.request(method, path, headers=csrf, json=body)
+            # json.dumps escapes a lone surrogate as "\\ud800", as a browser's JSON.stringify does.
+            raw = json.dumps(body)
+            reply = env.client.request(
+                method, path, headers={**csrf, "content-type": "application/json"}, content=raw
+            )
             assert reply.status_code == 422, f"{method} {path} {field} -> {reply.status_code}"
 
 
