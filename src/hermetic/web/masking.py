@@ -13,7 +13,12 @@ into a record:
   `Bearer`/`Basic` credentials, URL user info and `password=value` pairs;
 - curl commands, word by word (`-H`, `--data-raw`, `-u`, the URL);
 - the auth section (the environment variable names, the header or parameter name, the origin);
-- any token this server issued (`hm_` followed by its random part), anywhere.
+- any token this server issued (`hm_` followed by its random part), anywhere: the ids a record
+  names (test, operation, trace) and the keys of its maps too, though an id is otherwise kept
+  as it is (a test id is masked in its parametrize part only, as the CLI does).
+
+A last check reads the masked record whole and refuses it if an issued token or a credential the
+record showed is still there.
 
 Ids (service, run, test and operation ids, trace ids, times, statuses) are never changed: other
 parts of the record refer to them. The masking is idempotent (a masked record masks to itself,
@@ -26,14 +31,16 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Iterator
+from typing import Any
 
-from hermetic.contract.coverage import CodeCoverage
+from hermetic.contract.coverage import Axis, CodeCoverage, FileCoverage, SpecCoverage
 from hermetic.contract.record import (
     AuthUse,
     CanaryProbeReport,
     CanaryReport,
     CauseGroup,
     Exchange,
+    LineMark,
     LogExcerpt,
     Outage,
     RunRecord,
@@ -41,21 +48,24 @@ from hermetic.contract.record import (
     TestResult,
 )
 from hermetic.redact import (
+    MIN_LEARNED_LENGTH,
     REDACTED,
     Secrets,
     capture_body,
     is_sensitive_header,
-    mask_prose,
-    mask_secrets,
+    mask_test_id,
     redact_headers,
     redact_url,
     secret_values,
+    secrets_pattern,
     url_secrets,
+    whole_pattern,
 )
 
 # A personal API token: `hm_` and 43 URL-safe characters (see `tokens.new_api_token`). Shorter
 # than that is matched too, so a token cut short by a log line is still masked.
 TOKEN_PATTERN = re.compile(r"hm_[A-Za-z0-9_-]{20,}")
+_ISSUED_TOKEN = re.compile(r"hm_[A-Za-z0-9_-]{43}")  # a whole one, what the last check looks for
 MAX_SECRETS = 1000  # distinct credentials one record may hold: each is a pass over its text
 CURL_OMITTED = "<curl omitted: it could not be read to mask it>"
 
@@ -70,7 +80,8 @@ _SCHEME_CREDENTIAL = re.compile(
     r"\b(Bearer|Basic)(\s+)" + _NOT_MASKED + r"(?=\S*[0-9.])[A-Za-z0-9._~+/=-]{8,}",
     re.IGNORECASE,
 )
-_USER_INFO = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s:@?#]*:[^/\s@?#]*@", re.IGNORECASE)
+# The scheme is bounded: an unbounded one backtracks quadratically on `a.a.a.` repeated.
+_USER_INFO = re.compile(r"\b([a-z][a-z0-9+.-]{0,31}://)[^/\s:@?#]*:[^/\s@?#]*@", re.IGNORECASE)
 _PAIR = re.compile(
     r"(?P<key>[A-Za-z][A-Za-z0-9_.-]{1,63})(?P<sep>[\"']?\s*[:=]\s*[\"']?)"
     + _NOT_MASKED
@@ -80,14 +91,47 @@ _PLACEHOLDER = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")  # what a curl's masked h
 _HEADER_PLACEHOLDER = re.compile(r"([^:\s]+: )(\$[A-Za-z_][A-Za-z0-9_]*)")
 _URL = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")  # what an environment variable is called
-# curl options whose next word is a credential, and those whose next word is a body.
-_CREDENTIAL_OPTIONS = frozenset(
-    {"-u", "--user", "-U", "--proxy-user", "-b", "--cookie", "--oauth2-bearer"}
-)
-_BODY_OPTIONS = frozenset(
-    {"-d", "--data", "--data-raw", "--data-ascii", "--data-binary", "--data-urlencode", "--json"}
-)
-_HEADER_OPTIONS = frozenset({"-H", "--header"})
+# curl options whose value is a credential, a header or a body. A value follows as the next word
+# (`-u a:b`), or is attached: `--user=a:b` for a long option, `-ua:b` for a short one (and a
+# short one may close a cluster of flags: `-sSu a:b`).
+_CREDENTIAL = "credential"
+_HEADER = "header"
+_BODY = "body"
+_LONG_OPTIONS = {
+    **dict.fromkeys(("--user", "--proxy-user", "--cookie", "--oauth2-bearer"), _CREDENTIAL),
+    **dict.fromkeys(("--header",), _HEADER),
+    **dict.fromkeys(
+        (
+            "--data",
+            "--data-raw",
+            "--data-ascii",
+            "--data-binary",
+            "--data-urlencode",
+            "--json",
+            "--form",
+            "--form-string",
+        ),
+        _BODY,
+    ),
+}
+_SHORT_OPTIONS = {"u": _CREDENTIAL, "U": _CREDENTIAL, "b": _CREDENTIAL, "H": _HEADER}
+_SHORT_OPTIONS |= {"d": _BODY, "F": _BODY}
+
+
+def _option(word: str) -> tuple[str, str, str | None] | None:
+    """The option a curl word is that takes a value: its kind, the part that names it, and the
+    value attached to it (None: the value is the next word). None for any other word."""
+    if word.startswith("--"):
+        name, equals, value = word.partition("=")
+        kind = _LONG_OPTIONS.get(name)
+        return None if kind is None else (kind, name + equals, value if equals else None)
+    if word.startswith("-"):
+        for i, letter in enumerate(word[1:], start=2):
+            if letter in _SHORT_OPTIONS:  # the first one takes the rest of the word
+                return _SHORT_OPTIONS[letter], word[:i], word[i:] or None
+            if not letter.isalnum():
+                return None
+    return None
 
 
 class Unmaskable(Exception):
@@ -123,24 +167,58 @@ def _learn(record: RunRecord) -> Secrets:
 class _Masker:
     def __init__(self, secrets: Secrets) -> None:
         self.secrets = secrets
+        # Built once for the record: sorting the secrets and a pass over a string for each
+        # of up to MAX_SECRETS of them, for every string of a record, is what this saves.
+        maskable = secrets.maskable()
+        self._shortest = min(map(len, maskable), default=0)
+        self._pattern = secrets_pattern(maskable)
+        self._whole = whole_pattern({v for v in secrets.learned if len(v) < MIN_LEARNED_LENGTH})
+        self._ids: dict[str, str] = {}
 
     # --- one string ---
 
+    def _known(self, value: str) -> str:
+        if self._pattern is None or len(value) < self._shortest:
+            return value
+        return self._pattern.sub(REDACTED, value)
+
+    @staticmethod
+    def _issued(value: str) -> str:
+        return TOKEN_PATTERN.sub(REDACTED, value) if "hm_" in value else value
+
     def plain(self, value: str) -> str:
         """For what holds no prose: the known credentials and issued tokens."""
-        return TOKEN_PATTERN.sub(REDACTED, mask_secrets(value, self.secrets))
+        return self._issued(self._known(value))
 
     def optional(self, value: str | None) -> str | None:
         return None if value is None else self.plain(value)
 
+    def test_id(self, nodeid: str) -> str:
+        """A test id as the CLI masks it (its parametrize part), and any issued token. The same
+        id gives the same answer wherever the record names it, so the references still match."""
+        if nodeid not in self._ids:
+            masked = mask_test_id(nodeid, self.secrets) if "[" in nodeid else nodeid
+            self._ids[nodeid] = self._issued(masked)
+        return self._ids[nodeid]
+
+    def ids(self) -> list[str]:
+        """The test ids as masked so far."""
+        return list(self._ids.values())
+
+    def optional_test_id(self, nodeid: str | None) -> str | None:
+        return None if nodeid is None else self.test_id(nodeid)
+
     def prose(self, value: str) -> str:
         """For text a person reads: also credentials that no header or field named."""
-        text = mask_prose(value, self.secrets)
+        text = self._known(value)
+        if self._whole is not None:  # what `mask_prose` does, with its patterns built once
+            text = self._whole.sub(REDACTED, text)
         text = _HEADER_LINE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
         text = _SCHEME_CREDENTIAL.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
         text = _USER_INFO.sub(r"\1", text)
-        text = _PAIR.sub(self._pair, text)
-        return TOKEN_PATTERN.sub(REDACTED, text)
+        if ":" in text or "=" in text:  # a pair has one of them: no scan for a key without
+            text = _PAIR.sub(self._pair, text)
+        return self._issued(text)
 
     @staticmethod
     def _pair(found: re.Match[str]) -> str:
@@ -174,6 +252,7 @@ class _Masker:
     def exchange(self, exchange: Exchange) -> Exchange:
         return exchange.model_copy(
             update={
+                "method": self.plain(exchange.method),
                 "url": self.url(exchange.url),
                 "request_headers": self.headers(exchange.request_headers),
                 "request_body": self.body(exchange.request_body),
@@ -189,6 +268,10 @@ class _Masker:
                 "source": self.locator(excerpt.source),
                 "text": self.prose(excerpt.text),
                 "error": self.optional_prose(excerpt.error),
+                "marks": [
+                    LineMark(line=mark.line, test_id=self.test_id(mark.test_id))
+                    for mark in excerpt.marks
+                ],
             }
         )
 
@@ -201,30 +284,48 @@ class _Masker:
             words = shlex.split(curl)
         except ValueError:  # an unbalanced quote
             return CURL_OMITTED
-        masked = [self._word(word, words[i - 1] if i else "") for i, word in enumerate(words)]
+        masked: list[str] = []
+        waiting: str | None = None  # the kind of option whose value is this word
+        for word in words:
+            if waiting is not None:
+                masked.append(self._value(waiting, word))
+                waiting = None
+                continue
+            option = _option(word)
+            if option is None:
+                masked.append(self._word(word))
+            elif option[2] is None:  # the value is the next word
+                masked.append(self.plain(word))
+                waiting = option[0]
+            else:
+                masked.append(option[1] + self._value(option[0], option[2]))
         if masked == words:
             return curl
         return " ".join(_quote(word) for word in masked)
 
-    def _word(self, word: str, previous: str) -> str:
-        if previous in _CREDENTIAL_OPTIONS:
+    def _word(self, word: str) -> str:
+        return self.url(word) if _URL.match(word) else self.plain(word)
+
+    def _value(self, kind: str, word: str) -> str:
+        """The value of a curl option, whether it was a word of its own or attached."""
+        if kind == _CREDENTIAL:
             return REDACTED
-        if previous in _HEADER_OPTIONS:
-            name, colon, value = word.partition(":")
-            value = value.strip()
-            if not colon or _PLACEHOLDER.fullmatch(value) or value == REDACTED:
-                return self.plain(word)
-            masked = self.plain(redact_headers({name: value})[name])
-            return word if masked == value else f"{name}: {masked}"
-        if previous in _BODY_OPTIONS:
+        if kind == _BODY:
             return self.body(word) or ""
-        if _URL.match(word):
-            return self.url(word)
-        return self.plain(word)
+        name, colon, value = word.partition(":")  # a header
+        value = value.strip()
+        if not colon or _PLACEHOLDER.fullmatch(value) or value == REDACTED:
+            return self.plain(word)
+        masked = self.plain(redact_headers({name: value})[name])
+        return word if masked == value else f"{name}: {masked}"
 
     def result(self, result: TestResult) -> TestResult:
         return result.model_copy(
             update={
+                "test_id": self.test_id(result.test_id),
+                "operation_id": self.optional(result.operation_id),
+                "trace_id": self.optional(result.trace_id),
+                "cause_operation": self.optional(result.cause_operation),
                 "message": self.optional_prose(result.message),
                 "exchanges": [self.exchange(e) for e in result.exchanges],
                 "curl": self.curl(result.curl),
@@ -238,6 +339,10 @@ class _Masker:
     def outage(self, outage: Outage) -> Outage:
         return outage.model_copy(
             update={
+                "test_id": self.test_id(outage.test_id),
+                "operation_id": self.optional(outage.operation_id),
+                "failed_tests": [self.test_id(t) for t in outage.failed_tests],
+                "trace_id": self.optional(outage.trace_id),
                 "request": self.exchange(outage.request),
                 "curl": self.curl(outage.curl),
                 "logs": [self.log(excerpt) for excerpt in outage.logs],
@@ -247,6 +352,7 @@ class _Masker:
     def change(self, change: SuiteChange) -> SuiteChange:
         return change.model_copy(
             update={
+                "test_id": self.test_id(change.test_id),
                 "reason": self.prose(change.reason),
                 "before": self.optional_prose(change.before),
                 "after": self.optional_prose(change.after),
@@ -274,7 +380,13 @@ class _Masker:
                     "reason": self.optional_prose(item.reason),
                     "note": self.optional_prose(item.note),
                     "breaks": [
-                        broke.model_copy(update={"detail": self.prose(broke.detail)})
+                        broke.model_copy(
+                            update={
+                                "test_id": self.test_id(broke.test_id),
+                                "detail": self.prose(broke.detail),
+                                "recovered_after": self.optional_test_id(broke.recovered_after),
+                            }
+                        )
                         for broke in item.breaks
                     ],
                 }
@@ -286,12 +398,45 @@ class _Masker:
         return coverage.model_copy(
             update={
                 "source": self.locator(coverage.source),
+                "tool": self.optional(coverage.tool),
+                "files": [
+                    FileCoverage(
+                        path=self.plain(f.path),
+                        lines_covered=f.lines_covered,
+                        lines_total=f.lines_total,
+                    )
+                    for f in coverage.files
+                ],
                 "error": self.optional_prose(coverage.error),
             }
         )
 
+    def _axis(self, axis: Axis) -> Axis:
+        return axis.model_copy(update={"uncovered": [self.plain(i) for i in axis.uncovered]})
+
+    def spec(self, coverage: SpecCoverage) -> SpecCoverage:
+        return coverage.model_copy(
+            update={
+                "operations": self._axis(coverage.operations),
+                "responses": self._axis(coverage.responses),
+                "parameters": self._axis(coverage.parameters),
+                "parameters_by_location": {
+                    self.plain(k): self._axis(v) for k, v in coverage.parameters_by_location.items()
+                },
+                "body_fields": self._axis(coverage.body_fields),
+                "security": self._axis(coverage.security),
+                "undocumented": [self.plain(i) for i in coverage.undocumented],
+            }
+        )
+
     def group(self, group: CauseGroup) -> CauseGroup:
-        return group.model_copy(update={"signature": self.optional_prose(group.signature)})
+        return group.model_copy(
+            update={
+                "operation": self.optional(group.operation),
+                "test_ids": [self.test_id(t) for t in group.test_ids],
+                "signature": self.optional_prose(group.signature),
+            }
+        )
 
 
 def _quote(word: str) -> str:
@@ -303,28 +448,72 @@ def _quote(word: str) -> str:
     return shlex.quote(word)
 
 
+def _strings(value: Any) -> Iterator[str]:
+    """Every string of a record dumped to plain data: its values, and the keys of its maps."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(key)
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _check(record: RunRecord, secrets: Secrets, masker: _Masker) -> None:
+    """Refuse a masked record that still holds an issued token or a credential it showed.
+
+    The backstop for a field nobody thought of. A credential shorter than a learned value may
+    be is not looked for (it would be found in the words around it). A test id is read from its
+    parametrize part on: the name before it is the suite's own source text, as `mask_test_id`
+    leaves it."""
+    found = secrets_pattern({v for v in secrets.everything() if len(v) >= MIN_LEARNED_LENGTH})
+    ids = set(masker.ids())
+    for text in _strings(record.model_dump(mode="python")):
+        if text in ids:
+            text = "[" + text.partition("[")[2] if "[" in text else ""
+        if _ISSUED_TOKEN.search(text) or (found is not None and found.search(text)):
+            raise Unmaskable("the record still holds a credential after masking")
+
+
 def mask_record(record: RunRecord) -> RunRecord:
     """The record with credentials masked, or `Unmaskable`. Statuses and ids are as they were."""
     try:
-        masker = _Masker(_learn(record))
-        return record.model_copy(
+        secrets = _learn(record)
+        shown = secrets.copy()  # masking a body learns more (what it already masked): not these
+        masker = _Masker(secrets)
+        masked = record.model_copy(
             update={
                 "target": masker.url(record.target),
+                "spec_hash": masker.optional(record.spec_hash),
                 "service_version": masker.optional(record.service_version),
                 "prompt_version": masker.optional(record.prompt_version),
                 "tool_version": masker.plain(record.tool_version),
-                "doc_hashes": {k: masker.plain(v) for k, v in record.doc_hashes.items()},
+                "doc_hashes": {
+                    masker.plain(k): masker.plain(v) for k, v in record.doc_hashes.items()
+                },
                 "results": [masker.result(r) for r in record.results],
                 "outages": [masker.outage(o) for o in record.outages],
                 "changes": [masker.change(c) for c in record.changes],
                 "auth": [masker.auth(a) for a in record.auth],
+                "generation": None
+                if record.generation is None
+                else record.generation.model_copy(
+                    update={"models": [masker.plain(m) for m in record.generation.models]}
+                ),
                 "cause_groups": [masker.group(g) for g in record.cause_groups],
+                "spec_coverage": None
+                if record.spec_coverage is None
+                else masker.spec(record.spec_coverage),
                 "canary": None if record.canary is None else masker.canary(record.canary),
                 "code_coverage": None
                 if record.code_coverage is None
                 else masker.code(record.code_coverage),
             }
         )
+        _check(masked, shown, masker)
+        return masked
     except Unmaskable:
         raise
     except Exception:  # whatever the record held: it is refused, and the text names nothing of it

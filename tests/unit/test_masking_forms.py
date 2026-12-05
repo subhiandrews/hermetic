@@ -1,0 +1,313 @@
+"""Server-side masking: curl option forms, fields beyond the obvious ones, the last check, and
+the cost of masking a large record (see test_masking.py for the routes a secret takes)."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pytest
+
+from hermetic.contract.record import RunRecord
+from hermetic.history import Exchange
+from hermetic.redact import REDACTED
+from hermetic.web.auth.tokens import new_api_token
+from hermetic.web.masking import MAX_SECRETS, Unmaskable, mask_record
+from tests.factories import make_record, make_result
+
+SECRET = "zqs9X7wLkP3mNv4"
+
+
+def curl_of(command: str) -> str:
+    record = make_record("r", results=[make_result("failed", curl=command)])
+    return mask_record(record).results[0].curl or ""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"curl -u bob:{SECRET} http://s/",
+        f"curl -ubob:{SECRET} http://s/",
+        f"curl --user bob:{SECRET} http://s/",
+        f"curl --user=bob:{SECRET} http://s/",
+        f"curl --proxy-user=bob:{SECRET} http://s/",
+        f"curl -b sid={SECRET} http://s/",
+        f"curl -bsid={SECRET} http://s/",
+        f"curl --cookie=sid={SECRET} http://s/",
+        f"curl --oauth2-bearer={SECRET} http://s/",
+        f"curl -sSu bob:{SECRET} http://s/",
+        f"curl -sSubob:{SECRET} http://s/",
+        f"curl -H 'Authorization: Bearer {SECRET}' http://s/",
+        f"curl -H'Authorization: Bearer {SECRET}' http://s/",
+        f"curl -HAuthorization:{SECRET} http://s/",
+        f"curl -H'X-Api-Key: {SECRET}' http://s/",
+        f"curl --header='Authorization: Bearer {SECRET}' http://s/",
+        f"curl --header 'X-Api-Key: {SECRET}' http://s/",
+        f"curl --data-raw='{json.dumps({'password': SECRET})}' http://s/",
+        f"curl --data-raw '{json.dumps({'password': SECRET})}' http://s/",
+        f"curl -d'{json.dumps({'password': SECRET})}' http://s/",
+        f"curl -d '{json.dumps({'password': SECRET})}' http://s/",
+        f"curl --data='client_secret={SECRET}' http://s/",
+        f"curl --data-binary='client_secret={SECRET}' http://s/",
+        f"curl --data-urlencode='client_secret={SECRET}' http://s/",
+        f"curl --json='{json.dumps({'api_key': SECRET})}' http://s/",
+        f"curl -F 'password={SECRET}' http://s/",
+        f"curl -Fpassword={SECRET} http://s/",
+        f"curl --form 'password={SECRET}' http://s/",
+        f"curl --form=password={SECRET} http://s/",
+        f"curl --form-string 'password={SECRET}' http://s/",
+        f"curl --form-string=password={SECRET} http://s/",
+    ],
+)
+def test_every_form_of_a_curl_option_that_carries_a_credential_is_masked(command: str) -> None:
+    masked = curl_of(command)
+    assert SECRET not in masked
+    assert "REDACTED" in masked  # a form body writes it percent-encoded
+    assert "http://s/" in masked  # the rest of the command is as it was
+    again = make_record("r", results=[make_result("failed", curl=masked)])
+    assert mask_record(again).results[0].curl == masked  # and masking it again changes nothing
+
+
+def test_a_curl_keeps_what_is_not_a_credential_in_the_attached_forms() -> None:
+    masked = curl_of(
+        f"curl -sS -X POST -H'Accept: application/json' --header=X-Trace:abc -d'user=a' "
+        f"-H'Authorization: Bearer {SECRET}' http://s/"
+    )
+    assert "Accept: application/json" in masked
+    assert "X-Trace: abc" in masked or "X-Trace:abc" in masked
+    assert "user=a" in masked and SECRET not in masked
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["curl -H", "curl -", "curl --user", "curl -s- http://s/", "curl -X=", "curl --bogus=1 'x"],
+)
+def test_an_odd_curl_never_raises(command: str) -> None:
+    record = make_record("r", results=[make_result("failed", curl=command)])
+    assert mask_record(record).results[0].curl is not None
+
+
+def test_a_scheme_like_text_of_any_length_is_masked_in_linear_time() -> None:
+    text = "a." * 500_000  # 1 MB that a scheme part of any length would backtrack over
+    record = make_record("r", results=[make_result("failed", message=text)])
+    started = time.perf_counter()
+    masked = mask_record(record)
+    assert time.perf_counter() - started < 1.0
+    assert masked.results[0].message == text
+
+
+def test_a_user_info_after_a_long_scheme_is_still_masked() -> None:
+    record = make_record(
+        "r", results=[make_result("failed", message=f"see https://bob:{SECRET}x@svc/p")]
+    )
+    assert SECRET not in (mask_record(record).results[0].message or "")
+
+
+def credential_exchanges(count: int, prefix: str = "cred") -> list[Exchange]:
+    return [
+        Exchange(
+            method="GET",
+            url="http://svc/x",
+            request_headers={"Authorization": f"Bearer {prefix}-{i:05d}-value"},
+            request_body=None,
+            status_code=200,
+            response_headers={},
+            response_body=None,
+            duration_ms=1.0,
+        )
+        for i in range(count)
+    ]
+
+
+def test_a_record_with_the_most_secrets_and_megabytes_of_text_is_masked_quickly() -> None:
+    exchanges = credential_exchanges(MAX_SECRETS // 2)  # each header holds two values
+    filler = "the quick brown fox jumps over the lazy dog 0123456789\n" * 40_000  # 2 MB
+    text = f"{filler}token cred-00007-value {filler}cred-00499-value and Bearer cred-00250-value"
+    result = make_result(
+        "failed",
+        exchanges=exchanges,
+        message=text,
+        warnings=[text],
+        curl=None,
+    )
+    started = time.perf_counter()
+    masked = mask_record(make_record("r", results=[result]))
+    assert time.perf_counter() - started < 5.0
+    out = masked.results[0].message or ""
+    assert "cred-" not in out
+    assert out.count(REDACTED) == 3
+    assert len(out) > 4_000_000
+
+
+def test_masking_replaces_the_longest_secret_first() -> None:
+    exchanges = credential_exchanges(1, "abcdefgh")  # `abcdefgh-00000-value` and `Bearer abcd...`
+    record = make_record(
+        "r",
+        results=[make_result("failed", exchanges=exchanges, message="x abcdefgh-00000-value y")],
+    )
+    assert mask_record(record).results[0].message == f"x {REDACTED} y"
+
+
+# --- the fields that are not text, but can still carry a credential ---
+
+TEST_ID = f"tests/t.py::test_login[{SECRET}]"
+
+
+def leaky_fields() -> dict[str, Any]:
+    exchange = {
+        "method": f"GET{SECRET}",
+        "url": "http://svc/x",
+        "request_headers": {"Authorization": f"Bearer {SECRET}"},
+        "request_body": None,
+        "status_code": 200,
+        "response_headers": {},
+        "response_body": None,
+        "duration_ms": 1.0,
+    }
+    axis = {"covered": 0, "total": 2, "uncovered": [f"GET /{SECRET}", "GET /ok"]}
+    ok = {"covered": 0, "total": 0}
+    return {
+        "spec_hash": f"h{SECRET}",
+        "doc_hashes": {f"docs/{SECRET}.md": f"{SECRET}0"},
+        "generation": {"models": [f"model-{SECRET}"]},
+        "results": [
+            {
+                "test_id": TEST_ID,
+                "operation_id": f"op-{SECRET}",
+                "status": "failed",
+                "duration_ms": 1.0,
+                "message": None,
+                "exchanges": [exchange],
+                "curl": None,
+                "trace_id": f"{SECRET}",
+                "cause_operation": f"GET /{SECRET}",
+                "logs": [
+                    {
+                        "source": "docker:api",
+                        "text": "a\nb",
+                        "marks": [{"line": 1, "test_id": TEST_ID}],
+                    }
+                ],
+            }
+        ],
+        "outages": [
+            {
+                "test_id": TEST_ID,
+                "operation_id": f"op-{SECRET}",
+                "request": exchange,
+                "curl": "curl http://svc/x",
+                "unanswered": 1,
+                "failed": 1,
+                "failed_tests": [TEST_ID],
+                "started_at": None,
+                "answered_again_at": None,
+                "trace_id": SECRET,
+            }
+        ],
+        "changes": [{"kind": "modified", "test_id": TEST_ID, "reason": "r"}],
+        "cause_groups": [
+            {
+                "cause": "service",
+                "status": 500,
+                "operation": f"GET /{SECRET}",
+                "operations": 1,
+                "tests": 1,
+                "test_ids": [TEST_ID],
+            }
+        ],
+        "spec_coverage": {
+            "operations": axis,
+            "responses": axis,
+            "parameters": axis,
+            "parameters_by_location": {f"q{SECRET}": axis},
+            "body_fields": axis,
+            "security": ok,
+            "undocumented": [f"GET /{SECRET} -> 418"],
+        },
+        "code_coverage": {
+            "source": "file:cov.json",
+            "tool": f"tool-{SECRET}",
+            "files": [{"path": f"src/{SECRET}.py", "lines_covered": 1, "lines_total": 2}],
+        },
+        "canary": {
+            "canaries": [
+                {
+                    "kind": "strict",
+                    "state": "watched",
+                    "operation": f"GET /{SECRET}",
+                    "breaks": [
+                        {
+                            "test_id": TEST_ID,
+                            "before": 200,
+                            "after": 500,
+                            "detail": "d",
+                            "recovered_after": TEST_ID,
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+
+
+def leaky_record(**overrides: Any) -> RunRecord:
+    return make_record("r", **{**leaky_fields(), **overrides})
+
+
+def test_no_credential_survives_in_an_id_a_key_or_a_label_of_the_record() -> None:
+    masked = mask_record(leaky_record())
+    assert SECRET not in masked.model_dump_json()
+    assert mask_record(masked) == masked
+
+
+def test_one_test_id_masks_the_same_wherever_the_record_names_it() -> None:
+    masked = mask_record(leaky_record())
+    ids = {
+        masked.results[0].test_id,
+        masked.results[0].logs[0].marks[0].test_id,
+        masked.outages[0].test_id,
+        masked.outages[0].failed_tests[0],
+        masked.changes[0].test_id,
+        masked.cause_groups[0].test_ids[0],
+        (masked.canary.canaries[0].breaks[0].test_id if masked.canary else ""),
+        (masked.canary.canaries[0].breaks[0].recovered_after if masked.canary else ""),
+    }
+    assert ids == {f"tests/t.py::test_login[{REDACTED}]"}
+
+
+def test_the_name_of_a_test_is_the_suites_own_text_and_is_left_as_it_is() -> None:
+    name = f"tests/t.py::test_{SECRET}_is_refused"
+    record = leaky_record(
+        results=[{**leaky_fields()["results"][0], "test_id": name, "logs": []}],
+        outages=[],
+        changes=[],
+        cause_groups=[],
+        canary=None,
+    )
+    assert mask_record(record).results[0].test_id == name  # as the CLI leaves it, not refused
+
+
+def test_a_record_with_an_issued_token_in_an_id_it_does_not_mask_is_refused() -> None:
+    for field in ("run_id", "started_at", "finished_at"):
+        record = make_record("r").model_copy(update={field: f"x{new_api_token()}"})
+        with pytest.raises(Unmaskable, match="still holds a credential"):
+            mask_record(record)
+
+
+def test_a_credential_in_a_field_nothing_masks_is_refused() -> None:
+    record = leaky_record()
+    record = record.model_copy(update={"started_at": f"at {SECRET}"})
+    with pytest.raises(Unmaskable, match="still holds a credential"):
+        mask_record(record)
+
+
+def test_a_learned_value_is_not_looked_for_where_it_is_ordinary_text() -> None:
+    """`wrong` is a made-up password; the word is in the record's statuses and names."""
+    exchange = credential_exchanges(1)[0].model_copy(
+        update={"request_body": json.dumps({"password": "wrong"})}
+    )
+    result = make_result("failed", exchanges=[exchange], message="got wrong, not wrongly")
+    masked = mask_record(make_record("r", results=[result])).results[0]
+    assert masked.status == "failed"
+    assert masked.message == f"got {REDACTED}, not wrongly"  # a whole word in prose only

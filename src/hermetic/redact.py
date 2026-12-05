@@ -177,6 +177,26 @@ def _cookie_values(header: str) -> set[str]:
     return {morsel.value for morsel in jar.values() if morsel.value}
 
 
+def secrets_pattern(secrets: MaskWith) -> re.Pattern[str] | None:
+    """One compiled pattern that finds any maskable value, longest first; None when there is none.
+
+    For masking many strings with one set (`mask_secrets` sorts and replaces afresh on every
+    call). Grouped by first character so a scan over a long text tries the few values that
+    begin with the character it is at, not every one of them.
+    """
+    by_first: dict[str, list[str]] = {}
+    for secret in sorted(_maskable(secrets), key=len, reverse=True):  # longest first
+        by_first.setdefault(secret[0], []).append(secret[1:])
+    if not by_first:
+        return None
+    return re.compile(
+        "|".join(
+            re.escape(first) + "(?:" + "|".join(re.escape(rest) for rest in rests) + ")"
+            for first, rests in by_first.items()
+        )
+    )
+
+
 def mask_secrets(text: str, secrets: MaskWith) -> str:
     """`text` with every maskable value replaced, wherever it appears (inside a word too).
 
@@ -237,6 +257,17 @@ def mask_test_id(nodeid: str, secrets: MaskWith, case: str | None = None, count:
     return name + bracket + masked + counter
 
 
+def whole_pattern(secrets: AbstractSet[str]) -> re.Pattern[str] | None:
+    """The pattern `mask_whole` replaces with; None when no value is long enough to mask."""
+    words = [
+        (r"(?<!\w)" if re.match(r"\w", secret[0]) else "")
+        + re.escape(secret)
+        + (r"(?!\w)" if re.match(r"\w", secret[-1]) else "")
+        for secret in sorted(_maskable(secrets), key=len, reverse=True)
+    ]
+    return re.compile("|".join(words)) if words else None
+
+
 def mask_whole(text: str, secrets: AbstractSet[str]) -> str:
     """`text` with each value of `secrets` replaced where it stands as a whole word.
 
@@ -244,13 +275,8 @@ def mask_whole(text: str, secrets: AbstractSet[str]) -> str:
     character needs no boundary. One pass over the text, longest value first, since a log
     excerpt can be long and a run can have learned many values.
     """
-    words = [
-        (r"(?<!\w)" if re.match(r"\w", secret[0]) else "")
-        + re.escape(secret)
-        + (r"(?!\w)" if re.match(r"\w", secret[-1]) else "")
-        for secret in sorted(_maskable(secrets), key=len, reverse=True)
-    ]
-    return re.sub("|".join(words), REDACTED, text) if words else text
+    pattern = whole_pattern(secrets)
+    return text if pattern is None else pattern.sub(REDACTED, text)
 
 
 def _mask_params(encoded: str) -> str:
