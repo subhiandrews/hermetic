@@ -11,6 +11,7 @@ RUN npm ci --ignore-scripts
 COPY index.html tsconfig.json vite.config.ts ./
 COPY public ./public
 COPY src ./src
+COPY scripts ./scripts
 RUN npx tsc --noEmit && npx vite build
 
 # Runs as the unprivileged `nginx` user and listens on 8080.
