@@ -538,6 +538,13 @@ def test_a_curl_option_that_carries_a_passphrase_is_masked(options: str) -> None
         "--proxy u:{m}@proxy:3128",
         "-E 'pkcs11:token=t;pin-value={m}'",
         "-E 'C:\\certs\\c.pem:{m}'",
+        "--variable tok={m}",
+        "--variable=tok={m}",
+        "--expand-variable tok={m}",
+        "--key 'pkcs11:token=t;pin-value={m}'",
+        "--proxy-key=pkcs11:token=t;pin-value={m}",
+        "-x 'u:{m}@[bad'",
+        "--proxy 'http://u:{m}@[bad/'",
     ],
 )
 def test_a_curl_option_the_tables_once_missed_is_masked_and_refused_when_repeated(
@@ -603,3 +610,26 @@ def test_a_credential_only_a_curl_shows_is_masked_wherever_else_it_appears() -> 
         assert secret not in (masked.message or "")
         assert secret not in (masked.curl or "")
     assert "$PLACEHOLDER" in (masked.curl or "")
+
+
+def test_a_curl_variable_that_holds_no_literal_and_a_key_file_are_kept() -> None:
+    curl = "curl --variable tok@secret.txt --variable %HOME --key client.key 'http://svc/a'"
+    record = make_record("r", results=[make_result("failed", curl=curl)])
+    assert mask_record(record).results[0].curl == curl
+
+
+def test_an_unparseable_curl_address_keeps_its_marker_whole() -> None:
+    curl = "curl -x 'u:pw-not-learned@[bad' 'http://svc/a'"
+    masked = mask_record(make_record("r", results=[make_result("failed", curl=curl)]))
+    assert "<unparseable URL>" in (masked.results[0].curl or "")
+    assert mask_record(masked) == masked
+
+
+def test_a_word_that_holds_hm_is_not_an_issued_token() -> None:
+    name = "test_algorithm_selection_for_large_inputs"
+    nodeid = f"tests/test_a.py::{name}"
+    result = make_result("failed", message=f"in {name}")
+    record = make_record("r", results=[result.model_copy(update={"test_id": nodeid})])
+    masked = mask_record(record).results[0]
+    assert masked.test_id == nodeid and name in (masked.message or "")
+    assert ISSUED not in stored_text(mask_record(make_record("r", target=f"http://svc/{ISSUED}")))

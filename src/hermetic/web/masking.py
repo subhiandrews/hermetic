@@ -66,7 +66,9 @@ from hermetic.redact import (
 
 # A personal API token: `hm_` and 43 URL-safe characters (see `tokens.new_api_token`). Shorter
 # than that is matched too, so a token cut short by a log line is still masked.
-TOKEN_PATTERN = re.compile(r"hm_[A-Za-z0-9_-]{20,}")
+# It cannot continue a word (`algorithm_selection_for_large_inputs` holds `hm_` and 20 more); a
+# `-` before it is a separator (`id-hm_...`), so it still counts.
+TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_])hm_[A-Za-z0-9_-]{20,}")
 _ISSUED_TOKEN = re.compile(r"hm_[A-Za-z0-9_-]{43}")  # a whole one, what the last check looks for
 MAX_SECRETS = (
     1000  # distinct credentials one record may hold: bounds the one pattern built from them
@@ -97,6 +99,7 @@ _URL = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 # `user:password@host` with no scheme: what curl accepts as a proxy or a URL.
 _BARE_USER_INFO = re.compile(r"[^/\s:@?#]+:[^/\s@?#]*@")
 _DRIVE = re.compile(r"[A-Za-z]:[\\/]")  # a Windows path, whose colon is not a separator
+_USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:@?#]*:([^/\s@?#]+)@")  # for a host urlsplit rejects
 _PIN = re.compile(r"(pin-value=)([^;&\s]*)", re.IGNORECASE)
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")  # what an environment variable is called
 # curl options whose value is a credential, a header or a body. A value follows as the next word
@@ -107,6 +110,8 @@ _HEADER = "header"
 _BODY = "body"
 _ADDRESS = "address"  # a URL, which may carry user info
 _CERT = "cert"  # `file:password`
+_KEY = "key"  # a private key: a file name, or a PKCS#11 URI whose PIN is an attribute
+_VARIABLE_OPTION = "variable"  # `name=value`, or `name@file`, which holds no literal
 _LONG_OPTIONS = {
     **dict.fromkeys(
         (
@@ -122,6 +127,8 @@ _LONG_OPTIONS = {
         _CREDENTIAL,
     ),
     **dict.fromkeys(("--cert", "--proxy-cert"), _CERT),
+    **dict.fromkeys(("--key", "--proxy-key"), _KEY),
+    "--variable": _VARIABLE_OPTION,
     **dict.fromkeys(("--header", "--proxy-header"), _HEADER),
     **dict.fromkeys(
         (
@@ -215,6 +222,12 @@ def _split_cert(value: str) -> tuple[str, str, str]:
     return value, "", ""
 
 
+def _variable_literal(value: str) -> str:
+    """The text of a curl `--variable name=text` (empty for `name@file`, `%ENV` and no text)."""
+    name, equals, text = value.partition("=")
+    return text if equals and "@" not in name and not name.startswith("%") else ""
+
+
 class Unmaskable(Exception):
     """The record cannot be masked, so it must not be stored. The text says why, never what."""
 
@@ -236,19 +249,25 @@ def _curl_secrets(kind: str, value: str) -> Secrets:
             found.credentials.add(password)
         if "=" in value:  # `-b 'sid=abc; theme=x'`: the value of each cookie
             found.update(secret_values({"Cookie": value}))
-    elif kind == _CERT:
+    elif kind in (_CERT, _KEY):
         if value.lower().startswith("pkcs11:"):  # a PKCS#11 URI: its PIN is an attribute
             found.credentials.update(m.group(2) for m in _PIN.finditer(value) if m.group(2))
-        else:
+        elif kind == _CERT:
             _, colon, password = _split_cert(value)
             if colon and password:
                 found.credentials.add(password)
+    elif kind == _VARIABLE_OPTION:
+        literal = _variable_literal(value)
+        if literal:
+            found.credentials.add(literal)
     elif kind == _HEADER:
         name, colon, text = value.partition(":")
         if colon and not _PLACEHOLDER.fullmatch(text.strip()):
             found.update(secret_values({name.strip(): text.strip()}))
     else:  # an address
         found.update(url_secrets(value if _URL.match(value) else "//" + value))
+        # urlsplit rejects some hosts (`[bad`) and then learns nothing: the pattern still finds it.
+        found.credentials.update(m.group(1) for m in _USER_PASSWORD.finditer(value))
     return found
 
 
@@ -425,20 +444,28 @@ class _Masker:
         if _URL.match(word):
             return self.url(word)
         if _BARE_USER_INFO.match(word):  # no scheme: mask it as one, then drop the scheme again
-            return self.url("http://" + word)[len("http://") :]
+            masked = self.url("http://" + word)
+            return masked[len("http://") :] if masked.startswith("http://") else masked
         return self.plain(word)
 
     def _value(self, kind: str, word: str) -> str:
         """The value of a curl option, whether it was a word of its own or attached."""
         if kind == _CREDENTIAL:
             return REDACTED
-        if kind == _CERT:  # the file name is kept, the password after its colon is not
+        if kind in (_CERT, _KEY):  # the file name is kept, the password after its colon is not
             if word.lower().startswith("pkcs11:"):
                 return self.plain(_PIN.sub(lambda m: m.group(1) + REDACTED, word))
+            if kind == _KEY:
+                return self.plain(word)
             path, colon, password = _split_cert(word)
             if not colon or not password or password == REDACTED:
                 return self.plain(word)
             return f"{self.plain(path)}:{REDACTED}"
+        if kind == _VARIABLE_OPTION:
+            literal = _variable_literal(word)
+            if not literal or literal == REDACTED:
+                return self.plain(word)
+            return f"{word.partition('=')[0]}={REDACTED}"
         if kind == _ADDRESS:
             return self._word(word)
         if kind == _BODY:
