@@ -242,9 +242,10 @@ def _revoke_tokens_of(
     actor_user_id: int,
     now: datetime,
     source_ip: str | None,
+    reason: str,
 ) -> None:
-    """End a person's open tokens when they are removed: were they invited again later, tokens
-    from before must not wake up with the new membership."""
+    """End a person's open tokens when they are removed or demoted below Developer: were they
+    invited again or promoted later, tokens from before must not wake up with the new role."""
     for row in session.scalars(
         select(ApiTokenRow)
         .where(
@@ -263,7 +264,7 @@ def _revoke_tokens_of(
                 actor_user_id=actor_user_id,
                 org_id=org_id,
                 target=f"token:{row.id}",
-                detail={"name": row.name, "owner": owner_id, "reason": "owner removed"},
+                detail={"name": row.name, "owner": owner_id, "reason": reason},
                 source_ip=source_ip,
             ),
             now,
@@ -903,6 +904,10 @@ class SqlAccountStore:
                 target.role = role.value
                 if before.at_least(Role.admin) and not role.at_least(Role.admin):
                     _revoke_issued(session, org_id, user_id, actor_user_id, now, source_ip)
+                if before.at_least(Role.developer) and not role.at_least(Role.developer):
+                    _revoke_tokens_of(
+                        session, org_id, user_id, actor_user_id, now, source_ip, "owner demoted"
+                    )
                 _audit(
                     session,
                     AuditEntry(
@@ -937,7 +942,9 @@ class SqlAccountStore:
             # The person, their audit events and the runs they recorded stay; their access goes.
             session.execute(delete(SessionRow).where(SessionRow.user_id == user_id))
             _revoke_issued(session, org_id, user_id, actor_user_id, now, source_ip)
-            _revoke_tokens_of(session, org_id, user_id, actor_user_id, now, source_ip)
+            _revoke_tokens_of(
+                session, org_id, user_id, actor_user_id, now, source_ip, "owner removed"
+            )
             session.delete(target)
             _audit(
                 session,

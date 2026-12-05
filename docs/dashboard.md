@@ -87,7 +87,7 @@ A Developer, Admin or Owner makes a token for their own use: it can only record 
    The server needs no `HERMETIC_API_TOKEN` of its own for this.
 3. `GET /api/tokens` lists your tokens (name, prefix, when made, when last used; never the secret). `DELETE /api/tokens/{id}` revokes one; an Admin or the Owner can list everyone's with `?everyone=true` and revoke anyone's. A revoked token gets `401` and its run is not stored.
 
-Every use checks its owner's role at that moment: a token stops working when its owner is demoted to Viewer or removed from the workspace. A Viewer cannot make, list or revoke tokens.
+Every use checks its owner's role at that moment: a token stops working when its owner is demoted to Viewer or removed from the workspace, and it is revoked then, so promoting or inviting the person again does not bring it back. A Viewer cannot make, list or revoke tokens.
 
 ### Turning off the shared token
 

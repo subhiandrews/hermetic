@@ -321,9 +321,22 @@ def test_a_token_stops_working_when_its_owner_is_demoted_to_viewer(
     assert owner.call("PATCH", f"/api/members/{uid}", {"role": "viewer"}).status_code == 200
     refused = send(env, made["secret"], "b")
     assert refused.status_code == 401 and [s.run_id for s in env.runs.list()] == ["a"]
-    # The owner's role is read at each use: promoted again, the token is the person's again.
+    # Demotion revokes (audited), so promoting the person again does not revive the token.
     assert owner.call("PATCH", f"/api/members/{uid}", {"role": "admin"}).status_code == 200
-    assert send(env, made["secret"], "c").status_code == 201
+    assert send(env, made["secret"], "c").status_code == 401
+    assert [d["reason"] for _, _, d in events(env, "token.revoked")] == ["owner demoted"]
+    assert send(env, make_token(dev, "again")["secret"], "d").status_code == 201  # a new one works
+
+
+def test_a_move_between_roles_that_make_tokens_revokes_nothing(
+    env: Env, owner: Person, dev: Person
+) -> None:
+    made = make_token(dev)
+    uid = user_id(env, "dev@example.test")
+    assert owner.call("PATCH", f"/api/members/{uid}", {"role": "admin"}).status_code == 200
+    assert owner.call("PATCH", f"/api/members/{uid}", {"role": "developer"}).status_code == 200
+    assert send(env, made["secret"], "a").status_code == 201
+    assert events(env, "token.revoked") == []
 
 
 def test_a_token_stops_for_good_when_its_owner_is_removed(
