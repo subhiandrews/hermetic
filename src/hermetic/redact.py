@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
@@ -289,22 +289,30 @@ def _mask_params(encoded: str) -> str:
     )
 
 
+# `user:password@` in an address `urlsplit` may reject (read from the text, not parsed).
+USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:@?#]*:([^/\s@?#]+)@")
+
+
 def url_secrets(url: str) -> Secrets:
     """The userinfo password (a credential) and the secret-looking query and fragment values
     (learned: a test chooses them, as it does a body's) of a URL."""
     found = Secrets()
     try:
         parts = urlsplit(url)
-    except ValueError:  # a buggy service can send a malformed URL; there is nothing to mask
-        return found
-    for encoded in (parts.query, parts.fragment):
+    except ValueError:  # a malformed URL (`[bad`): read the same parts from the text
+        found.credentials.update(m.group(1) for m in USER_PASSWORD.finditer(url))
+        before, _, fragment = url.partition("#")
+        query = before.partition("?")[2]
+    else:
+        query, fragment = parts.query, parts.fragment
+        if parts.password:
+            found.credentials.add(parts.password)
+    for encoded in (query, fragment):
         for pair in encoded.split("&"):
             key, _, raw = pair.partition("=")
             if raw and _is_sensitive_key(unquote_plus(key)):
                 # Both forms: error text quotes the encoded URL, a test quotes the decoded value.
                 found.learned |= {raw, unquote_plus(raw)}
-    if parts.password:
-        found.credentials.add(parts.password)
     return found
 
 
@@ -327,18 +335,18 @@ def redact_url(url: str) -> str:
     )
 
 
-def _mask_json_strings(value: Any, secrets: set[str]) -> Any:
+def _mask_json_strings(value: Any, secrets: set[str], mask: Callable[[str], str]) -> Any:
     """Mask `secrets` (maskable values) inside decoded string values, so JSON escaping cannot
-    hide them."""
+    hide them. `mask` masks one string with them."""
     if isinstance(value, str):
-        return mask_secrets(value, secrets)
+        return mask(value)
     if isinstance(value, int | float) and not isinstance(value, bool):
         # A numeric credential echoed as a JSON number.
         return REDACTED if str(value) in secrets else value
     if isinstance(value, dict):
-        return {key: _mask_json_strings(item, secrets) for key, item in value.items()}
+        return {key: _mask_json_strings(item, secrets, mask) for key, item in value.items()}
     if isinstance(value, list):
-        return [_mask_json_strings(item, secrets) for item in value]
+        return [_mask_json_strings(item, secrets, mask) for item in value]
     return value
 
 
@@ -396,7 +404,10 @@ def _redact_form(text: str, found: set[str]) -> str | None:
 
 
 def capture_body(
-    raw: bytes, secrets: Secrets | None = None, limit: int | None = MAX_BODY_CHARS
+    raw: bytes,
+    secrets: Secrets | None = None,
+    limit: int | None = MAX_BODY_CHARS,
+    mask: Callable[[str], str] | None = None,
 ) -> Captured:
     """Decode a body for storage.
 
@@ -404,7 +415,9 @@ def capture_body(
     then the text is cut to `limit` characters (None: not cut, for a body that was cut once
     already). The values masked by field are added to `secrets` (when
     given) as learned, so later text that quotes a long enough one is masked too. An empty body
-    has no text; a body that is not UTF-8 is described, not stored.
+    has no text; a body that is not UTF-8 is described, not stored. `mask` masks one string
+    with `secrets`, for a caller that built its pattern once for many bodies (default:
+    `mask_secrets`, which sorts the values on every call).
     """
     if not raw:
         return Captured(None, True)
@@ -420,7 +433,7 @@ def capture_body(
         if secrets is not None:
             secrets.learned |= found
             # Before the cut: a credential across it would escape.
-            text = mask_secrets(text, secrets)
+            text = mask(text) if mask else mask_secrets(text, secrets)
     except RecursionError:  # nested too deeply to parse, so too deeply to redact
         return Captured(NESTED_BODY, False)
     else:
@@ -429,7 +442,10 @@ def capture_body(
             if secrets is not None:
                 secrets.learned |= found
                 # On values, not escaped text.
-                redacted = _mask_json_strings(redacted, secrets.maskable())
+                maskable = secrets.maskable()
+                redacted = _mask_json_strings(
+                    redacted, maskable, mask or (lambda text: mask_secrets(text, maskable))
+                )
             text = json.dumps(redacted)
         except RecursionError:  # parsed, but too deep for the redaction walk: store nothing
             return Captured(NESTED_BODY, False)

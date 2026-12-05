@@ -55,7 +55,6 @@ from hermetic.redact import (
     Secrets,
     capture_body,
     is_sensitive_header,
-    mask_test_id,
     redact_headers,
     redact_url,
     secret_values,
@@ -66,9 +65,11 @@ from hermetic.redact import (
 
 # A personal API token: `hm_` and 43 URL-safe characters (see `tokens.new_api_token`). Shorter
 # than that is matched too, so a token cut short by a log line is still masked.
-# It cannot continue a word (`algorithm_selection_for_large_inputs` holds `hm_` and 20 more); a
-# `-` before it is a separator (`id-hm_...`), so it still counts.
-TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_])hm_[A-Za-z0-9_-]{20,}")
+# A cut-short one cannot continue a word (`algorithm_selection_for_large_inputs` holds `hm_` and
+# 20 more); a `-` before it is a separator (`id-hm_...`), so it still counts.
+# A whole one (43 characters) is masked anywhere, glued to a word or not, so masking covers
+# exactly what the last check refuses.
+TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_])hm_[A-Za-z0-9_-]{20,}|hm_[A-Za-z0-9_-]{43}")
 _ISSUED_TOKEN = re.compile(r"hm_[A-Za-z0-9_-]{43}")  # a whole one, what the last check looks for
 MAX_SECRETS = (
     1000  # distinct credentials one record may hold: bounds the one pattern built from them
@@ -99,7 +100,6 @@ _URL = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 # `user:password@host` with no scheme: what curl accepts as a proxy or a URL.
 _BARE_USER_INFO = re.compile(r"[^/\s:@?#]+:[^/\s@?#]*@")
 _DRIVE = re.compile(r"[A-Za-z]:[\\/]")  # a Windows path, whose colon is not a separator
-_USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:@?#]*:([^/\s@?#]+)@")  # for a host urlsplit rejects
 _PIN = re.compile(r"(pin-value=)([^;&\s]*)", re.IGNORECASE)
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")  # what an environment variable is called
 # curl options whose value is a credential, a header or a body. A value follows as the next word
@@ -223,9 +223,9 @@ def _split_cert(value: str) -> tuple[str, str, str]:
 
 
 def _variable_literal(value: str) -> str:
-    """The text of a curl `--variable name=text` (empty for `name@file`, `%ENV` and no text)."""
+    """The text of a curl `--variable name=text` (empty for `name@file` and no text)."""
     name, equals, text = value.partition("=")
-    return text if equals and "@" not in name and not name.startswith("%") else ""
+    return text if equals and "@" not in name else ""  # `%ENV=text`: text is the default
 
 
 class Unmaskable(Exception):
@@ -266,8 +266,6 @@ def _curl_secrets(kind: str, value: str) -> Secrets:
             found.update(secret_values({name.strip(): text.strip()}))
     else:  # an address
         found.update(url_secrets(value if _URL.match(value) else "//" + value))
-        # urlsplit rejects some hosts (`[bad`) and then learns nothing: the pattern still finds it.
-        found.credentials.update(m.group(1) for m in _USER_PASSWORD.finditer(value))
     return found
 
 
@@ -303,6 +301,7 @@ class _Masker:
     def __init__(self, secrets: Secrets) -> None:
         self.secrets = secrets
         self._known_secrets = secrets.everything()
+        self._known_count = self._count()
         # Built once for the record: sorting the secrets and a pass over a string for each
         # of up to MAX_SECRETS of them, for every string of a record, is what this saves.
         maskable = secrets.maskable()
@@ -310,6 +309,9 @@ class _Masker:
         self._pattern = secrets_pattern(maskable)
         self._whole = whole_pattern({v for v in secrets.learned if len(v) < MIN_LEARNED_LENGTH})
         self._ids: dict[str, str] = {}
+
+    def _count(self) -> int:
+        return len(self.secrets.credentials) + len(self.secrets.learned)
 
     # --- one string ---
 
@@ -333,7 +335,10 @@ class _Masker:
         """A test id as the CLI masks it (its parametrize part), and any issued token. The same
         id gives the same answer wherever the record names it, so the references still match."""
         if nodeid not in self._ids:
-            masked = mask_test_id(nodeid, self.secrets) if "[" in nodeid else nodeid
+            # Only the parametrize part is masked (`mask_test_id`'s rule), with the patterns
+            # built once: the name before `[` is the suite's own source text.
+            name, bracket, parameters = nodeid.partition("[")
+            masked = name + bracket + self._free(parameters) if bracket else nodeid
             self._ids[nodeid] = self._issued(masked)
         return self._ids[nodeid]
 
@@ -344,11 +349,14 @@ class _Masker:
     def optional_test_id(self, nodeid: str | None) -> str | None:
         return None if nodeid is None else self.test_id(nodeid)
 
+    def _free(self, value: str) -> str:
+        """What `mask_prose` does, with its patterns built once."""
+        text = self._known(value)
+        return text if self._whole is None else self._whole.sub(REDACTED, text)
+
     def prose(self, value: str) -> str:
         """For text a person reads: also credentials that no header or field named."""
-        text = self._known(value)
-        if self._whole is not None:  # what `mask_prose` does, with its patterns built once
-            text = self._whole.sub(REDACTED, text)
+        text = self._free(value)
         text = _HEADER_LINE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
         text = _SCHEME_CREDENTIAL.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
         text = _USER_INFO.sub(r"\1", text)
@@ -380,10 +388,14 @@ class _Masker:
             return text
         # Not cut again: a body the CLI cut already ends in its note, and cutting twice would
         # make a second pass change what the first left.
-        masked = capture_body(text.encode("utf-8", "surrogatepass"), self.secrets, limit=None)
+        masked = capture_body(
+            text.encode("utf-8", "surrogatepass"), self.secrets, limit=None, mask=self._known
+        )
         # The patterns were built from what `_learn` found: a value learned now (what masking
         # already masked stands for nothing) would be missing from the text masked before it.
-        if any("REDACTED" not in v for v in self.secrets.everything() - self._known_secrets):
+        if self._count() != self._known_count and any(
+            "REDACTED" not in v for v in self.secrets.everything() - self._known_secrets
+        ):
             raise Unmaskable("a credential was found while masking, after the text before it")
         return self.plain(masked.text or "")
 

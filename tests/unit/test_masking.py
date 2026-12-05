@@ -539,6 +539,7 @@ def test_a_curl_option_that_carries_a_passphrase_is_masked(options: str) -> None
         "-E 'pkcs11:token=t;pin-value={m}'",
         "-E 'C:\\certs\\c.pem:{m}'",
         "--variable tok={m}",
+        "--variable %ENVNAME={m}",
         "--variable=tok={m}",
         "--expand-variable tok={m}",
         "--key 'pkcs11:token=t;pin-value={m}'",
@@ -633,3 +634,35 @@ def test_a_word_that_holds_hm_is_not_an_issued_token() -> None:
     masked = mask_record(record).results[0]
     assert masked.test_id == nodeid and name in (masked.message or "")
     assert ISSUED not in stored_text(mask_record(make_record("r", target=f"http://svc/{ISSUED}")))
+
+
+def test_a_whole_issued_token_is_masked_inside_a_word_and_in_a_test_id_name() -> None:
+    prose = f"in test_algorithm_{ISSUED} and x_{ISSUED}"
+    nodeid = f"tests/t.py::test_x_{ISSUED}"
+    result = make_result("failed", message=prose).model_copy(update={"test_id": nodeid})
+    masked = mask_record(make_record("r", results=[result])).results[0]
+    assert ISSUED not in stored_text(mask_record(make_record("r", results=[result])))
+    assert ISSUED not in (masked.message or "") and ISSUED not in masked.test_id
+
+
+def test_an_unparseable_exchange_url_learns_its_password_and_query_secrets() -> None:
+    password, token = mark("cookie"), mark("authheader")
+    exchange = leaky_exchange().model_copy(
+        update={"url": f"http://u:{password}@[bad/?access_token={token}#x"}
+    )
+    message = f"saw {password} and {token}"
+    record = make_record(
+        "r", results=[make_result("failed", message=message, exchanges=[exchange])]
+    )
+    masked = mask_record(record).results[0]
+    assert password not in (masked.message or "") and token not in (masked.message or "")
+    assert masked.exchanges[0].url == "<unparseable URL>"
+
+
+def test_a_body_is_masked_with_the_pattern_built_once() -> None:
+    secret = mark("cookie")
+    exchange = leaky_exchange().model_copy(
+        update={"request_body": json.dumps({"note": f"has {secret}", "n": [f"{secret}!"]})}
+    )
+    record = make_record("r", results=[make_result("failed", message=secret, exchanges=[exchange])])
+    assert secret not in stored_text(mask_record(record))
