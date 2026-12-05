@@ -410,7 +410,7 @@ def test_a_run_saved_before_spec_coverage_reads_without_it(tmp_path: Path) -> No
                 "0, 'passed', 0, 0, 0, 0, 0, 0, 0, 0, '{}', '[]', '[]', '[]', '[]')"
             )
         )
-    assert upgrade(location) == head_revision() == "0004"
+    assert upgrade(location) == head_revision() == "0005"
     store = SqlRunStore(location)
     assert store.get("default", "old").spec_coverage is None
     (summary,) = store.list()
@@ -438,7 +438,7 @@ def test_a_run_saved_before_the_canary_reads_without_one_and_the_next_keeps_it(
                 "0, 'passed', 0, 0, 0, 0, 0, 0, 0, 0, '{}', '[]', '[]', '[]', '[]')"
             )
         )
-    assert upgrade(location) == "0004"
+    assert upgrade(location) == head_revision()
     assert store.get("default", "old").canary is None
     canary = CanaryReport(
         canaries=[

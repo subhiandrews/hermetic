@@ -35,7 +35,7 @@ from hermetic.contract.record import (
     summarize,
 )
 from hermetic.history.results import FAILING, capped_curls
-from hermetic.history.sql_models import PayloadRow, RunRow, ServiceRow, TestResultRow
+from hermetic.history.sql_models import OrgRow, PayloadRow, RunRow, ServiceRow, TestResultRow
 from hermetic.history.store import (
     ResultNotFoundError,
     RunNotFoundError,
@@ -200,10 +200,12 @@ class SqlRunStore:
             Session(self._engine) as session,
             session.begin(),
         ):
-            service_id = self._ensure_service(session, record.service)
+            org_id = session.scalar(select(OrgRow.id).order_by(OrgRow.id).limit(1))
+            service_id = self._ensure_service(session, record.service, org_id)
             self._delete_run(session, service_id, record.run_id)
             run = RunRow(
                 service_id=service_id,
+                org_id=org_id,
                 status="failed" if summary.failed or summary.errors else "passed",
                 passed=summary.passed,
                 failed=summary.failed,
@@ -428,13 +430,13 @@ class SqlRunStore:
     def _find_service(self, session: Session, name: str) -> int | None:
         return session.scalar(select(ServiceRow.id).where(ServiceRow.name == name))
 
-    def _ensure_service(self, session: Session, name: str) -> int:
+    def _ensure_service(self, session: Session, name: str, org_id: int | None) -> int:
         found = self._find_service(session, name)
         if found is not None:
             return found
         try:
             with session.begin_nested():
-                row = ServiceRow(name=name)
+                row = ServiceRow(name=name, org_id=org_id)
                 session.add(row)
             return row.id
         except IntegrityError:  # another writer filed the service between our look and our insert

@@ -12,17 +12,25 @@ has a default); see "Database" in docs/architecture.md.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from typing import Any
+
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
+    DateTime,
+    Dialect,
     Float,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -31,6 +39,20 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 Json = JSON().with_variant(JSONB(), "postgresql")
 # A 64-bit key, except on SQLite, where only INTEGER PRIMARY KEY is a self-assigning row id.
 BigId = BigInteger().with_variant(Integer(), "sqlite")
+
+
+class UtcDateTime(TypeDecorator[datetime]):
+    """A moment kept as UTC without a zone, so SQLite and PostgreSQL read back the same value
+    (SQLite drops a zone), and read as an aware UTC datetime."""
+
+    impl = DateTime()
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return None if value is None else value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> datetime | None:
+        return None if value is None else value.replace(tzinfo=UTC)
 
 
 class Base(DeclarativeBase):
@@ -42,6 +64,9 @@ class ServiceRow(Base):
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(63), unique=True)
+    # Added by migration 0005 (a plain column: SQLite cannot add a foreign key to a table); null
+    # until the first workspace exists.
+    org_id: Mapped[int | None] = mapped_column(BigId)
 
 
 class RunRow(Base):
@@ -91,6 +116,8 @@ class RunRow(Base):
     lines_percent: Mapped[float | None] = mapped_column(Float)
     # Added by migration 0004; null for runs saved before it and for runs without a canary.
     canary: Mapped[object | None] = mapped_column(Json)
+    # Added by migration 0005; the workspace the run belongs to (null before there is one).
+    org_id: Mapped[int | None] = mapped_column(BigId)
 
     results: Mapped[list[TestResultRow]] = relationship(order_by="TestResultRow.position")
 
@@ -131,3 +158,99 @@ class PayloadRow(Base):
     logs: Mapped[object] = mapped_column(Json)
     curl: Mapped[str | None] = mapped_column(Text)
     warnings: Mapped[object] = mapped_column(Json)
+
+
+# --- accounts (migration 0005): see "Accounts" in docs/architecture.md ---
+
+
+class OrgRow(Base):
+    __tablename__ = "orgs"
+    # One workspace per install (phase 2a), enforced by the database: every row has the same
+    # `singleton`, so a second insert is a unique violation even when two verifications race.
+    __table_args__ = (UniqueConstraint("singleton", name="uq_orgs_singleton"),)
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    singleton: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+
+
+class UserRow(Base):
+    __tablename__ = "users"
+
+    # The stable internal id: history and the audit trail refer to it, never to the email.
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)  # lower case
+    name: Mapped[str | None] = mapped_column(String(200))
+    password_hash: Mapped[str | None] = mapped_column(Text)  # null for an identity-provider user
+    verified_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+
+
+class MembershipRow(Base):
+    __tablename__ = "memberships"
+    __table_args__ = (
+        UniqueConstraint("user_id", "org_id", name="uq_memberships_user_org"),
+        # Exactly one Owner per workspace, enforced by the database as well as the code.
+        Index(
+            "uq_memberships_one_owner",
+            "org_id",
+            unique=True,
+            sqlite_where=text("role = 'owner'"),
+            postgresql_where=text("role = 'owner'"),
+        ),
+        CheckConstraint("role IN ('owner', 'admin', 'developer', 'viewer')", name="ck_role"),
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigId, ForeignKey("users.id"))
+    org_id: Mapped[int] = mapped_column(BigId, ForeignKey("orgs.id"))
+    role: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+
+
+class EmailTokenRow(Base):
+    __tablename__ = "email_tokens"
+    __table_args__ = (
+        Index("ix_email_tokens_user", "user_id"),
+        CheckConstraint("kind IN ('verification', 'reset')", name="ck_kind"),
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigId, ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256 hex; never the token
+    data: Mapped[object | None] = mapped_column(Json)  # a registration's workspace name
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    used_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+
+
+class SessionRow(Base):
+    __tablename__ = "sessions"
+    __table_args__ = (Index("ix_sessions_user", "user_id"),)
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256 hex of the cookie
+    user_id: Mapped[int] = mapped_column(BigId, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    last_seen_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())  # the absolute limit
+
+
+class AuditRow(Base):
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        Index("ix_audit_events_created", "created_at"),
+        Index("ix_audit_events_actor", "actor_user_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    org_id: Mapped[int | None] = mapped_column(BigId)
+    # No foreign key: an entry outlives the person it names and never blocks removing them.
+    actor_user_id: Mapped[int | None] = mapped_column(BigId)
+    action: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str | None] = mapped_column(String(255))
+    detail: Mapped[object] = mapped_column(Json)  # never a secret, a password or an email
+    source_ip: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
