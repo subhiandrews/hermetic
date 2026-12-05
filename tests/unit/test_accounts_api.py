@@ -198,20 +198,20 @@ def test_a_flood_of_sign_in_failures_cannot_make_the_owner_wait_from_a_new_addre
     assert ok.status_code == 200
 
 
-def test_addresses_in_one_64_are_one_source_and_the_audit_keeps_the_full_address(
+def test_addresses_in_one_56_are_one_source_and_the_audit_keeps_the_full_address(
     tmp_path: Path,
 ) -> None:
     env = make_env(tmp_path, trusted_proxy=True)
     env.register_and_verify()
     env.client.get("/api/auth/status")
-    for index in range(5):  # a host rotating through its /64
-        fail(env, ip=f"2001:db8:1:2:{index:x}::1")
-    blocked = fail(env, ip="2001:db8:1:2:ffff::7")
+    for index in range(5):  # a host rotating through its /64s
+        fail(env, ip=f"2001:db8:1:{index:x}::1")
+    blocked = fail(env, ip="2001:db8:1:ff:ffff::7")
     assert blocked.status_code == 429
-    other = fail(env, ip="2001:db8:1:3::7")
+    other = fail(env, ip="2001:db8:1:100::7")
     assert other.status_code == 401
     (event,) = [r for r in env.audit() if r[0] == "auth.sign_in_throttled"]
-    assert event[2] == "2001:db8:1:2:4::1"
+    assert event[2] == "2001:db8:1:4::1"
 
 
 def test_an_ipv4_mapped_address_is_the_same_source_as_its_ipv4(tmp_path: Path) -> None:

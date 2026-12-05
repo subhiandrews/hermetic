@@ -154,7 +154,7 @@ class Accounts:
             raise _slow(wait)
 
     def _limit_source(self, kind: str, source_ip: str | None, limit: tuple[int, float]) -> None:
-        """Count a request against its source (`throttle_key`: a /64 is one source)."""
+        """Count a request against its source (`throttle_key`: a /56 is one source)."""
         self._limit((kind, throttle_key(source_ip)), *limit, table=self.limits)
 
     # --- flows ---

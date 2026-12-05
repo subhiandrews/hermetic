@@ -207,24 +207,28 @@ def test_a_flood_does_not_reset_a_key_that_is_at_its_limit() -> None:
     assert "owner" in limiter._hits and len(limiter._hits) <= 3
 
 
-def test_the_throttle_key_is_the_address_for_ipv4_and_the_64_for_ipv6() -> None:
+def test_the_throttle_key_is_the_address_for_ipv4_and_the_56_for_ipv6() -> None:
     assert throttle_key("203.0.113.9") == "203.0.113.9"
     assert throttle_key("2001:db8:1:2:aaaa::1") == throttle_key("2001:db8:1:2:bbbb:cccc::2")
-    assert throttle_key("2001:db8:1:2::1") == "2001:db8:1:2::/64"
-    assert throttle_key("2001:db8:1:3::1") != throttle_key("2001:db8:1:2::1")
+    assert throttle_key("2001:db8:1:2::1") == "2001:db8:1::/56"
+    assert throttle_key("2001:db8:1:ff::1") == "2001:db8:1::/56"  # the last /64 of the /56
+    assert throttle_key("2001:db8:1:100::1") == "2001:db8:1:100::/56"  # the next /56
+    # a routed /48 is 256 sources, not 65,536
+    keys = {throttle_key(f"2001:db8:1:{n:x}::1") for n in range(0x10000)}
+    assert len(keys) == 256
     assert throttle_key("::ffff:203.0.113.9") == throttle_key("203.0.113.9") == "203.0.113.9"
-    assert throttle_key("fe80::1%eth0") == "fe80::/64"
+    assert throttle_key("fe80::1%eth0") == "fe80::/56"
     assert throttle_key("testclient") == "testclient"  # not an address: counted as it is
     assert throttle_key(None) == "unknown"
 
 
-def test_addresses_in_one_64_share_one_origin_counter() -> None:
+def test_addresses_in_one_56_share_one_origin_counter() -> None:
     clock = Time()
     throttle = SignInThrottle(clock)
     for i in range(ORIGIN_FREE + 1):
-        throttle.attempt(f"user{i}", throttle_key(f"2001:db8:1:2::{i + 1:x}"))
-    assert throttle.wait("fresh", throttle_key("2001:db8:1:2:ffff::9")) > 0
-    assert throttle.wait("fresh", throttle_key("2001:db8:1:3::9")) == 0
+        throttle.attempt(f"user{i}", throttle_key(f"2001:db8:1:{i:x}::1"))
+    assert throttle.wait("fresh", throttle_key("2001:db8:1:ff:ffff::9")) > 0
+    assert throttle.wait("fresh", throttle_key("2001:db8:1:100::9")) == 0
 
 
 def test_a_rate_limiter_full_of_limited_keys_tells_a_new_key_to_wait() -> None:

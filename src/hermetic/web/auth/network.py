@@ -48,9 +48,11 @@ def client_ip(request: Request, trusted_proxy: bool, proxy_hops: int = 1) -> str
 
 def throttle_key(source_ip: str | None) -> str:
     """The key every throttle counts a source under: the address for IPv4 (an IPv4-mapped IPv6
-    address counts as its IPv4), the /64 network for IPv6, because one host is routinely given a
-    whole /64 and could otherwise draw a fresh source for every request. The full address stays
-    in the audit trail; this is only for counting. Not an address (a proxy's name): as is."""
+    address counts as its IPv4), the /56 network for IPv6. A host is routinely given a whole /64
+    and residential allocations run from /56 to /64, so a household shares one key; a routed /48
+    yields only 256 keys, not 65,536, which keeps one allocation from filling the throttle
+    tables. The full address stays in the audit trail; this is only for counting. Not an address
+    (a proxy's name): as is."""
     if source_ip is None:
         return "unknown"
     try:
@@ -60,7 +62,7 @@ def throttle_key(source_ip: str | None) -> str:
     if isinstance(address, ipaddress.IPv6Address):
         if address.ipv4_mapped is not None:
             return str(address.ipv4_mapped)
-        return str(ipaddress.IPv6Network((int(address), 64), strict=False))
+        return str(ipaddress.IPv6Network((int(address), 56), strict=False))
     return str(address)
 
 

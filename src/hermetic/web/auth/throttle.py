@@ -1,7 +1,7 @@
 """Throttling that never locks a person out.
 
 Sign-in failures are counted per (account, source IP): the pauses grow, and the fifth failure from
-one source pauses that source for 15 minutes. A source is one address (an IPv6 /64 network counts
+one source pauses that source for 15 minutes. A source is one address (an IPv6 /56 network counts
 as one), as the proxy settings report it. Another source is unaffected, so a stranger on a
 different address cannot lock the Owner out by failing on purpose; but anyone behind the same
 source address as the Owner (a shared NAT, or every visitor when the proxy chain is not configured
