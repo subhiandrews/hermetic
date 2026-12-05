@@ -1,6 +1,38 @@
 {
   "components": {
     "schemas": {
+      "AcceptInvitationRequest": {
+        "additionalProperties": false,
+        "description": "The invitee sets only a name and a password: the address comes from the invitation.",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1024,
+            "minLength": 12,
+            "title": "Password",
+            "type": "string"
+          },
+          "token": {
+            "description": "The token from the invitation link.",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "name",
+          "password"
+        ],
+        "title": "AcceptInvitationRequest",
+        "type": "object"
+      },
       "AuthStatus": {
         "description": "What a signed-out page needs to know. Public.",
         "properties": {
@@ -412,6 +444,26 @@
         "title": "ChangePasswordRequest",
         "type": "object"
       },
+      "ChangeRoleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "description": "Never Owner: that is granted only by a transfer.",
+            "enum": [
+              "admin",
+              "developer",
+              "viewer"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "ChangeRoleRequest",
+        "type": "object"
+      },
       "CodeCoverage": {
         "description": "How much of the service's own code ran while the suite did, read from a report the\nservice wrote (see `coverage/sources.py`).\n\nIt shows that code ran, not that anything checked what it did. When the source failed,\n`error` says why and the counts are zero, with no branches or files (`bounded` makes it so):\nthe run is still recorded.",
         "properties": {
@@ -806,6 +858,128 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InvitationOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "invited_by": {
+            "description": "The user id of the person who invited them.",
+            "title": "Invited By",
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "status": {
+            "description": "`expired` after 7 days: it can still be resent or revoked.",
+            "enum": [
+              "invited",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "role",
+          "status",
+          "invited_by",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "InvitationOut",
+        "type": "object"
+      },
+      "InvitationPreviewOut": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "workspace": {
+            "title": "Workspace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace",
+          "email",
+          "role"
+        ],
+        "title": "InvitationPreviewOut",
+        "type": "object"
+      },
+      "InviteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "emails": {
+            "description": "One to 20 addresses; repeats are sent once.",
+            "items": {
+              "maxLength": 254,
+              "minLength": 3,
+              "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Emails",
+            "type": "array"
+          },
+          "role": {
+            "default": "viewer",
+            "description": "Never Owner.",
+            "enum": [
+              "admin",
+              "developer",
+              "viewer"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "emails"
+        ],
+        "title": "InviteRequest",
+        "type": "object"
+      },
+      "InvitedOut": {
+        "properties": {
+          "invitations": {
+            "items": {
+              "$ref": "#/components/schemas/InvitationOut"
+            },
+            "title": "Invitations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "invitations"
+        ],
+        "title": "InvitedOut",
+        "type": "object"
+      },
       "LineMark": {
         "description": "A line of an excerpt that carries the trace id of a test of the run.",
         "properties": {
@@ -886,6 +1060,91 @@
           "role"
         ],
         "title": "Me",
+        "type": "object"
+      },
+      "MemberOut": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "joined_at": {
+            "format": "date-time",
+            "title": "Joined At",
+            "type": "string"
+          },
+          "last_active_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until they have signed in.",
+            "title": "Last Active At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "status": {
+            "const": "active",
+            "default": "active",
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "name",
+          "role",
+          "joined_at",
+          "last_active_at"
+        ],
+        "title": "MemberOut",
+        "type": "object"
+      },
+      "MembersOut": {
+        "properties": {
+          "invitations": {
+            "description": "Open invitations, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/InvitationOut"
+            },
+            "title": "Invitations",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/MemberOut"
+            },
+            "title": "Members",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members",
+          "invitations"
+        ],
+        "title": "MembersOut",
         "type": "object"
       },
       "Message": {
@@ -994,6 +1253,23 @@
           "answered_again_at"
         ],
         "title": "Outage",
+        "type": "object"
+      },
+      "PreviewInvitationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "description": "The token from the invitation link.",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "PreviewInvitationRequest",
         "type": "object"
       },
       "Problem": {
@@ -1995,6 +2271,31 @@
         "title": "TokenRequest",
         "type": "object"
       },
+      "TransferOwnershipRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "description": "The Owner's own, current password.",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "The Admin who becomes the Owner.",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "password"
+        ],
+        "title": "TransferOwnershipRequest",
+        "type": "object"
+      },
       "UserOut": {
         "properties": {
           "email": {
@@ -2709,6 +3010,697 @@
           "accounts"
         ],
         "x-access": "public"
+      }
+    },
+    "/api/invitations": {
+      "post": {
+        "description": "One to 20 addresses and a role (Admin, Developer or Viewer: default Viewer, never\nOwner). Each gets a link valid 7 days, one use. All or none: an address that is already a\nmember refuses the request (409) and nothing is sent. Inviting an address that has an\nopen invitation replaces its link. Refused (503) when the server cannot send email.",
+        "operationId": "inviteMembers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low, a CSRF failure, or the Owner rules."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "409": {
+            "description": "The change breaks a rule: the message says which."
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          },
+          "503": {
+            "description": "The server cannot send email: the message says how to set it up."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Invite people by email",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
+      }
+    },
+    "/api/invitations/accept": {
+      "post": {
+        "description": "The invitee sends the token, a name and a password; the email is the one invited.\nCreates the account with the invited role (the invitation counts as email\nverification) and signs the person in, like sign-in does. The same 400 for an unknown,\nexpired, revoked and used link.",
+        "operationId": "acceptInvitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvitationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "this invitation is not valid, has expired or was already used: ask an admin"
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          },
+          "503": {
+            "description": "The server is busy checking passwords: try again."
+          }
+        },
+        "summary": "Accept an invitation",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/invitations/preview": {
+      "post": {
+        "description": "The workspace, the fixed email and the role, for the page the link opens. The same\n400 for an unknown, expired, revoked and used link.",
+        "operationId": "previewInvitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewInvitationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "this invitation is not valid, has expired or was already used: ask an admin"
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Say what an invitation link is for",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/invitations/{invitation_id}": {
+      "delete": {
+        "operationId": "revokeInvitation",
+        "parameters": [
+          {
+            "description": "The invitation id.",
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "description": "The invitation id.",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Invitation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low, a CSRF failure, or the Owner rules."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "409": {
+            "description": "The change breaks a rule: the message says which."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Revoke an open invitation",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
+      }
+    },
+    "/api/invitations/{invitation_id}/resend": {
+      "post": {
+        "description": "A new link, valid 7 days from now, replaces the earlier one, which stops working.\nOne a minute per invitation.",
+        "operationId": "resendInvitation",
+        "parameters": [
+          {
+            "description": "The invitation id.",
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "description": "The invitation id.",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Invitation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low, a CSRF failure, or the Owner rules."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "409": {
+            "description": "The change breaks a rule: the message says which."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          },
+          "503": {
+            "description": "The server cannot send email: the message says how to set it up."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Send an open invitation again",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
+      }
+    },
+    "/api/members": {
+      "get": {
+        "description": "Everyone in the workspace with role, status (always `active`) and last activity,\nand the invitations not yet accepted or revoked (`expired` after 7 days).",
+        "operationId": "listMembers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A missing or wrong CSRF token, or a role that is too low."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the members and the open invitations",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
+      }
+    },
+    "/api/members/transfer-ownership": {
+      "post": {
+        "description": "Owner only. Needs the Owner's own password: a wrong one counts against the same\nthrottle as a wrong sign-in and gets the same reply (403). The target must be an Admin;\nin one transaction they become the Owner and the old Owner becomes an Admin.",
+        "operationId": "transferOwnership",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferOwnershipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low, a CSRF failure, or the Owner rules."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "409": {
+            "description": "The change breaks a rule: the message says which."
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          },
+          "503": {
+            "description": "The server is busy: try again."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Hand the workspace to an Admin",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "owner"
+      }
+    },
+    "/api/members/{user_id}": {
+      "delete": {
+        "description": "Ends all their sessions and removes their membership. The Owner cannot be removed.\nTheir audit events and the runs they recorded stay.",
+        "operationId": "removeMember",
+        "parameters": [
+          {
+            "description": "The user id (not the email).",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "description": "The user id (not the email).",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low, a CSRF failure, or the Owner rules."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "409": {
+            "description": "The change breaks a rule: the message says which."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Remove a member",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
+      },
+      "patch": {
+        "description": "Admin, Developer or Viewer, never Owner (that is granted only by a transfer). The\nOwner's role cannot be changed. An Admin may change their own role. Takes effect on the\nperson's next request.",
+        "operationId": "changeMemberRole",
+        "parameters": [
+          {
+            "description": "The user id (not the email).",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "description": "The user id (not the email).",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low, a CSRF failure, or the Owner rules."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "409": {
+            "description": "The change breaks a rule: the message says which."
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Change a member's role",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
       }
     },
     "/api/runs": {

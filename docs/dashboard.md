@@ -127,6 +127,17 @@ A server on a database (the compose stack) keeps accounts; a server on a directo
 
 Sessions end after 12 hours idle and after 7 days in any case. Five wrong passwords from one address pause that address for 15 minutes without affecting anyone on another address (so anyone sharing the Owner's address, such as a shared NAT, can pause the Owner's sign-in from it). Guessing from many addresses at once adds a delay of up to a minute, never a lock, but only to an address that has already failed on that account, counted from its own last attempt so other addresses cannot renew it: the Owner signing in from a new address (or after a restart) is never held by it, so attackers rotating addresses cannot keep the Owner out. Guessing across many fresh addresses is bounded only by the per-address limits, the 12-character password minimum and the cost of each check; that is the accepted residual risk (on the order of a thousand guesses an hour from a routed /48). Put the dashboard behind TLS: cookies are marked Secure and a browser will not send them over plain http except to `localhost`.
 
+### Inviting people
+
+Once you are the Owner, you and any Admin can invite people. This needs mail, exactly like registration: `HERMETIC_PUBLIC_URL` and the SMTP settings above (with none, inviting is refused with a message saying how to set it up). No new flags or variables. The dashboard's screens for this come in a later release; until then use the API (see `docs/api/openapi.json`), signed in as an Owner or Admin, sending the CSRF header on every change as at sign-in:
+
+- `POST /api/invitations` with `{"emails": ["a@example.com", "b@example.com"], "role": "viewer"}` (up to 20 addresses; the role is `admin`, `developer` or `viewer`, default `viewer`; there is no way to invite an Owner). Each address gets a link valid 7 days, one use. An address that is already a member refuses the whole request.
+- `GET /api/members` lists everyone (role, status, last activity) and the open invitations. A Viewer or Developer gets 403 here.
+- `POST /api/invitations/{id}/resend` sends a new link and cancels the earlier one (once a minute); `DELETE /api/invitations/{id}` revokes it.
+- The person opens the link, enters a name and a password (12 or more characters) and is signed in with the invited role; the email comes from the invitation and counts as verified. A link that is expired, revoked, used or made up gets the same answer: ask an admin.
+- `PATCH /api/members/{user_id}` changes a role (it takes effect on the person's next request), `DELETE /api/members/{user_id}` removes a person (signed out everywhere; their history and the runs they recorded stay). The Owner cannot be changed or removed.
+- `POST /api/members/transfer-ownership` (Owner only, with your own password) makes an Admin the Owner and you an Admin.
+
 ## Use your own PostgreSQL
 
 The dashboard needs only a database URL. To use a server you already run, drop the `postgres` service from the compose file, and give `migrate` and `backend` your URL as `HERMETIC_DATABASE_URL` (migrate) and `HERMETIC_HISTORY` (backend), for example `postgresql://hermetic:<password>@db.example.com:5432/hermetic`. PostgreSQL is the database the dashboard is built and tested on. The same code runs on SQLite, which suits tests and trials, not a shared server.
