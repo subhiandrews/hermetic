@@ -1,6 +1,44 @@
 {
   "components": {
     "schemas": {
+      "AuthStatus": {
+        "description": "What a signed-out page needs to know. Public.",
+        "properties": {
+          "accounts": {
+            "description": "Whether this server keeps accounts (it needs a database history).",
+            "title": "Accounts",
+            "type": "boolean"
+          },
+          "email": {
+            "description": "Whether the server can send the links registration needs.",
+            "title": "Email",
+            "type": "boolean"
+          },
+          "registration_open": {
+            "description": "Whether 'create an account' is offered: only while `setup` is true.",
+            "title": "Registration Open",
+            "type": "boolean"
+          },
+          "setup": {
+            "description": "True while the install has no accounts yet: reads are open and the page shows a banner asking someone to register the Owner.",
+            "title": "Setup",
+            "type": "boolean"
+          },
+          "signed_in": {
+            "title": "Signed In",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accounts",
+          "setup",
+          "registration_open",
+          "email",
+          "signed_in"
+        ],
+        "title": "AuthStatus",
+        "type": "object"
+      },
       "AuthUse": {
         "description": "A credential a run sent: its kind and the environment variables it was read from.\n\nNever the value: a record is kept, shared and shown.",
         "properties": {
@@ -351,6 +389,29 @@
         "title": "CauseGroup",
         "type": "object"
       },
+      "ChangePasswordRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "current_password": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "maxLength": 1024,
+            "minLength": 12,
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "ChangePasswordRequest",
+        "type": "object"
+      },
       "CodeCoverage": {
         "description": "How much of the service's own code ran while the suite did, read from a report the\nservice wrote (see `coverage/sources.py`).\n\nIt shows that code ran, not that anything checked what it did. When the source failed,\n`error` says why and the counts are zero, with no branches or files (`bounded` makes it so):\nthe run is still recorded.",
         "properties": {
@@ -434,6 +495,23 @@
           "source"
         ],
         "title": "CodeCoverage",
+        "type": "object"
+      },
+      "EmailRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "EmailRequest",
         "type": "object"
       },
       "Exchange": {
@@ -789,6 +867,40 @@
         "title": "LogExcerpt",
         "type": "object"
       },
+      "Me": {
+        "description": "Who the session belongs to, in which workspace, with which role.",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserOut"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceOut"
+          }
+        },
+        "required": [
+          "user",
+          "workspace",
+          "role"
+        ],
+        "title": "Me",
+        "type": "object"
+      },
+      "Message": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "Message",
+        "type": "object"
+      },
       "Outage": {
         "description": "A stretch of a run in which the target did not answer, and the request it began with.\n\nThe trace of a crash: what was being asked when the service went quiet, how far the\nsilence reached, and what the service printed around it.",
         "properties": {
@@ -896,6 +1008,71 @@
           "detail"
         ],
         "title": "Problem",
+        "type": "object"
+      },
+      "RegisterRequest": {
+        "additionalProperties": false,
+        "description": "The first registration of an install.",
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "description": "At least 12 characters.",
+            "maxLength": 1024,
+            "minLength": 12,
+            "title": "Password",
+            "type": "string"
+          },
+          "setup_code": {
+            "description": "The one-time code the server printed to its log.",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Setup Code",
+            "type": "string"
+          },
+          "workspace": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Workspace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password",
+          "workspace",
+          "setup_code"
+        ],
+        "title": "RegisterRequest",
+        "type": "object"
+      },
+      "ResetConfirmRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "maxLength": 1024,
+            "minLength": 12,
+            "title": "Password",
+            "type": "string"
+          },
+          "token": {
+            "description": "The token from the link in the email.",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "ResetConfirmRequest",
         "type": "object"
       },
       "ResultSummary": {
@@ -1088,6 +1265,17 @@
         ],
         "title": "ResultsPage",
         "type": "object"
+      },
+      "Role": {
+        "description": "What a person may do in a workspace. Ordered: each role includes the ones below it.",
+        "enum": [
+          "viewer",
+          "developer",
+          "admin",
+          "owner"
+        ],
+        "title": "Role",
+        "type": "string"
       },
       "RunCanary": {
         "description": "What the dashboard reads of a run's canaries, apart from its results.\n\n`canary` is None when the run has none (it ran with --no-canary, or before the canary).",
@@ -1457,6 +1645,30 @@
         "title": "ServiceSummary",
         "type": "object"
       },
+      "SignInRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "SignInRequest",
+        "type": "object"
+      },
       "SpecCoverage": {
         "description": "What a run exercised of the spec, read from the requests and answers it recorded.\n\nOnly requests to the target count. An item is covered by evidence in the record, never by a\nguess from the test's text.",
         "properties": {
@@ -1766,6 +1978,54 @@
         "title": "TestResult",
         "type": "object"
       },
+      "TokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "description": "The token from the link in the email.",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "TokenRequest",
+        "type": "object"
+      },
+      "UserOut": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "description": "The stable internal id; an email can change, this cannot.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name"
+        ],
+        "title": "UserOut",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1805,6 +2065,24 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WorkspaceOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "WorkspaceOut",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -1812,17 +2090,630 @@
         "description": "The server's `HERMETIC_API_TOKEN`.",
         "scheme": "bearer",
         "type": "http"
+      },
+      "SessionCookie": {
+        "description": "Set by sign-in. Send `X-CSRF-Token` too on state-changing calls.",
+        "in": "cookie",
+        "name": "hermetic_session",
+        "type": "apiKey"
       }
     }
   },
   "info": {
-    "description": "The run history behind the Hermetic dashboard: services, their runs, the results of a run and\nthe curl commands that reproduce its failures. Everything under `/api` is JSON.\n\nReading is open to whoever can reach the server. Sending a run (`POST`) needs the bearer token\nthe server was started with (`HERMETIC_API_TOKEN`); without one, ingest is off. Every response\ncarries `Cache-Control: no-store` and the security headers; a request whose `Host` header is\nnot on the server's allowed list is refused with 421.\n",
+    "description": "The run history behind the Hermetic dashboard: services, their runs, the results of a run and\nthe curl commands that reproduce its failures. Everything under `/api` is JSON.\n\nAccounts. A server on a database history keeps accounts. Until the first one is registered\n(setup mode) reads are open, as on a server with no accounts; after that every read needs a\nsession (a cookie set by `POST /api/auth/sign-in`, with the CSRF token sent back in\n`X-CSRF-Token` on state-changing requests). Each operation's minimum access is its `x-access`\n(`public`, `authenticated`, `shared-token`, or a role).\n\nSending a run (`POST`) needs the bearer token the server was started with\n(`HERMETIC_API_TOKEN`); without one, ingest is off. Every response carries\n`Cache-Control: no-store` and the security headers; a request whose `Host` header is not on the\nserver's allowed list is refused with 421.\n",
     "summary": "Services, runs, results and failure curls recorded by `hermetic run`.",
     "title": "Hermetic run history API",
     "version": "1"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/account/password": {
+      "post": {
+        "description": "Needs the current password. Ends every other session of the person.",
+        "operationId": "changePassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A missing or wrong CSRF token, or a role that is too low."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Change your password",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "authenticated"
+      }
+    },
+    "/api/auth/password-reset": {
+      "post": {
+        "description": "The same reply for every address. The link is valid 1 hour and works once.",
+        "operationId": "requestPasswordReset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          },
+          "503": {
+            "description": "The server cannot send email: the message says how to set it up."
+          }
+        },
+        "summary": "Ask for a password reset link",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/auth/password-reset/confirm": {
+      "post": {
+        "description": "Sets the password and ends every session of the person.",
+        "operationId": "confirmPasswordReset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "this link is not valid, has expired or was already used: ask for a new one"
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Set a new password with a reset link's token",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "description": "Only while the install has no accounts, and only with the one-time setup code the\nserver printed to its log at startup. Sends a verification link (valid 24 hours, one\nuse); opening it creates the workspace with this person as its Owner. Refused (503) when\nthe server cannot send email.",
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Registration is closed, or the setup code is wrong."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          },
+          "503": {
+            "description": "The server cannot send email: the message says how to set it up."
+          }
+        },
+        "summary": "Register the first account (the Owner)",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/auth/resend-verification": {
+      "post": {
+        "description": "The same reply for every address, registered or not. One link a minute per address;\na faster request gets 429 whatever the address.",
+        "operationId": "resendVerification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          },
+          "503": {
+            "description": "The server cannot send email: the message says how to set it up."
+          }
+        },
+        "summary": "Send a new verification link",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/auth/session": {
+      "get": {
+        "description": "The person, the workspace and the role of the session.",
+        "operationId": "getSession",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A missing or wrong CSRF token, or a role that is too low."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say who is signed in",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "authenticated"
+      }
+    },
+    "/api/auth/sign-in": {
+      "post": {
+        "description": "Starts a session: sets the HttpOnly session cookie and a fresh CSRF cookie (send its\nvalue as `X-CSRF-Token` on every state-changing request). The session id is always new.\nFailures are throttled per (account, source IP) with growing delays, five from one\nsource pause that source for 15 minutes, and a per-account delay across all sources\nnever locks the account.",
+        "operationId": "signIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "wrong email or password (the same for both)"
+          },
+          "403": {
+            "description": "The email is not verified yet, or a missing CSRF token."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Throttled: wait for `Retry-After` seconds. The same reply for an address with no account."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Sign in with email and password",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/auth/sign-out": {
+      "post": {
+        "description": "Ends the session the request came with, if any. Always succeeds.",
+        "operationId": "signOut",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Sign out",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/auth/status": {
+      "get": {
+        "description": "What the signed-out page needs: whether this server keeps accounts, whether it is in\nsetup mode (no account yet: reads are open and a banner asks for the Owner), whether\nregistration is open, and whether the server can send email. Also hands out the CSRF\ncookie when the browser has none.",
+        "operationId": "authStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Say whether accounts are on and whether the install needs its first one",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
+    "/api/auth/verify-email": {
+      "post": {
+        "description": "Uses the token from the verification link (single use, valid 24 hours). The first\none creates the workspace and makes the person its Owner. They then sign in.",
+        "operationId": "verifyEmail",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "this link is not valid, has expired or was already used: ask for a new one"
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "summary": "Confirm an email address with the link's token",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "public"
+      }
+    },
     "/api/runs": {
       "get": {
         "description": "Run summaries across all services, newest first, capped at `limit`.",
@@ -1887,10 +2778,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "List the newest runs of every service",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-access": "viewer"
       }
     },
     "/api/services": {
@@ -1931,10 +2828,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "List services with their newest runs",
         "tags": [
           "services"
-        ]
+        ],
+        "x-access": "viewer"
       }
     },
     "/api/services/{service}/runs": {
@@ -2012,10 +2915,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "List a service's runs",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-access": "viewer"
       },
       "post": {
         "description": "Store a run record under `service`. Needs `Authorization: Bearer <token>`. The\nrecord's `service` must equal the address and its `run_id` must be valid. Answers with\nthe run's summary.",
@@ -2115,7 +3024,8 @@
         "summary": "Send a run to the server",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-access": "shared-token"
       }
     },
     "/api/services/{service}/runs/{run_id}": {
@@ -2196,10 +3106,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "Get a whole run",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-access": "viewer"
       }
     },
     "/api/services/{service}/runs/{run_id}/canary": {
@@ -2280,10 +3196,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "Get the service canaries of a run",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-access": "viewer"
       }
     },
     "/api/services/{service}/runs/{run_id}/coverage": {
@@ -2364,10 +3286,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "Get what a run covered",
         "tags": [
           "coverage"
-        ]
+        ],
+        "x-access": "viewer"
       }
     },
     "/api/services/{service}/runs/{run_id}/curls": {
@@ -2474,10 +3402,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "Get the curl commands of a run's failures",
         "tags": [
           "failures"
-        ]
+        ],
+        "x-access": "viewer"
       }
     },
     "/api/services/{service}/runs/{run_id}/results": {
@@ -2638,10 +3572,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "Page through a run's results",
         "tags": [
           "results"
-        ]
+        ],
+        "x-access": "viewer"
       }
     },
     "/api/services/{service}/runs/{run_id}/results/{test_id}": {
@@ -2733,10 +3673,16 @@
             "description": "The history could not be read, or an unexpected error."
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "Get one test's result",
         "tags": [
           "results"
-        ]
+        ],
+        "x-access": "viewer"
       }
     }
   },
@@ -2766,6 +3712,10 @@
     {
       "description": "What a run covered, read without the whole run.",
       "name": "coverage"
+    },
+    {
+      "description": "Registration, sign-in and sessions, password reset and change.",
+      "name": "accounts"
     }
   ]
 }

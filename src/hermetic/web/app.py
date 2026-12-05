@@ -10,7 +10,7 @@ import threading
 import traceback
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, Security
 from fastapi import Path as PathParam
@@ -43,7 +43,14 @@ from hermetic.history import (
     is_valid_run_id,
     summarize,
 )
+from hermetic.history.accounts import AccountError
 from hermetic.net import LOOPBACK_NAMES
+from hermetic.web.auth.models import REQUEST_MODELS
+from hermetic.web.auth.network import SESSION_COOKIE
+from hermetic.web.auth.permissions import DASHBOARD_READ, INGEST, declare
+from hermetic.web.auth.routes import add_account_routes
+from hermetic.web.auth.service import Accounts
+from hermetic.web.body import read_limited
 
 LOOPBACK_HOSTS = tuple(f"[{n}]" if ":" in n else n for n in LOOPBACK_NAMES)  # as in a Host header
 WILDCARD = "*"
@@ -57,10 +64,16 @@ _DESCRIPTION = """\
 The run history behind the Hermetic dashboard: services, their runs, the results of a run and
 the curl commands that reproduce its failures. Everything under `/api` is JSON.
 
-Reading is open to whoever can reach the server. Sending a run (`POST`) needs the bearer token
-the server was started with (`HERMETIC_API_TOKEN`); without one, ingest is off. Every response
-carries `Cache-Control: no-store` and the security headers; a request whose `Host` header is
-not on the server's allowed list is refused with 421.
+Accounts. A server on a database history keeps accounts. Until the first one is registered
+(setup mode) reads are open, as on a server with no accounts; after that every read needs a
+session (a cookie set by `POST /api/auth/sign-in`, with the CSRF token sent back in
+`X-CSRF-Token` on state-changing requests). Each operation's minimum access is its `x-access`
+(`public`, `authenticated`, `shared-token`, or a role).
+
+Sending a run (`POST`) needs the bearer token the server was started with
+(`HERMETIC_API_TOKEN`); without one, ingest is off. Every response carries
+`Cache-Control: no-store` and the security headers; a request whose `Host` header is not on the
+server's allowed list is refused with 421.
 """
 
 _TAGS = [
@@ -69,6 +82,10 @@ _TAGS = [
     {"name": "results", "description": "The results of one run and of one test."},
     {"name": "failures", "description": "Reproduction commands for a run's failed tests."},
     {"name": "coverage", "description": "What a run covered, read without the whole run."},
+    {
+        "name": "accounts",
+        "description": "Registration, sign-in and sessions, password reset and change.",
+    },
 ]
 
 _logger = logging.getLogger("hermetic.web")
@@ -182,29 +199,44 @@ def hostname(host_header: str) -> str:
     return host.partition(":")[0]
 
 
-async def _read_limited(request: Request) -> bytes:
-    """The request body, refused as soon as it is known to exceed the ingest limit."""
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_INGEST_BYTES:
-        raise HTTPException(413, "the run is too large")
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > MAX_INGEST_BYTES:
-            raise HTTPException(413, "the run is too large")
-        chunks.append(chunk)
-    return b"".join(chunks)
+def _document_accounts(app: FastAPI) -> None:
+    """Put the account routes' request bodies and the cookie scheme into the OpenAPI document
+    (their bodies are read by hand, so FastAPI does not know the models)."""
+    original = app.openapi
+    done: list[bool] = []
+
+    def openapi() -> dict[str, Any]:
+        schema = original()
+        if not done:
+            components = schema.setdefault("components", {})
+            schemas = components.setdefault("schemas", {})
+            for model in REQUEST_MODELS:
+                found = model.model_json_schema(ref_template="#/components/schemas/{model}")
+                schemas.update(found.pop("$defs", {}))
+                schemas[model.__name__] = found
+            components.setdefault("securitySchemes", {})["SessionCookie"] = {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": SESSION_COOKIE,
+                "description": "Set by sign-in. Send `X-CSRF-Token` too on state-changing calls.",
+            }
+            done.append(True)
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 def create_app(
     store: RunStore,
     allowed_hosts: Sequence[str] = LOOPBACK_HOSTS,
     ingest_token: str | None = None,
+    accounts: Accounts | None = None,
 ) -> FastAPI:
     """The app over `store`. `allowed_hosts` are the host names it answers to; "*" allows any.
 
     Runs are accepted only with `ingest_token` as a bearer token; without one, ingest is off.
+    With `accounts` the server keeps accounts (see "Accounts" in docs/architecture.md); without
+    them it behaves as it did before they existed and the account routes answer 404.
     """
     # Entries are compared like a `Host` header, by name: "example.test:8080" is "example.test".
     allowed = frozenset(hostname(host) for host in allowed_hosts)
@@ -223,6 +255,9 @@ def create_app(
         redoc_url=None,
         openapi_url="/api/openapi.json",
     )
+    app.state.accounts = accounts
+    add_account_routes(app)
+    _document_accounts(app)
 
     @app.middleware("http")
     async def guard(
@@ -254,6 +289,11 @@ def create_app(
     async def not_found(request: Request, exc: RunNotFoundError) -> JSONResponse:
         return JSONResponse({"detail": "run not found"}, status_code=404)
 
+    @app.exception_handler(AccountError)
+    async def accounts_unreadable(request: Request, exc: AccountError) -> JSONResponse:
+        _logger.warning("account data could not be read (%s)", type(exc).__name__)
+        return JSONResponse({"detail": "the account data could not be read"}, status_code=500)
+
     @app.exception_handler(RunStoreError)
     async def unreadable(request: Request, exc: RunStoreError) -> JSONResponse:
         # The message can quote the stored record (a corrupt file's validation error does), so
@@ -284,6 +324,7 @@ def create_app(
         tags=["runs"],
         summary="List the newest runs of every service",
         operation_id="listRuns",
+        **declare(DASHBOARD_READ),
     )
     def list_runs(
         limit: Annotated[int, Query(ge=1, le=MAX_RUN_LIMIT, description=_LIMIT_DOC)] = (
@@ -298,6 +339,7 @@ def create_app(
         tags=["services"],
         summary="List services with their newest runs",
         operation_id="listServices",
+        **declare(DASHBOARD_READ),
     )
     def list_services() -> list[ServiceSummary]:
         """Every service with its run count, its latest run and its newest runs (`recent`,
@@ -310,6 +352,7 @@ def create_app(
         tags=["runs"],
         summary="List a service's runs",
         operation_id="listServiceRuns",
+        **declare(DASHBOARD_READ),
     )
     def list_service_runs(
         service: Annotated[str, _SERVICE],
@@ -327,24 +370,28 @@ def create_app(
         tags=["runs"],
         summary="Send a run to the server",
         operation_id="ingestRun",
-        dependencies=[Security(_bearer)],  # only documents the scheme: `authorize` enforces it
         responses=_INGEST_ERRORS,
-        openapi_extra={
-            "requestBody": {
-                "required": True,
-                "description": "A run record, as `hermetic run` writes it (at most 10 MiB).",
-                "content": {
-                    "application/json": {"schema": {"$ref": "#/components/schemas/RunRecord"}}
-                },
-            }
-        },
+        **declare(
+            INGEST,
+            # Security(_bearer) only documents the scheme: `authorize` enforces it.
+            dependencies=[Security(_bearer)],
+            extra={
+                "requestBody": {
+                    "required": True,
+                    "description": "A run record, as `hermetic run` writes it (at most 10 MiB).",
+                    "content": {
+                        "application/json": {"schema": {"$ref": "#/components/schemas/RunRecord"}}
+                    },
+                }
+            },
+        ),
     )
     async def ingest_run(service: Annotated[str, _SERVICE], request: Request) -> RunSummary:
         """Store a run record under `service`. Needs `Authorization: Bearer <token>`. The
         record's `service` must equal the address and its `run_id` must be valid. Answers with
         the run's summary."""
         authorize(request)  # before the body is read, so an unauthenticated client costs nothing
-        body = await _read_limited(request)
+        body = await read_limited(request, MAX_INGEST_BYTES, "the run")
         try:
             record = await run_in_threadpool(RunRecord.model_validate_json, body)
         except ValidationError as exc:
@@ -379,6 +426,7 @@ def create_app(
         summary="Get a whole run",
         operation_id="getRun",
         responses=_NO_RUN,
+        **declare(DASHBOARD_READ),
     )
     def get_run(service: Annotated[str, _SERVICE], run_id: Annotated[str, _RUN_ID]) -> RunRecord:
         """The full record: every result with its exchanges and logs, the suite changes and
@@ -392,6 +440,7 @@ def create_app(
         summary="Page through a run's results",
         operation_id="listRunResults",
         responses=_NO_RUN,
+        **declare(DASHBOARD_READ),
     )
     def get_run_results(
         service: Annotated[str, _SERVICE],
@@ -416,6 +465,7 @@ def create_app(
         summary="Get one test's result",
         operation_id="getRunResult",
         responses=_NO_RESULT,
+        **declare(DASHBOARD_READ),
     )
     def get_run_result(
         service: Annotated[str, _SERVICE],
@@ -439,6 +489,7 @@ def create_app(
         summary="Get the curl commands of a run's failures",
         operation_id="getRunCurls",
         responses=_NO_RUN,
+        **declare(DASHBOARD_READ),
     )
     def get_run_curls(
         service: Annotated[str, _SERVICE],
@@ -454,6 +505,7 @@ def create_app(
         summary="Get what a run covered",
         operation_id="getRunCoverage",
         responses=_NO_RUN,
+        **declare(DASHBOARD_READ),
     )
     def get_run_coverage(
         service: Annotated[str, _SERVICE], run_id: Annotated[str, _RUN_ID]
@@ -471,6 +523,7 @@ def create_app(
         summary="Get the service canaries of a run",
         operation_id="getRunCanary",
         responses=_NO_RUN,
+        **declare(DASHBOARD_READ),
     )
     def get_run_canary(
         service: Annotated[str, _SERVICE], run_id: Annotated[str, _RUN_ID]
