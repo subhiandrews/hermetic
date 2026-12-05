@@ -16,7 +16,11 @@ is recorded.
 State is in memory, bounded, and per process: `hermetic serve` runs one. The clock is injected.
 A full table never drops an entry whose pause is still running (that would let a flood of made-up
 addresses clear the pause it is under): it drops the least recently seen entry whose pause is
-over, and when every entry is paused a new key is answered as throttled.
+over. When every entry is paused, a new key is not tracked at all and gets the normal answer
+(no pause of its own, the delays of the other counters still apply): it is never refused for
+want of room, so filling the tables with paused entries cannot lock the Owner out of signing in
+from a new address. The cost is that a key seen then is not counted; filling a table takes ten
+thousand keys each at its own pause, every failure behind an argon2 check.
 """
 
 from __future__ import annotations
@@ -57,22 +61,21 @@ def _evictable(table: OrderedDict[Hashable, _Count], now: float) -> Hashable | N
     return next((key for key, entry in table.items() if entry.until <= now), None)
 
 
-def _room(table: OrderedDict[Hashable, _Count], key: Hashable, now: float, limit: int) -> float:
-    """0 when `key` can be tracked (it is, or there is or can be made room); otherwise the
-    seconds until the first pause in a table full of pauses ends."""
-    if key in table or len(table) < limit or _evictable(table, now) is not None:
-        return 0.0
-    return min(entry.until for entry in table.values()) - now
-
-
 def _touch(table: OrderedDict[Hashable, _Count], key: Hashable, now: float, limit: int) -> _Count:
     """The entry for `key`, made if new (dropping the least recently seen unpaused one when the
-    table is full) and marked most recently seen. `_room` said there is room."""
+    table is full) and marked most recently seen. When the table is full of pauses a new key
+    gets an entry that is not kept."""
     entry = table.get(key)
     if entry is None:
-        if len(table) >= limit:
-            del table[_evictable(table, now)]
-        entry = table[key] = _Count()
+        entry = _Count()
+        if len(table) < limit:
+            table[key] = entry
+        else:
+            victim = _evictable(table, now)
+            if victim is None:
+                return entry
+            del table[victim]
+            table[key] = entry
     table.move_to_end(key)
     return entry
 
@@ -91,13 +94,7 @@ class SignInThrottle:
         pair = (account, source)
         found = (self._sources.get(pair), self._accounts.get(account), self._origins.get(source))
         paused = max((c.until for c in found if c is not None), default=0.0) - now
-        return max(
-            paused,
-            _room(self._sources, pair, now, self._max),
-            _room(self._accounts, account, now, self._max),
-            _room(self._origins, source, now, self._max),
-            0.0,
-        )
+        return max(paused, 0.0)
 
     def attempt(self, account: str, source: str) -> Throttled | None:
         """Count an attempt, call it right after `wait` said 0 and before any `await`. Says which
@@ -155,7 +152,9 @@ class RateLimiter:
     """At most `limit` hits per key in a sliding `window` of seconds; used for the resend, reset
     and registration routes, whose replies are the same for every address. A full table keeps
     the keys that are at their limit and drops the least recently seen of the others; when all
-    are at their limit a new key is told to wait."""
+    are at their limit a new key is told to wait (so a table is only ever filled by many keys
+    each at its limit; callers check the per-source limit first, in a table of its own, which
+    caps the keys one source can add to the others)."""
 
     def __init__(self, clock: Callable[[], float], max_entries: int = MAX_ENTRIES) -> None:
         self._clock = clock

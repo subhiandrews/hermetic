@@ -10,7 +10,7 @@ import pytest
 from starlette.requests import Request
 
 from hermetic.web.auth import LogMailer, MailMessage, SmtpMailer, SmtpSettings
-from hermetic.web.auth.network import client_ip
+from hermetic.web.auth.network import client_ip, throttle_key
 from hermetic.web.auth.passwords import Passwords
 from hermetic.web.auth.throttle import (
     ACCOUNT_FREE,
@@ -125,18 +125,20 @@ def test_the_least_recently_seen_entry_goes_first_and_a_touch_keeps_one() -> Non
     assert ("a", "ipa") in throttle._sources and ("b", "ipb") not in throttle._sources
 
 
-def test_a_table_full_of_pauses_answers_a_new_key_as_throttled() -> None:
+def test_a_table_full_of_pauses_never_refuses_a_new_key_and_does_not_track_it() -> None:
     clock = Time()
     throttle = SignInThrottle(clock, max_entries=2)
     for name in ("a", "b"):
         throttle.attempt(name, "ip" + name)
         throttle.attempt(name, "ip" + name)  # the second failure pauses for a second
-    assert 0 < throttle.wait("new", "ipnew") <= 1
     assert throttle.wait("a", "ipa") > 0
+    assert throttle.wait("new", "ipnew") == 0  # a person signing in from a new address
+    assert throttle.attempt("new", "ipnew") is None
+    assert ("new", "ipnew") not in throttle._sources and len(throttle._sources) == 2
+    assert throttle.wait("a", "ipa") > 0  # and the pauses that were running still are
     clock.now += 2  # the pauses are over: room again
-    assert throttle.wait("new", "ipnew") == 0
     throttle.attempt("new", "ipnew")
-    assert len(throttle._sources) == 2
+    assert ("new", "ipnew") in throttle._sources and len(throttle._sources) == 2
 
 
 def test_one_source_trying_many_addresses_is_delayed_but_never_locked() -> None:
@@ -203,6 +205,26 @@ def test_a_flood_does_not_reset_a_key_that_is_at_its_limit() -> None:
         limiter.hit(f"ghost{i}", 2, 600)  # below their limit: evictable
     assert limiter.hit("owner", 1, 600) == pytest.approx(600)  # still limited
     assert "owner" in limiter._hits and len(limiter._hits) <= 3
+
+
+def test_the_throttle_key_is_the_address_for_ipv4_and_the_64_for_ipv6() -> None:
+    assert throttle_key("203.0.113.9") == "203.0.113.9"
+    assert throttle_key("2001:db8:1:2:aaaa::1") == throttle_key("2001:db8:1:2:bbbb:cccc::2")
+    assert throttle_key("2001:db8:1:2::1") == "2001:db8:1:2::/64"
+    assert throttle_key("2001:db8:1:3::1") != throttle_key("2001:db8:1:2::1")
+    assert throttle_key("::ffff:203.0.113.9") == throttle_key("203.0.113.9") == "203.0.113.9"
+    assert throttle_key("fe80::1%eth0") == "fe80::/64"
+    assert throttle_key("testclient") == "testclient"  # not an address: counted as it is
+    assert throttle_key(None) == "unknown"
+
+
+def test_addresses_in_one_64_share_one_origin_counter() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock)
+    for i in range(ORIGIN_FREE + 1):
+        throttle.attempt(f"user{i}", throttle_key(f"2001:db8:1:2::{i + 1:x}"))
+    assert throttle.wait("fresh", throttle_key("2001:db8:1:2:ffff::9")) > 0
+    assert throttle.wait("fresh", throttle_key("2001:db8:1:3::9")) == 0
 
 
 def test_a_rate_limiter_full_of_limited_keys_tells_a_new_key_to_wait() -> None:

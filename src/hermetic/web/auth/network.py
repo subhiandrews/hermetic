@@ -38,6 +38,24 @@ def client_ip(request: Request, trusted_proxy: bool) -> str | None:
     return request.client.host[:64] if request.client else None
 
 
+def throttle_key(source_ip: str | None) -> str:
+    """The key every throttle counts a source under: the address for IPv4 (an IPv4-mapped IPv6
+    address counts as its IPv4), the /64 network for IPv6, because one host is routinely given a
+    whole /64 and could otherwise draw a fresh source for every request. The full address stays
+    in the audit trail; this is only for counting. Not an address (a proxy's name): as is."""
+    if source_ip is None:
+        return "unknown"
+    try:
+        address = ipaddress.ip_address(source_ip)
+    except ValueError:
+        return source_ip
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.IPv6Network((int(address), 64), strict=False))
+    return str(address)
+
+
 def _scheme(request: Request, trusted_proxy: bool) -> str:
     if trusted_proxy and request.headers.get("x-forwarded-proto", "").lower() == "https":
         return "https"

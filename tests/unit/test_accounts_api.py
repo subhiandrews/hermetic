@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from hermetic.history.accounts import AccountError
 from hermetic.web.auth import Passwords
+from hermetic.web.auth.throttle import RateLimiter, SignInThrottle
 from tests.accounts_support import CHEAP, PASSWORD, SETUP_CODE, Env, MemoryMailer, make_env
 
 OWNER = "owner@example.test"
@@ -150,6 +151,77 @@ def test_one_source_is_limited_across_different_addresses_to_ten_link_requests(
     assert (
         env.post("/api/auth/password-reset", {"email": "one-more@example.test"}).status_code == 429
     )
+
+
+def test_a_flood_of_made_up_addresses_from_one_source_cannot_lock_others_out_of_resend_or_reset(
+    tmp_path: Path,
+) -> None:
+    env = make_env(tmp_path, trusted_proxy=True)
+    env.register_and_verify()
+    accounts = env.accounts
+    accounts.limits = RateLimiter(lambda: env.clock().timestamp(), max_entries=12)
+    accounts.addresses = RateLimiter(lambda: env.clock().timestamp(), max_entries=12)
+    flood = {"x-forwarded-for": "198.51.100.1"}
+    statuses = [
+        env.post("/api/auth/password-reset", {"email": f"ghost{i}@example.test"}, headers=flood)
+        for i in range(40)
+    ]
+    assert [r.status_code for r in statuses] == [202] * 10 + [429] * 30
+    assert len(accounts.addresses._hits) == 10  # the refused ones made no entry
+    elsewhere = {"x-forwarded-for": "198.51.100.2"}
+    reset = env.post("/api/auth/password-reset", {"email": OWNER}, headers=elsewhere)
+    assert reset.status_code == 202
+    resend = env.post("/api/auth/resend-verification", {"email": OWNER}, headers=elsewhere)
+    assert resend.status_code == 202
+    confirm = env.post(
+        "/api/auth/password-reset/confirm",
+        {"token": "made-up", "password": PASSWORD},
+        headers=elsewhere,
+    )
+    assert confirm.status_code == 400  # a bad link, not a 429
+
+
+def test_a_flood_of_sign_in_failures_cannot_make_the_owner_wait_from_a_new_address(
+    tmp_path: Path,
+) -> None:
+    env = make_env(tmp_path, trusted_proxy=True)
+    env.register_and_verify()
+    env.accounts.throttle = SignInThrottle(lambda: env.clock().timestamp(), max_entries=3)
+    for ghost in range(3):  # each (account, source) pair driven to its 15-minute pause
+        for _ in range(5):
+            fail(env, email=f"ghost{ghost}@example.test", ip="198.51.100.1")
+    ok = env.post(
+        "/api/auth/sign-in",
+        {"email": OWNER, "password": PASSWORD},
+        headers={"x-forwarded-for": "198.51.100.2"},
+    )
+    assert ok.status_code == 200
+
+
+def test_addresses_in_one_64_are_one_source_and_the_audit_keeps_the_full_address(
+    tmp_path: Path,
+) -> None:
+    env = make_env(tmp_path, trusted_proxy=True)
+    env.register_and_verify()
+    env.client.get("/api/auth/status")
+    for index in range(5):  # a host rotating through its /64
+        fail(env, ip=f"2001:db8:1:2:{index:x}::1")
+    blocked = fail(env, ip="2001:db8:1:2:ffff::7")
+    assert blocked.status_code == 429
+    other = fail(env, ip="2001:db8:1:3::7")
+    assert other.status_code == 401
+    (event,) = [r for r in env.audit() if r[0] == "auth.sign_in_throttled"]
+    assert event[2] == "2001:db8:1:2:4::1"
+
+
+def test_an_ipv4_mapped_address_is_the_same_source_as_its_ipv4(tmp_path: Path) -> None:
+    env = make_env(tmp_path, trusted_proxy=True)
+    env.register_and_verify()
+    env.client.get("/api/auth/status")
+    for index in range(5):
+        fail(env, ip="203.0.113.9" if index % 2 else "::ffff:203.0.113.9")
+    assert fail(env, ip="::ffff:203.0.113.9").status_code == 429
+    assert fail(env, ip="203.0.113.9").status_code == 429
 
 
 # --- sign in ---

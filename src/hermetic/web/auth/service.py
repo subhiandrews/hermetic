@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from hermetic.history.accounts import AccountStore, AuditEntry, SessionContext, TokenKind
 from hermetic.web.auth.mail import MAIL_HELP, Mailer, MailMessage
+from hermetic.web.auth.network import throttle_key
 from hermetic.web.auth.passwords import Passwords
 from hermetic.web.auth.provider import AuthProvider, LocalPasswordProvider
 from hermetic.web.auth.throttle import RateLimiter, SignInThrottle, Throttled
@@ -77,7 +78,9 @@ class Accounts:
         self.provider = provider or LocalPasswordProvider(store, self.passwords)
         self.clock = clock
         self.throttle = SignInThrottle(lambda: clock().timestamp())
-        self.limits = RateLimiter(lambda: clock().timestamp())
+        # Two tables, so addresses a source makes up cannot crowd out the per-source entries.
+        self.limits = RateLimiter(lambda: clock().timestamp())  # per source
+        self.addresses = RateLimiter(lambda: clock().timestamp())  # per address
         self._workspace = False  # once true it stays true: accounts are never removed
         self._hashing_slots = hashing_slots
         self._hashing_now = 0
@@ -143,10 +146,14 @@ class Accounts:
 
         background.add_task(deliver)
 
-    def _limit(self, key: object, limit: int, window: float) -> None:
-        wait = self.limits.hit(key, limit, window)
+    def _limit(self, key: object, limit: int, window: float, *, table: RateLimiter) -> None:
+        wait = table.hit(key, limit, window)
         if wait > 0:
             raise _slow(wait)
+
+    def _limit_source(self, kind: str, source_ip: str | None, limit: tuple[int, float]) -> None:
+        """Count a request against its source (`throttle_key`: a /64 is one source)."""
+        self._limit((kind, throttle_key(source_ip)), *limit, table=self.limits)
 
     # --- flows ---
 
@@ -161,7 +168,7 @@ class Accounts:
         background: BackgroundTasks,
     ) -> None:
         self.need_mail()
-        self._limit(("register", source_ip), *PER_SOURCE)  # also bounds guesses at the code
+        self._limit_source("register", source_ip, PER_SOURCE)  # also bounds guesses at the code
         if await self.has_workspace():
             raise HTTPException(403, "registration is closed: people join by invitation")
         if not same(self.setup_code, setup_code):
@@ -211,8 +218,10 @@ class Accounts:
         """Send a verification or reset link to a known address that needs one; do nothing,
         and answer identically, for any other."""
         self.need_mail()
-        self._limit((kind, email), 1, RESEND_EVERY)
-        self._limit((kind, source_ip), *PER_SOURCE)
+        # The source first: a refused source adds no address entry, and a source can add at most
+        # PER_SOURCE of them per window, so it cannot fill the address table by itself.
+        self._limit_source(kind, source_ip, PER_SOURCE)
+        self._limit((kind, email), 1, RESEND_EVERY, table=self.addresses)
         user = await run_in_threadpool(self.store.user_by_email, email)
         if user is None:
             return
@@ -236,7 +245,7 @@ class Accounts:
         self._queue(background, email, kind, token)
 
     async def confirm_reset(self, token: str, password: str, source_ip: str | None) -> None:
-        self._limit(("confirm", source_ip), *CONFIRM_PER_SOURCE)
+        self._limit_source("confirm", source_ip, CONFIRM_PER_SOURCE)
         token_hash = hash_token(token)
         # A made-up token costs a lookup, not an argon2 hash.
         if not await run_in_threadpool(
@@ -261,7 +270,7 @@ class Accounts:
     ) -> tuple[str, SessionContext]:
         """Check the credentials and open a new session (the id of any session the request came
         with is ended). Returns the cookie value and who it belongs to."""
-        source = source_ip or "unknown"
+        source = throttle_key(source_ip)
         wait = self.throttle.wait(email, source)
         if wait > 0:
             raise _slow(wait)
@@ -325,7 +334,7 @@ class Accounts:
         """Set a new password and end every other session. A wrong current password is counted
         like a failed sign-in, so a stolen session cannot be used to guess it."""
         account = context.user.email
-        source = source_ip or "unknown"
+        source = throttle_key(source_ip)
         wait = self.throttle.wait(account, source)
         if wait > 0:
             raise _slow(wait)
