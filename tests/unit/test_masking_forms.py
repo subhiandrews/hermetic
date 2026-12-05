@@ -373,15 +373,16 @@ def test_a_record_just_under_the_work_budget_is_masked_within_a_loose_time() -> 
     per_position = masking._work(secrets, 1)
     base = many_keys_record(values, "")
     base_length = sum(map(len, masking._strings(base.model_dump(mode="python"))))
-    room = masking.MAX_WORK // per_position - base_length - 100  # what is left for the text
-    text = "abcd" * (room // 4) + values[1][:50]
+    room = masking.MAX_WORK // per_position - base_length - MAX_SECRET_LENGTH - 100  # for text
+    text = "abcd" * (room // 4) + values[1]  # ends with one whole credential, which must go
     record = many_keys_record(values, text)
     length = sum(map(len, masking._strings(record.model_dump(mode="python"))))
     assert masking.MAX_WORK * 0.9 < masking._work(secrets, length) <= masking.MAX_WORK
     started = time.perf_counter()
     masked = mask_record(record)
     assert time.perf_counter() - started < 20.0
-    assert "#" not in (masked.results[0].message or "")
+    message = masked.results[0].message or ""
+    assert values[1] not in message and "[REDACTED]" in message  # it was masked, not skipped
 
 
 def test_values_with_distinct_first_characters_over_text_of_one_of_them_are_refused() -> None:

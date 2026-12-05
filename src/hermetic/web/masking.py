@@ -91,7 +91,7 @@ MAX_PATTERN_DEPTH = 64  # nested groups of a pattern: far below the recursion li
 # 3.13: 1000 values with different first characters over text of one of them took 4.2 ns per
 # unit (1.35 s at 3.2e8), 10 random tokens over 10 MB of prose 3.6 ns (0.64 s at 1.8e8), 1000
 # values sharing a prefix over 8 MB 1.8 ns, 32 rotations of one block over text of the block 1.1
-# ns. So a record at the limit costs about one second of CPU (0.5 to 1.3 s here; a slower
+# ns. So a record at the limit costs about one second of CPU (0.3 to 1.3 s here; a slower
 # machine or a different mix scales it, and the figure is a bound on the estimate, not a promise
 # of the exact time). `re` holds the GIL for the whole of a scan, so an ingest at the limit can
 # stall the server's event loop for about that long: a stated, accepted bound (the per-token
