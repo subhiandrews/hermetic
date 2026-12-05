@@ -366,3 +366,95 @@ def test_the_migration_leaves_a_database_with_runs_intact(tmp_path: Path) -> Non
     upgrade(location)
     with Session(make_engine(location)) as session:
         assert session.scalars(select(ServiceRow.org_id)).one() is None
+
+
+def test_changing_the_password_voids_reset_links_asked_for_before(store: SqlAccountStore) -> None:
+    register(store)
+    user = verify(store)
+    assert user is not None
+    store.issue_token(
+        user_id=user.id,
+        kind="reset",
+        token_hash="r1",
+        now=NOW,
+        expires_at=NOW + HOUR,
+        source_ip=None,
+    )
+    assert store.reset_token_valid(token_hash="r1", now=NOW)
+    store.change_password(
+        user_id=user.id, password_hash="new", keep_token_hash="none", now=NOW, source_ip=None
+    )
+    assert not store.reset_token_valid(token_hash="r1", now=NOW)
+    assert not store.reset_password(token_hash="r1", password_hash="x", now=NOW, source_ip=None)
+    after = store.user_by_email("a@example.test")
+    assert after is not None and after.password_hash == "new"
+
+
+def test_a_reset_token_is_checked_without_being_used(store: SqlAccountStore) -> None:
+    register(store)
+    user = verify(store)
+    assert user is not None
+    store.issue_token(
+        user_id=user.id,
+        kind="reset",
+        token_hash="r1",
+        now=NOW,
+        expires_at=NOW + HOUR,
+        source_ip=None,
+    )
+    assert store.reset_token_valid(token_hash="r1", now=NOW)
+    assert store.reset_token_valid(token_hash="r1", now=NOW)  # checking does not use it up
+    assert not store.reset_token_valid(token_hash="r1", now=NOW + HOUR)  # expired
+    assert not store.reset_token_valid(token_hash="t1", now=NOW)  # another kind
+    assert not store.reset_token_valid(token_hash="nope", now=NOW)
+    assert store.reset_password(token_hash="r1", password_hash="new", now=NOW, source_ip=None)
+    assert not store.reset_token_valid(token_hash="r1", now=NOW)  # used
+
+
+def test_the_database_allows_one_workspace_whatever_the_code_checked(
+    location: str, store: SqlAccountStore
+) -> None:
+    with Session(make_engine(location)) as session, session.begin():
+        session.add(OrgRow(name="First", created_at=NOW))
+    with pytest.raises(IntegrityError), Session(make_engine(location)) as session, session.begin():
+        session.add(OrgRow(name="Second", created_at=NOW))
+
+
+def test_a_verification_that_lost_the_race_for_the_workspace_joins_nothing(
+    location: str, store: SqlAccountStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two verifications both pass the "no workspace yet" check (as under READ COMMITTED on
+    PostgreSQL); the unique key then refuses the second org, and the second one changes nothing:
+    its user stays unverified and its link unused."""
+    register(store)
+    with Session(make_engine(location)) as session, session.begin():
+        session.add(OrgRow(name="Winner", created_at=NOW))
+    monkeypatch.setattr("hermetic.history.sql_accounts._first_org", lambda session: None)
+    assert verify(store) is None
+    monkeypatch.undo()
+    with Session(make_engine(location)) as session:
+        assert session.scalars(select(OrgRow.name)).all() == ["Winner"]
+        assert session.scalars(select(MembershipRow)).all() == []
+        assert session.scalars(select(UserRow.verified_at)).one() is None
+        action = session.scalars(select(AuditRow.action).where(AuditRow.action == "email.verified"))
+        assert action.all() == []
+    user = store.user_by_email("a@example.test")
+    assert user is not None and user.verified_at is None
+
+
+def test_a_run_store_on_a_database_behind_the_accounts_migration_fails_not_silently(
+    tmp_path: Path,
+) -> None:
+    """Why `hermetic serve` refuses such a database: ingest and reads need migration 0005."""
+    from alembic import command
+
+    from hermetic.history.migrate import _config
+    from hermetic.history.store import RunStoreError
+
+    location = f"sqlite:///{tmp_path / 'old.db'}"
+    command.upgrade(_config(location), "0004")
+    old = SqlRunStore(location)
+    with pytest.raises(RunStoreError):
+        old.save(make_record("early"))
+    with pytest.raises(RunStoreError):
+        old.get("default", "early")

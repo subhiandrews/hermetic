@@ -22,8 +22,12 @@ def upgrade() -> None:
     op.create_table(
         "orgs",
         sa.Column("id", BIG_ID, primary_key=True, autoincrement=True),
+        sa.Column("singleton", sa.Integer, nullable=False, server_default=sa.text("1")),
         sa.Column("name", sa.String(200), nullable=False),
         sa.Column("created_at", sa.DateTime, nullable=False),
+        # One workspace per install for now: the same value in every row makes a second one a
+        # unique violation, so two racing verifications cannot both create one.
+        sa.UniqueConstraint("singleton", name="uq_orgs_singleton"),
     )
     op.create_table(
         "users",

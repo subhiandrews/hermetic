@@ -165,8 +165,12 @@ class PayloadRow(Base):
 
 class OrgRow(Base):
     __tablename__ = "orgs"
+    # One workspace per install (phase 2a), enforced by the database: every row has the same
+    # `singleton`, so a second insert is a unique violation even when two verifications race.
+    __table_args__ = (UniqueConstraint("singleton", name="uq_orgs_singleton"),)
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    singleton: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
     name: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
 

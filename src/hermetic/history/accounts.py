@@ -118,6 +118,11 @@ class AccountStore(Protocol):
         that is unknown, expired, used, or when a workspace already exists."""
         ...
 
+    def reset_token_valid(self, *, token_hash: str, now: datetime) -> bool:
+        """Whether a reset token is unused and not expired, without using it: the caller checks
+        before it does the costly work of hashing a new password."""
+        ...
+
     def reset_password(
         self, *, token_hash: str, password_hash: str, now: datetime, source_ip: str | None
     ) -> bool:
@@ -157,7 +162,8 @@ class AccountStore(Protocol):
         now: datetime,
         source_ip: str | None,
     ) -> None:
-        """Set the password and end every session of the user except `keep_token_hash`."""
+        """Set the password, end every session of the user except `keep_token_hash`, and void the
+        user's unused reset links (a link asked for before the change must not outlive it)."""
         ...
 
     def record(self, entry: AuditEntry, now: datetime) -> None:

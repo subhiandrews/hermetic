@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from hermetic.history.accounts import (
@@ -96,6 +96,23 @@ def _claim(
     row = session.scalars(select(EmailTokenRow).where(EmailTokenRow.token_hash == token_hash)).one()
     assert same_token_hash(row.token_hash, token_hash)
     return row
+
+
+def _void_resets(session: Session, user_id: int, now: datetime) -> None:
+    """Mark every unused reset link of the user used, so none outlives a password change."""
+    session.execute(
+        update(EmailTokenRow)
+        .where(
+            EmailTokenRow.user_id == user_id,
+            EmailTokenRow.kind == "reset",
+            EmailTokenRow.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+
+
+class _WorkspaceTaken(Exception):
+    """Another verification created the one workspace first."""
 
 
 class SqlAccountStore:
@@ -199,6 +216,14 @@ class SqlAccountStore:
     def verify_email(
         self, *, token_hash: str, now: datetime, source_ip: str | None
     ) -> UserRecord | None:
+        try:
+            return self._verify_email(token_hash, now, source_ip)
+        except _WorkspaceTaken:  # lost a race: nothing was written, the link stays unused
+            return None
+
+    def _verify_email(
+        self, token_hash: str, now: datetime, source_ip: str | None
+    ) -> UserRecord | None:
         with _accounts("verify the email"), Session(self._engine) as session, session.begin():
             if _first_org(session) is not None:  # the workspace exists: nobody else may create one
                 return None
@@ -210,7 +235,10 @@ class SqlAccountStore:
             data = cast("dict[str, Any]", row.data or {})
             org = OrgRow(name=str(data.get("workspace") or "Workspace"), created_at=now)
             session.add(org)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError:  # the `orgs.singleton` key: a concurrent verification won
+                raise _WorkspaceTaken from None
             session.add(
                 MembershipRow(user_id=user.id, org_id=org.id, role=Role.owner, created_at=now)
             )
@@ -243,6 +271,18 @@ class SqlAccountStore:
             )
             return _user(user)
 
+    def reset_token_valid(self, *, token_hash: str, now: datetime) -> bool:
+        with _accounts("check the reset link"), Session(self._engine) as session:
+            found = session.scalar(
+                select(EmailTokenRow.id).where(
+                    EmailTokenRow.token_hash == token_hash,
+                    EmailTokenRow.kind == "reset",
+                    EmailTokenRow.used_at.is_(None),
+                    EmailTokenRow.expires_at > now,
+                )
+            )
+            return found is not None
+
     def reset_password(
         self, *, token_hash: str, password_hash: str, now: datetime, source_ip: str | None
     ) -> bool:
@@ -252,15 +292,7 @@ class SqlAccountStore:
                 return False
             session.get_one(UserRow, row.user_id).password_hash = password_hash
             session.execute(delete(SessionRow).where(SessionRow.user_id == row.user_id))
-            session.execute(
-                update(EmailTokenRow)
-                .where(
-                    EmailTokenRow.user_id == row.user_id,
-                    EmailTokenRow.kind == "reset",
-                    EmailTokenRow.used_at.is_(None),
-                )
-                .values(used_at=now)
-            )
+            _void_resets(session, row.user_id, now)
             _audit(
                 session,
                 AuditEntry(
@@ -378,6 +410,7 @@ class SqlAccountStore:
                     SessionRow.user_id == user_id, SessionRow.token_hash != keep_token_hash
                 )
             )
+            _void_resets(session, user_id, now)
             _audit(
                 session,
                 AuditEntry(
