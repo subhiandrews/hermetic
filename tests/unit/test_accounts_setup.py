@@ -353,14 +353,15 @@ def test_empty_account_variables_from_the_compose_file_count_as_unset(
         env={**empty, "HERMETIC_TRUSTED_PROXY": "true"},
     )
     assert calls[1].state.accounts.trusted_proxy is True
-    assert calls[1].state.accounts.proxy_hops == 1  # an empty HERMETIC_PROXY_HOPS is unset
+    assert result.exit_code == 0, result.output
+    assert calls[1].state.accounts.proxy_hops == 1
     result = runner.invoke(
         app,
         ["serve", "--history-dir", database(tmp_path)],
         env={**empty, "HERMETIC_PROXY_HOPS": ""},
     )
     assert result.exit_code == 0, result.output
-    assert calls[2].state.accounts.proxy_hops == 1
+    assert calls[2].state.accounts.proxy_hops == 1  # an empty HERMETIC_PROXY_HOPS is unset
 
 
 def test_proxy_hops_come_from_the_flag_or_the_environment_and_must_be_positive(
@@ -378,6 +379,7 @@ def test_proxy_hops_come_from_the_flag_or_the_environment_and_must_be_positive(
         ["serve", "--history-dir", url, "--trusted-proxy"],
         env={"HERMETIC_PROXY_HOPS": "3"},
     )
+    assert result.exit_code == 0, result.output
     assert calls[1].state.accounts.proxy_hops == 3
     for bad in ("0", "-1", "two"):
         result = runner.invoke(

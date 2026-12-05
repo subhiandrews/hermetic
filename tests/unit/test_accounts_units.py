@@ -419,6 +419,8 @@ def test_the_source_is_the_peer_and_a_forwarded_header_counts_only_when_trusted(
     assert client_ip(request({"x-forwarded-for": "junk"}, ("10.0.0.5", 1)), True) == "10.0.0.5"
     assert client_ip(request({}, ("10.0.0.5", 1)), trusted_proxy=True) == "10.0.0.5"
     assert client_ip(request({}, None), trusted_proxy=False) is None
+    scoped = {"x-forwarded-for": "fe80::1%" + "x" * 500}  # a very long IPv6 scope id
+    assert len(client_ip(request(scoped, None), trusted_proxy=True) or "") == 64
 
 
 def request_lines(lines: list[str], client: tuple[str, int] | None = ("10.0.0.5", 1)) -> Request:

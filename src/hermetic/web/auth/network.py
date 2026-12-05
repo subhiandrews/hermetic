@@ -40,7 +40,7 @@ def client_ip(request: Request, trusted_proxy: bool, proxy_hops: int = 1) -> str
         ]
         if len(entries) >= proxy_hops:
             try:
-                return str(ipaddress.ip_address(entries[-proxy_hops]))
+                return str(ipaddress.ip_address(entries[-proxy_hops]))[:64]
             except ValueError:
                 pass  # not an address: fall back to the peer
     return request.client.host[:64] if request.client else None
