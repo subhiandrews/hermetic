@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Member dialogs</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="hermetic.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="t" data-theme="{{theme}}" style="min-height: 900px; padding: 32px 24px; display: flex; flex-direction: column; gap: 20px">
+<div class="col" style="gap: 4px"><h1>Dialogs</h1><p class="muted">Each opens over the Members page. Escape or Cancel closes it; focus returns to the button that opened it. Nothing is removed, revoked or changed without one of these.</p></div>
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+
+<div class="scrim" style="flex: 1 1 380px; min-width: 0">
+<div class="dlg" role="dialog" aria-labelledby="d1" style="max-width: 440px">
+<div class="col" style="gap: 4px"><h2 id="d1">Invite people</h2><p class="muted">They get an email with a link valid for 7 days.</p></div>
+<div class="field"><label for="i1">Email addresses</label><input id="i1" class="input" type="text" value="jo@acme.example, kim@acme.example"><span class="hint">Separate several with commas.</span></div>
+<div class="field"><label for="i2">Role</label><button id="i2" class="sel" type="button" style="width: 100%; min-height: 44px"><span>Viewer (default)</span><span aria-hidden="true">▾</span></button><span class="hint">Viewer: can see the dashboard. Developer: also records runs. Admin: also invites people and changes roles.</span></div>
+<div class="row" style="justify-content: flex-end"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Send 2 invitations</button></div>
+</div>
+</div>
+
+<div class="scrim" style="flex: 1 1 380px; min-width: 0">
+<div class="dlg" role="alertdialog" aria-labelledby="d2" style="max-width: 440px">
+<div class="col" style="gap: 4px"><h2 id="d2">Change Marco Silva to Viewer?</h2><p class="muted">Marco can still see the dashboard but can no longer record runs. His API tokens stop working for recording.</p></div>
+<div class="alert warn"><span>He keeps this access on his next request. The change is written to the audit log with your name.</span></div>
+<div class="row" style="justify-content: flex-end"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Change to Viewer</button></div>
+</div>
+</div>
+
+<div class="scrim" style="flex: 1 1 380px; min-width: 0">
+<div class="dlg" role="alertdialog" aria-labelledby="d3" style="max-width: 440px">
+<div class="col" style="gap: 4px"><h2 id="d3">Transfer ownership</h2><p class="muted">The new owner can see billing and account information. You become an Admin. Only one person can own the workspace.</p></div>
+<div class="field"><label for="t1">New owner</label><button id="t1" class="sel" type="button" style="width: 100%; min-height: 44px"><span>Priya Nair (Admin)</span><span aria-hidden="true">▾</span></button><span class="hint">Only current Admins can be chosen. Promote someone first if needed.</span></div>
+<div class="field"><label for="t2">Your password</label><input id="t2" class="input" type="password" value="correct horse battery"></div>
+<div class="alert warn"><span>You cannot undo this yourself. Priya would have to transfer it back.</span></div>
+<div class="row" style="justify-content: flex-end"><button class="btn" type="button">Cancel</button><button class="btn danger" type="button">Transfer ownership</button></div>
+</div>
+</div>
+
+<div class="scrim" style="flex: 1 1 380px; min-width: 0">
+<div class="dlg" role="alertdialog" aria-labelledby="d4" style="max-width: 440px">
+<div class="col" style="gap: 4px"><h2 id="d4">That change is not allowed</h2><p class="muted">Priya Nair is the only Admin besides you, and the Owner cannot be changed this way.</p></div>
+<div class="alert bad"><span>A workspace must keep at least one Admin or Owner. Promote another person first, then try again.</span></div>
+<div class="row" style="justify-content: flex-end"><button class="btn primary" type="button">OK</button></div>
+</div>
+</div>
+
+<div class="scrim" style="flex: 1 1 380px; min-width: 0">
+<div class="dlg" role="alertdialog" aria-labelledby="d5" aria-describedby="d5d" style="max-width: 440px">
+<div class="col" style="gap: 4px"><h2 id="d5">Remove Lena Park?</h2><p id="d5d" class="muted">Lena will lose access to Acme Payments immediately.</p></div>
+<ul class="muted" style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px">
+<li>She is signed out everywhere and her API tokens stop working.</li>
+<li>Runs she recorded stay in the history, still shown under her name.</li>
+<li>She can be invited again later; the removal stays in the audit log.</li>
+</ul>
+<div class="field"><label for="r1">Type her email to confirm</label><input id="r1" class="input" type="text" value="" placeholder="lena@acme.example"></div>
+<div class="row" style="justify-content: flex-end"><button class="btn" type="button">Cancel</button><button class="btn danger off" type="button" disabled>Remove Lena Park</button></div>
+<p class="small muted">Cancel has focus when this opens, so Enter cannot remove anyone. The red button stays off until the email matches.</p>
+</div>
+</div>
+
+<div class="scrim" style="flex: 1 1 380px; min-width: 0">
+<div class="dlg" role="alertdialog" aria-labelledby="d6" style="max-width: 440px">
+<div class="col" style="gap: 4px"><h2 id="d6">Revoke the invitation to jo@acme.example?</h2><p class="muted">The link in the email stops working. You can invite them again.</p></div>
+<div class="row" style="justify-content: flex-end"><button class="btn" type="button">Cancel</button><button class="btn danger" type="button">Revoke invitation</button></div>
+<p class="small muted">Lower stakes than removing a person, so no typed confirmation. Revoking an API token on the Account page uses this same dialog.</p>
+</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light","section":"Look"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return { theme: this.props.theme ?? 'light' };
+}
+}
+</script>
+</body>
+</html>

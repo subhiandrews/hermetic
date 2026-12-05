@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Verify email</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="hermetic.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="t" data-theme="{{theme}}" style="min-height: 780px; display: flex; flex-direction: column">
+<div class="top"><span class="brand">
+<svg width="28" height="28" viewBox="0 0 48 48" role="img" aria-label="Hermetic"><polygon points="24,4 41.3,14 41.3,34 24,44 6.7,34 6.7,14" fill="#4f46e5" stroke="#4f46e5" stroke-width="4" stroke-linejoin="round"/><rect x="15.5" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="27.9" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="17.5" y="21.7" width="13" height="4.6" rx="2.3" fill="#fff"/></svg>
+hermetic</span></div>
+<div style="flex: 1 1 0; display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; justify-content: center; padding: 56px 24px">
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 360px">
+<span class="small muted">Link is valid</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 18px">
+<span class="badge ok" style="align-self: flex-start">Email verified</span>
+<div class="col" style="gap: 6px"><h1>You are all set</h1><p class="muted">dana@acme.example is confirmed. Acme Payments is ready, and you are its owner.</p></div>
+<a class="btn primary block" href="Members.dc.html">Continue to the dashboard</a>
+<p class="small muted">Next: invite your team from Members. People you invite start as viewers.</p>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 360px">
+<span class="small muted">Link expired or already used</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 18px">
+<span class="badge bad" style="align-self: flex-start">Link no longer works</span>
+<div class="col" style="gap: 6px"><h1>This link has expired</h1><p class="muted">Verification links last 24 hours and work once. Enter your email and we will send a new one.</p></div>
+<div class="field"><label for="re">Email</label><input id="re" class="input" type="email" value="dana@acme.example"></div>
+<button class="btn primary block" type="button">Send a new link</button>
+<p class="small muted">Already verified? <a class="link" href="SignIn.dc.html">Sign in</a>.</p>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 360px">
+<span class="small muted">New link sent</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 18px">
+<span class="badge pend" style="align-self: flex-start">Waiting for you</span>
+<div class="col" style="gap: 6px"><h1>Check your email</h1><p class="muted">If an account exists for that address, a new link is on its way. The earlier link no longer works.</p></div>
+<div class="alert info"><span>The reply is the same whether or not the address has an account, so nobody can use this page to find out who is registered.</span></div>
+<button class="btn block off" type="button" disabled>Send again in 0:42</button>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light","section":"Look"},"$preview":{"width":1280,"height":780}}'>
+class Component extends DCLogic {
+renderVals() {
+return { theme: this.props.theme ?? 'light' };
+}
+}
+</script>
+</body>
+</html>

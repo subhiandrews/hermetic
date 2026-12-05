@@ -1,0 +1,43 @@
+# Dashboard accounts: design
+
+Status: approved, not built. Requirements are in [prd-dashboard-accounts.md](../prd-dashboard-accounts.md). The v1 screens and their principles are in [dashboard-frontend.md](dashboard-frontend.md); this iteration keeps that look (the tokens in `frontend/src/styles.css`: indigo accent, light and dark, system font, 44 px targets) and adds screens, a logo and a few rules.
+
+The design was made in Claude Design and approved before any build (private artifact: https://claude.ai/artifact/HCrmnoXkpaYC1jAFazTaaW; do not rely on the link). Its source is kept in [dashboard-accounts/](dashboard-accounts/): one `.dc.html` per board, `canvas.json` (board positions) and `hermetic.css` (the shared tokens and parts). Like the v1 sources, these files need the canvas runtime (`support.js`, not committed) to render; the approved screens may change in later phases, and the code will then be authoritative. No screenshots are committed yet.
+
+## Principles added for accounts
+
+1. **Absent, not greyed out.** A control a role can never use is not drawn. A control the role normally has but cannot use now (for example changing the Owner's role) is disabled, with the reason written beside it.
+2. **Nothing destructive happens on one click.** Changing a role, removing a person, revoking an invitation or token, and transferring ownership each open a confirmation. Removing a person needs their email typed; Cancel has focus on open so Enter cannot confirm.
+3. **Status is a word.** Roles and states are badges with text (Owner, Admin, Developer, Viewer; Active, Invited, Expired), never colour alone.
+4. **No hint about who exists.** Sign-in, reset and resend pages give the same answer for every address.
+5. **Reserve, don't build.** The "Continue with SSO" slot on sign-in and the Owner-only Billing entry are drawn now (disabled, "Not available yet") so later work does not move the layout.
+
+## Screens
+
+| Board (source file) | What it shows |
+|---|---|
+| Logo (`Main.dc.html`) | The mark (a hexagon, as a sealed vessel, with a white H) and the lowercase wordmark, on light and dark, at 64, 32 and 16 px (favicon), in one colour and at header size. The hexagon is `#4f46e5` on light and `#6366f1` on dark. |
+| Flows (`Flows.dc.html`) | Register, invite and accept, role change and ownership transfer, sign-in (with SSO later), a Developer recording a run. |
+| Register (`Register.dc.html`) | Email, password and workspace name; the "check your email" state. |
+| Verify email (`Verify.dc.html`) | Link valid, link expired or used, new link sent (with a resend countdown). |
+| Sign in (`SignIn.dc.html`) | Sign in; wrong credentials, unverified and locked states; password reset; the disabled SSO slot. |
+| Accept invitation (`Invite.dc.html`) | Workspace and role shown, email fixed, name and password only; expired, cancelled and already-used states. |
+| Members (`Members.dc.html`) | People with role, status and last activity; an open role menu; pending invitations with Resend and Revoke. |
+| Dialogs (`Dialogs.dc.html`) | Invite, change role, transfer ownership, a refused change, remove a person (typed email), revoke an invitation. |
+| Audit log (`Audit.dc.html`) | Filters by person, action and date; the event table; CSV and JSON export. |
+| Account (`Account.dc.html`) | Profile, password, personal API tokens (shown once), the Owner-only Billing placeholder, transfer ownership. |
+| Roles (`Roles.dc.html`) | The capability matrix, and the header each role sees. |
+
+Navigation: Services for everyone; Members and Audit log for Admins and Owners; the account menu (name, workspace, role badge) opens Account. A Developer sees Services and Account only (to be confirmed, see the PRD).
+
+## Logo
+
+A hexagon holds a white H: the sealed vessel is the "hermetic" idea (a test runs against the service and nothing leaks in or out), and the bar of the H is the seal. It is drawn as inline SVG so one source serves the app header, the favicon and the README. Wordmark: `hermetic`, lowercase, bold, slightly tight tracking, in the text colour.
+
+## Accessibility
+
+Every control is a real `button`, `a` or `input` with a visible `label`; icon-only controls carry an `aria-label`; dialogs use `role="dialog"` or `alertdialog` and return focus to the control that opened them; targets are at least 44 px (36 px for dense table actions); text meets 4.5:1 in both themes.
+
+## Later changes
+
+Improvements to these screens are expected in later phases. When a screen ships, its code in `frontend/src` becomes the reference and this document is updated to say what changed.

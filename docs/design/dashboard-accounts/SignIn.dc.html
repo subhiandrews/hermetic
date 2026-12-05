@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="hermetic.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="t" data-theme="{{theme}}" style="min-height: 780px; display: flex; flex-direction: column">
+<div class="top"><span class="brand">
+<svg width="28" height="28" viewBox="0 0 48 48" role="img" aria-label="Hermetic"><polygon points="24,4 41.3,14 41.3,34 24,44 6.7,34 6.7,14" fill="#4f46e5" stroke="#4f46e5" stroke-width="4" stroke-linejoin="round"/><rect x="15.5" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="27.9" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="17.5" y="21.7" width="13" height="4.6" rx="2.3" fill="#fff"/></svg>
+hermetic</span>
+<span class="right muted">New here? <a class="link" href="Register.dc.html">Create an account</a></span></div>
+<div style="flex: 1 1 0; display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; justify-content: center; padding: 48px 24px">
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 380px">
+<span class="small muted">Sign in</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 18px">
+<div class="col" style="gap: 6px"><h1>Welcome back</h1><p class="muted">Sign in to Hermetic.</p></div>
+<div class="field"><label for="e1">Email</label><input id="e1" class="input" type="email" value="dana@acme.example" autocomplete="username"></div>
+<div class="field"><div class="row"><label for="p1">Password</label><a class="link small right" href="SignIn.dc.html">Forgot password?</a></div><input id="p1" class="input" type="password" value="correct horse battery" autocomplete="current-password"></div>
+<button class="btn primary block" type="button">Sign in</button>
+<div class="sep">or</div>
+<button class="btn block off" type="button" disabled aria-describedby="sso-note">Continue with SSO</button>
+<p id="sso-note" class="hint">Single sign-on (Okta, Microsoft Entra, Google) is coming. This is where it will appear; your admin will turn it on.</p>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 380px">
+<span class="small muted">When it fails</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<h3>Wrong email or password</h3>
+<div class="alert bad"><span>That email and password do not match. Check them and try again.</span></div>
+<p class="hint">Same wording for an unknown email, so the page does not reveal who has an account.</p>
+</div>
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<h3>Email not verified yet</h3>
+<div class="alert warn"><span>Verify your email before signing in. We sent a link to dana@acme.example.</span></div>
+<button class="btn block" type="button">Send a new link</button>
+</div>
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<h3>Too many attempts</h3>
+<div class="alert bad"><span>Sign-in is paused for 15 minutes after 5 failed attempts. Try again at 14:32, or reset your password.</span></div>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 380px">
+<span class="small muted">Reset password</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 18px">
+<div class="col" style="gap: 6px"><h1>Reset your password</h1><p class="muted">Enter your email and we will send a link if an account exists.</p></div>
+<div class="field"><label for="e2">Email</label><input id="e2" class="input" type="email" value="dana@acme.example"></div>
+<button class="btn primary block" type="button">Send reset link</button>
+<div class="alert info"><span>Reset links last 1 hour and work once. Resetting signs you out everywhere.</span></div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light","section":"Look"},"$preview":{"width":1280,"height":780}}'>
+class Component extends DCLogic {
+renderVals() {
+return { theme: this.props.theme ?? 'light' };
+}
+}
+</script>
+</body>
+</html>
