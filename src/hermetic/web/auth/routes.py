@@ -48,8 +48,11 @@ _NO_MAIL: Responses = {
     429: {"description": "Too many requests: wait for `Retry-After` seconds."},
 }
 _NO_ACCOUNTS: Responses = {404: {"description": NO_ACCOUNTS}}
+_ONLY_401: Responses = {
+    401: {"description": "No valid session: sign in."}
+}  # a GET: no CSRF, no role
 _SESSION: Responses = {
-    401: {"description": "No valid session: sign in."},
+    **_ONLY_401,
     403: {"description": "A missing or wrong CSRF token, or a role that is too low."},
 }
 
@@ -246,7 +249,7 @@ def add_account_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Say who is signed in",
         operation_id="getSession",
-        responses=_SESSION | _NO_ACCOUNTS,
+        responses=_ONLY_401 | _NO_ACCOUNTS,  # a GET sends no CSRF token, needs no role
         **declare(AUTHENTICATED),
     )
     async def get_session(context: Signed) -> Me:

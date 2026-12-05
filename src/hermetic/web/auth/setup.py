@@ -23,6 +23,7 @@ from hermetic.web.auth.service import Accounts
 
 SMTP_PASSWORD_ENV = "HERMETIC_SMTP_PASSWORD"
 SECURITY_CHOICES = ("starttls", "ssl", "none")
+DEFAULT_SECURITY = "starttls"  # what `--smtp-security` is when not given
 
 
 class AccountSetupError(Exception):
@@ -76,7 +77,7 @@ def _public_url(url: str | None) -> list[str]:
         parts = urlsplit(url)
     except ValueError:  # such as an unclosed `[` in the host
         raise AccountSetupError("--public-url must be an http:// or https:// address") from None
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.fragment:
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment:
         raise AccountSetupError("--public-url must be an http:// or https:// address")
     if parts.scheme == "http" and parts.hostname not in LOOPBACK_NAMES:
         return [
@@ -146,6 +147,10 @@ def smtp_settings(
 ) -> SmtpSettings | None:
     """The SMTP flags as settings (the password only from the environment, never a flag)."""
     if host is None:
+        # Flags only an SMTP server gives meaning to: ignoring them would start without mail.
+        # This runs before the history is looked at, so a file history is told the same.
+        if sender or username or security != DEFAULT_SECURITY:
+            raise AccountSetupError("--smtp-from, --smtp-user and --smtp-security need --smtp-host")
         return None
     if not sender:
         raise AccountSetupError("--smtp-host needs --smtp-from, the address mail is sent from")

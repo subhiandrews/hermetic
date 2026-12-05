@@ -1672,13 +1672,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A missing or wrong CSRF token, or a role that is too low. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
             /** @description accounts are not configured on this server: they need a database history */
             404: {
                 headers: {

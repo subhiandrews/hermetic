@@ -884,7 +884,7 @@ def test_the_session_is_looked_up_once_per_request_by_the_permission_dependency(
     assert len(seen) == 2
 
 
-def test_a_session_that_ends_before_the_handler_runs_is_401_not_500(env: Env) -> None:
+def test_a_session_gone_by_the_next_request_is_a_clean_401(env: Env) -> None:
     env.register_and_verify()
     env.sign_in()
     real = env.accounts.session

@@ -137,7 +137,13 @@ def test_the_public_url_must_be_http_or_https_and_plain_http_is_warned_about(
     tmp_path: Path,
 ) -> None:
     url = database(tmp_path)
-    bad_urls = ("hermetic.example.test", "ftp://h.example.test", "https://", "https://h/#frag")
+    bad_urls = (
+        "hermetic.example.test",
+        "ftp://h.example.test",
+        "https://",
+        "https://h/#frag",
+        "https://h/?x=1",
+    )
     for bad in (*bad_urls, "http://[::1"):  # the last one makes urlsplit itself raise
         with pytest.raises(AccountSetupError, match="--public-url"):
             plan_accounts(url, AccountOptions(public_url=bad))
@@ -179,6 +185,13 @@ def test_smtp_settings_need_a_sender_and_a_known_security_and_read_the_password_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert smtp_settings(None, None, port=587, username=None, security="starttls") is None
+    for given in (
+        {"sender": "a@b.test", "username": None, "security": "starttls"},
+        {"sender": None, "username": "u", "security": "starttls"},
+        {"sender": None, "username": None, "security": "ssl"},
+    ):
+        with pytest.raises(AccountSetupError, match="need --smtp-host"):
+            smtp_settings(None, port=587, **given)  # type: ignore[arg-type]
     with pytest.raises(AccountSetupError, match="--smtp-from"):
         smtp_settings("m", None, port=587, username=None, security="starttls")
     with pytest.raises(AccountSetupError, match="--smtp-security"):
@@ -286,6 +299,16 @@ def test_serve_refuses_account_flags_that_cannot_work(
     calls = fake_uvicorn(monkeypatch)
     result = runner.invoke(app, ["serve", "--history-dir", database(tmp_path), *flags])
     assert result.exit_code == 2 and result.output.startswith("error:") and calls == []
+
+
+@pytest.mark.parametrize("flags", [["--smtp-from", "a@b.test"], ["--smtp-security", "none"]])
+def test_serve_refuses_smtp_flags_without_a_host_over_a_directory_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flags: list[str]
+) -> None:
+    calls = fake_uvicorn(monkeypatch)
+    for history in (database(tmp_path), str(tmp_path / "files")):
+        result = runner.invoke(app, ["serve", "--history-dir", history, *flags])
+        assert result.exit_code == 2 and "need --smtp-host" in result.output and calls == []
 
 
 def test_serve_refuses_account_flags_over_a_directory(
