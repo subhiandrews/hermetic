@@ -2984,7 +2984,7 @@
     },
     "/api/audit/export": {
       "get": {
-        "description": "Everything that matches the filters, as a file. The export is itself an event\n(`audit.exported`), written first. In the CSV a cell that starts with `=`, `+`, `-`,\n`@`, a tab or a carriage return gets a leading single quote, so a name a person chose\ncannot run as a spreadsheet formula.",
+        "description": "Everything that matches the filters, as a file. The export is itself an event\n(`audit.exported`), written first. In the CSV a cell that starts with `=`, `+`, `-`,\n`@`, a tab or a carriage return gets a leading single quote, so a name a person chose\ncannot run as a spreadsheet formula. A browser request that says (`Sec-Fetch-Site`) it\ncomes from another site or another origin of the same site is refused with 403, and no\nevent is written; same-origin and typed-in requests, and clients that send no such\nheader, are served.",
         "operationId": "exportAudit",
         "parameters": [
           {

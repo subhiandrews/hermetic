@@ -53,7 +53,10 @@ export interface paths {
          * @description Everything that matches the filters, as a file. The export is itself an event
          *     (`audit.exported`), written first. In the CSV a cell that starts with `=`, `+`, `-`,
          *     `@`, a tab or a carriage return gets a leading single quote, so a name a person chose
-         *     cannot run as a spreadsheet formula.
+         *     cannot run as a spreadsheet formula. A browser request that says (`Sec-Fetch-Site`) it
+         *     comes from another site or another origin of the same site is refused with 403, and no
+         *     event is written; same-origin and typed-in requests, and clients that send no such
+         *     header, are served.
          */
         get: operations["exportAudit"];
         put?: never;

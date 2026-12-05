@@ -31,6 +31,10 @@ from hermetic.web.auth.routes import (
 )
 from hermetic.web.auth.service import Accounts
 
+# What `Sec-Fetch-Site` says a request came from that this one refuses: another site, or another
+# origin of the same site (a sibling subdomain is not the dashboard). A request without the
+# header (a script, curl) or that is same-origin or typed by the person (`none`) goes through.
+FOREIGN_ORIGINS = frozenset({"cross-site", "same-site"})
 MAX_PAGE = 200
 DEFAULT_PAGE = 50
 # A spreadsheet reads a cell that starts with one of these as a formula: a name or an address a
@@ -219,7 +223,14 @@ def add_audit_routes(router: FastAPI) -> None:
         """Everything that matches the filters, as a file. The export is itself an event
         (`audit.exported`), written first. In the CSV a cell that starts with `=`, `+`, `-`,
         `@`, a tab or a carriage return gets a leading single quote, so a name a person chose
-        cannot run as a spreadsheet formula."""
+        cannot run as a spreadsheet formula. A browser request that says (`Sec-Fetch-Site`) it
+        comes from another site or another origin of the same site is refused with 403, and no
+        event is written; same-origin and typed-in requests, and clients that send no such
+        header, are served."""
+        # The session cookie is SameSite=Lax, so a link on another site opens this URL with it,
+        # and the export would write its event: a browser says where the request came from.
+        if request.headers.get("sec-fetch-site", "").lower() in FOREIGN_ORIGINS:
+            raise HTTPException(403, "an export can only be started from the dashboard itself")
         accounts = account_state(request)
         wanted = _filter(person, action, since, until)
         source = _source(request, accounts)

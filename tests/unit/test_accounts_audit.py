@@ -234,6 +234,27 @@ def test_the_csv_export_has_the_same_rows_and_is_itself_an_event(env: Env, owner
     assert "audit.exported" in {r["action"] for r in second}
 
 
+@pytest.mark.parametrize(
+    ("site", "status"),
+    [
+        ("cross-site", 403),
+        ("same-site", 403),
+        ("Cross-Site", 403),
+        ("same-origin", 200),
+        ("none", 200),
+        (None, 200),
+    ],
+)
+def test_a_browser_that_says_it_came_from_another_site_cannot_start_an_export(
+    env: Env, owner: Person, site: str | None, status: int
+) -> None:
+    headers = {} if site is None else {"Sec-Fetch-Site": site}
+    reply = owner.client.get("/api/audit/export?format=json", headers=headers)
+    assert reply.status_code == status
+    written = page(owner, "?action=audit.exported")["events"]
+    assert len(written) == (1 if status == 200 else 0)  # a refused export is no event
+
+
 def test_the_json_export_is_the_same_filter_as_an_array(env: Env, owner: Person) -> None:
     owner.call("POST", "/api/tokens", {"name": "one"})
     since = (env.clock() - timedelta(days=1)).isoformat().replace("+", "%2B")
