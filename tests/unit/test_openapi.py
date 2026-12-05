@@ -30,7 +30,7 @@ def test_the_spec_is_valid_openapi_and_documents_every_route() -> None:
     spec = json.loads(_exporter().render())
     validate(spec)
     operations = [op for path in spec["paths"].values() for op in path.values()]
-    assert len(operations) == 20  # 10 for the run history, 10 for accounts
+    assert len(operations) == 29  # 10 for the run history, 10 for accounts, 9 for members and invitations
     for operation in operations:
         assert operation["summary"] and operation["tags"] and operation["operationId"]
         assert operation["x-access"]  # the declared permission (see test_permissions.py)
