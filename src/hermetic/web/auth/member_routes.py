@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import BackgroundTasks, FastAPI, Path, Request, Response
 
@@ -18,6 +18,7 @@ from hermetic.web.auth.models import (
     BIGGEST_ID,
     AcceptInvitationRequest,
     ChangeRoleRequest,
+    GrantableRole,
     InvitationOut,
     InvitationPreviewOut,
     InvitedOut,
@@ -66,6 +67,12 @@ _USER = Path(ge=1, le=BIGGEST_ID, description="The user id (not the email).")
 _INVITATION = Path(ge=1, le=BIGGEST_ID, description="The invitation id.")
 
 
+def _grantable(role: Role) -> GrantableRole:
+    """An invitation never carries Owner (only a transfer grants it), so the stored role is one
+    of the three the response type allows."""
+    return cast(GrantableRole, role.value)
+
+
 def _member(record: MemberRecord) -> MemberOut:
     return MemberOut(
         user_id=record.user_id,
@@ -81,7 +88,7 @@ def _invitation(record: InvitationRecord, now: datetime) -> InvitationOut:
     return InvitationOut(
         id=record.id,
         email=record.email,
-        role=record.role,
+        role=_grantable(record.role),
         status="expired" if record.expires_at <= now else "invited",
         invited_by=record.invited_by,
         created_at=record.created_at,
@@ -257,7 +264,7 @@ def add_member_routes(router: FastAPI) -> None:
         body = await parse_json(request, PreviewInvitationRequest)
         preview = await accounts.preview_invitation(body.token, _source(request, accounts))
         return InvitationPreviewOut(
-            workspace=preview.org_name, email=preview.email, role=preview.role
+            workspace=preview.org_name, email=preview.email, role=_grantable(preview.role)
         )
 
     @router.post(
