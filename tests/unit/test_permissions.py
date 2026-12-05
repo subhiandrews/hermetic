@@ -412,9 +412,7 @@ def test_the_matrix_lists_every_token_and_audit_route(env: Env) -> None:
         for method in route.methods or ()
         if method not in {"HEAD", "OPTIONS"}
     }
-    listed = {
-        (method, path.replace("999999", "{token_id}")) for method, path, _, _ in TOKEN_ROUTES
-    }
+    listed = {(method, path.replace("999999", "{token_id}")) for method, path, _, _ in TOKEN_ROUTES}
     assert declared == listed
 
 

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from hermetic.history import FileRunStore
@@ -526,7 +527,7 @@ def test_creating_a_token_writes_its_event_in_the_same_transaction(
     from hermetic.history import sql_accounts
 
     def broken(*_: object, **__: object) -> None:
-        raise sql_accounts.SQLAlchemyError("audit write failed")
+        raise SQLAlchemyError("audit write failed")
 
     monkeypatch.setattr(sql_accounts, "_audit", broken)
     reply = dev.call("POST", "/api/tokens", {"name": "x"})
