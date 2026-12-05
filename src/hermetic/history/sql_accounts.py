@@ -11,24 +11,30 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from hermetic.history.accounts import (
+    MAX_TOKENS,
     AccountError,
+    ApiTokenRecord,
     AuditEntry,
+    AuditFilter,
+    AuditRecord,
     InvitationPreview,
     InvitationRecord,
     MemberRecord,
     MemberRuleError,
     Role,
     SessionContext,
+    TokenAuth,
     TokenKind,
     UserRecord,
     same_token_hash,
 )
 from hermetic.history.sql_models import (
+    ApiTokenRow,
     AuditRow,
     EmailTokenRow,
     InvitationRow,
@@ -46,6 +52,9 @@ _HINT = "is the database initialised? run `hermetic db upgrade`"
 OWNER_PROTECTED = "the Owner cannot be changed or removed: transfer ownership first"
 GRANT_OWNER = "Owner is granted only by transferring ownership"
 NOT_ADMIN = "only an Admin or the Owner can do this"
+NOT_DEVELOPER = "only a Developer, an Admin or the Owner can do this"
+NOT_OWNER = "only the Owner can do this"
+TOO_MANY_TOKENS = f"a person may hold {MAX_TOKENS} open tokens: revoke one first"
 
 
 @contextmanager
@@ -212,6 +221,53 @@ def _open_invitation(session: Session, org_id: int, invitation_id: int) -> Invit
     if row is None:
         raise MemberRuleError("not_found", "there is no open invitation with that id")
     return row
+
+
+def _token(row: ApiTokenRow, email: str) -> ApiTokenRecord:
+    return ApiTokenRecord(
+        id=row.id,
+        user_id=row.user_id,
+        owner_email=email,
+        name=row.name,
+        prefix=row.prefix,
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+    )
+
+
+def _revoke_tokens_of(
+    session: Session,
+    org_id: int,
+    owner_id: int,
+    actor_user_id: int,
+    now: datetime,
+    source_ip: str | None,
+) -> None:
+    """End a person's open tokens when they are removed: were they invited again later, tokens
+    from before must not wake up with the new membership."""
+    for row in session.scalars(
+        select(ApiTokenRow)
+        .where(
+            ApiTokenRow.org_id == org_id,
+            ApiTokenRow.user_id == owner_id,
+            ApiTokenRow.revoked_at.is_(None),
+        )
+        .order_by(ApiTokenRow.id)
+        .with_for_update()
+    ):
+        row.revoked_at = now
+        _audit(
+            session,
+            AuditEntry(
+                "token.revoked",
+                actor_user_id=actor_user_id,
+                org_id=org_id,
+                target=f"token:{row.id}",
+                detail={"name": row.name, "owner": owner_id, "reason": "owner removed"},
+                source_ip=source_ip,
+            ),
+            now,
+        )
 
 
 class _WorkspaceTaken(Exception):
@@ -881,6 +937,7 @@ class SqlAccountStore:
             # The person, their audit events and the runs they recorded stay; their access goes.
             session.execute(delete(SessionRow).where(SessionRow.user_id == user_id))
             _revoke_issued(session, org_id, user_id, actor_user_id, now, source_ip)
+            _revoke_tokens_of(session, org_id, user_id, actor_user_id, now, source_ip)
             session.delete(target)
             _audit(
                 session,
@@ -938,3 +995,229 @@ class SqlAccountStore:
     def record(self, entry: AuditEntry, now: datetime) -> None:
         with _accounts("write the audit event"), Session(self._engine) as session, session.begin():
             _audit(session, entry, now)
+
+    # --- personal API tokens ---
+
+    def create_token(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        name: str,
+        token_hash: str,
+        prefix: str,
+        now: datetime,
+        source_ip: str | None,
+    ) -> ApiTokenRecord:
+        with _accounts("create the token"), Session(self._engine) as session, session.begin():
+            owner = _lock(session, org_id, {actor_user_id}).get(actor_user_id)
+            if owner is None or not Role(owner.role).at_least(Role.developer):
+                raise MemberRuleError("forbidden", NOT_DEVELOPER)
+            held = session.scalar(
+                select(func.count())
+                .select_from(ApiTokenRow)
+                .where(
+                    ApiTokenRow.org_id == org_id,
+                    ApiTokenRow.user_id == actor_user_id,
+                    ApiTokenRow.revoked_at.is_(None),
+                )
+            )
+            if (held or 0) >= MAX_TOKENS:
+                raise MemberRuleError("limit", TOO_MANY_TOKENS)
+            row = ApiTokenRow(
+                org_id=org_id,
+                user_id=actor_user_id,
+                name=name,
+                token_hash=token_hash,
+                prefix=prefix,
+                created_at=now,
+            )
+            session.add(row)
+            session.flush()
+            _audit(
+                session,
+                AuditEntry(
+                    "token.created",
+                    actor_user_id=actor_user_id,
+                    org_id=org_id,
+                    target=f"token:{row.id}",
+                    detail={"name": name},
+                    source_ip=source_ip,
+                ),
+                now,
+            )
+            return _token(row, session.get_one(UserRow, actor_user_id).email)
+
+    def list_tokens(self, *, org_id: int, user_id: int | None) -> Sequence[ApiTokenRecord]:
+        with _accounts("read the tokens"), Session(self._engine) as session:
+            query = (
+                select(ApiTokenRow, UserRow.email)
+                .join(UserRow, UserRow.id == ApiTokenRow.user_id)
+                .where(ApiTokenRow.org_id == org_id, ApiTokenRow.revoked_at.is_(None))
+                .order_by(ApiTokenRow.id.desc())
+            )
+            if user_id is not None:
+                query = query.where(ApiTokenRow.user_id == user_id)
+            return [_token(row, email) for row, email in session.execute(query)]
+
+    def revoke_token(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        token_id: int,
+        now: datetime,
+        source_ip: str | None,
+    ) -> None:
+        with _accounts("revoke the token"), Session(self._engine) as session, session.begin():
+            actor = _lock(session, org_id, {actor_user_id}).get(actor_user_id)
+            if actor is None or not Role(actor.role).at_least(Role.developer):
+                raise MemberRuleError("forbidden", NOT_DEVELOPER)
+            row = session.scalars(
+                select(ApiTokenRow)
+                .where(
+                    ApiTokenRow.id == token_id,
+                    ApiTokenRow.org_id == org_id,
+                    ApiTokenRow.revoked_at.is_(None),
+                )
+                .with_for_update()
+            ).one_or_none()
+            mine = row is not None and row.user_id == actor_user_id
+            if row is None or not (mine or Role(actor.role).at_least(Role.admin)):
+                # Another person's token is not found to a Developer: they learn nothing of it.
+                raise MemberRuleError("not_found", "there is no open token with that id")
+            row.revoked_at = now
+            _audit(
+                session,
+                AuditEntry(
+                    "token.revoked",
+                    actor_user_id=actor_user_id,
+                    org_id=org_id,
+                    target=f"token:{row.id}",
+                    detail={"name": row.name, "owner": row.user_id},
+                    source_ip=source_ip,
+                ),
+                now,
+            )
+
+    def authenticate_token(self, *, token_hash: str, now: datetime) -> TokenAuth | None:
+        with _accounts("check the token"), Session(self._engine) as session, session.begin():
+            found = session.execute(
+                select(ApiTokenRow, MembershipRow)
+                .join(
+                    MembershipRow,
+                    (MembershipRow.user_id == ApiTokenRow.user_id)
+                    & (MembershipRow.org_id == ApiTokenRow.org_id),
+                )
+                .where(ApiTokenRow.token_hash == token_hash, ApiTokenRow.revoked_at.is_(None))
+            ).first()
+            if found is None:
+                return None
+            token, membership = found
+            assert same_token_hash(token.token_hash, token_hash)
+            role = Role(membership.role)  # what the owner may do now, not when it was made
+            if not role.at_least(Role.developer):
+                return None
+            if token.last_used_at is None or now - token.last_used_at >= TOUCH_EVERY:
+                token.last_used_at = now
+            return TokenAuth(
+                token_id=token.id, user_id=token.user_id, org_id=token.org_id, role=role
+            )
+
+    # --- the legacy shared token ---
+
+    def legacy_token_enabled(self) -> bool:
+        with _accounts("read the legacy token setting"), Session(self._engine) as session:
+            found = session.scalar(select(OrgRow.legacy_token_enabled).order_by(OrgRow.id).limit(1))
+            return True if found is None else bool(found)
+
+    def set_legacy_token(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        enabled: bool,
+        now: datetime,
+        source_ip: str | None,
+    ) -> bool:
+        with (
+            _accounts("change the legacy token"),
+            Session(self._engine) as session,
+            session.begin(),
+        ):
+            actor = _lock(session, org_id, {actor_user_id}).get(actor_user_id)
+            if actor is None or Role(actor.role) is not Role.owner:
+                raise MemberRuleError("forbidden", NOT_OWNER)
+            org = session.get_one(OrgRow, org_id, with_for_update=True)
+            if bool(org.legacy_token_enabled) is not enabled:
+                org.legacy_token_enabled = enabled
+                _audit(
+                    session,
+                    AuditEntry(
+                        "legacy_token.changed",
+                        actor_user_id=actor_user_id,
+                        org_id=org_id,
+                        target=f"org:{org_id}",
+                        detail={"enabled": enabled},
+                        source_ip=source_ip,
+                    ),
+                    now,
+                )
+            return bool(org.legacy_token_enabled)
+
+    # --- the audit trail ---
+
+    def list_audit(
+        self, *, filter: AuditFilter, before_id: int | None, limit: int
+    ) -> Sequence[AuditRecord]:
+        with _accounts("read the audit trail"), Session(self._engine) as session:
+            query = (
+                select(AuditRow, UserRow.name, UserRow.email)
+                .outerjoin(UserRow, UserRow.id == AuditRow.actor_user_id)
+                .order_by(AuditRow.id.desc())
+                .limit(limit)
+            )
+            if filter.person is not None:
+                query = query.where(AuditRow.actor_user_id == filter.person)
+            if filter.action is not None:
+                query = query.where(AuditRow.action == filter.action)
+            if filter.since is not None:
+                query = query.where(AuditRow.created_at >= filter.since)
+            if filter.until is not None:
+                query = query.where(AuditRow.created_at < filter.until)
+            if before_id is not None:
+                query = query.where(AuditRow.id < before_id)
+            return [
+                AuditRecord(
+                    id=row.id,
+                    created_at=row.created_at,
+                    action=row.action,
+                    actor_user_id=row.actor_user_id,
+                    actor_name=name,
+                    actor_email=email,
+                    target=row.target,
+                    detail=cast("dict[str, Any]", row.detail),
+                    source_ip=row.source_ip,
+                )
+                for row, name, email in session.execute(query)
+            ]
+
+    def newest_audit_id(self) -> int:
+        with _accounts("read the audit trail"), Session(self._engine) as session:
+            return session.scalar(select(func.max(AuditRow.id))) or 0
+
+    def purge_audit(self, *, older_than: datetime, now: datetime) -> int:
+        with _accounts("purge the audit trail"), Session(self._engine) as session, session.begin():
+            removed = session.execute(delete(AuditRow).where(AuditRow.created_at < older_than))
+            count: int = removed.rowcount  # type: ignore[attr-defined]
+            if count:
+                _audit(
+                    session,
+                    AuditEntry(
+                        "audit.purged",
+                        org_id=_first_org(session),
+                        detail={"removed": count, "older_than": older_than.isoformat()},
+                    ),
+                    now,
+                )
+            return count

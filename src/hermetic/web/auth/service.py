@@ -9,16 +9,21 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from fastapi import BackgroundTasks, HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from hermetic.history.accounts import (
     AccountStore,
+    ApiTokenRecord,
     AuditEntry,
+    AuditFilter,
+    AuditRecord,
     InvitationPreview,
     InvitationRecord,
     MemberRecord,
@@ -32,7 +37,13 @@ from hermetic.web.auth.network import throttle_key
 from hermetic.web.auth.passwords import Passwords
 from hermetic.web.auth.provider import AuthProvider, LocalPasswordProvider
 from hermetic.web.auth.throttle import RateLimiter, SignInThrottle, Throttled
-from hermetic.web.auth.tokens import hash_token, new_token, same
+from hermetic.web.auth.tokens import (
+    DISPLAY_PREFIX,
+    hash_token,
+    new_api_token,
+    new_token,
+    same,
+)
 
 _logger = logging.getLogger("hermetic.web")
 
@@ -50,6 +61,9 @@ ACCEPT_PER_SOURCE = (10, 600.0)  # invitation previews, and acceptances, per sou
 # Per source per 10 minutes, for each of: register (setup-code tries), resend, reset.
 PER_SOURCE = (10, 600.0)
 CONFIRM_PER_SOURCE = (10, 600.0)  # password-reset confirmations per source per 10 minutes
+TOKEN_CHANGES = (30, 3600.0)  # personal tokens one person creates or revokes per hour
+AUDIT_PAGE = 1000  # events read at a time while an export streams
+DEFAULT_AUDIT_RETENTION_DAYS = 400
 HASHING_SLOTS = 4  # argon2 hashes or checks at once (each holds 64 MiB): more are answered 503
 
 WRONG_CREDENTIALS = "wrong email or password"
@@ -67,7 +81,17 @@ RULE_STATUS = {
     "owner_protected": 403,
     "already_member": 409,
     "not_an_admin": 409,
+    "limit": 409,
 }
+
+
+@dataclass(frozen=True)
+class IngestActor:
+    """Who a run was sent by: a person through a personal token, or the legacy shared token
+    (both None)."""
+
+    user_id: int | None
+    token_id: int | None
 
 
 def utcnow() -> datetime:
@@ -95,8 +119,13 @@ class Accounts:
         passwords: Passwords | None = None,
         hashing_slots: int = HASHING_SLOTS,
         clock: Callable[[], datetime] = utcnow,
+        audit_retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS,
     ) -> None:
         self.store = store
+        self.audit_retention_days = audit_retention_days
+        # Whether the server was started with HERMETIC_API_TOKEN (set by `create_app`); the
+        # Owner's switch is about that token and means nothing without it.
+        self.legacy_configured = False
         self.mailer = mailer
         self.public_url = public_url.rstrip("/") if public_url else None
         self.trusted_proxy = trusted_proxy
@@ -600,3 +629,139 @@ class Accounts:
                 source_ip=source_ip,
             )
         )
+
+    # --- personal API tokens ---
+
+    async def create_token(
+        self, context: SessionContext, name: str, source_ip: str | None
+    ) -> tuple[ApiTokenRecord, str]:
+        """A new token for the person. The secret is returned here and nowhere else: only its
+        hash is kept."""
+        self._limit(("token", context.user.id), *TOKEN_CHANGES, table=self.invites)
+        secret = new_api_token()
+        record = await self._rules(
+            lambda: self.store.create_token(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                name=name,
+                token_hash=hash_token(secret),
+                prefix=secret[:DISPLAY_PREFIX],
+                now=self.clock(),
+                source_ip=source_ip,
+            )
+        )
+        return record, secret
+
+    async def tokens(self, context: SessionContext, everyone: bool) -> Sequence[ApiTokenRecord]:
+        """The person's open tokens; an Admin or the Owner may ask for everyone's."""
+        if everyone and not context.role.at_least(Role.admin):
+            raise HTTPException(403, "only an Admin or the Owner can list everyone's tokens")
+        owner = None if everyone else context.user.id
+        return await run_in_threadpool(
+            lambda: self.store.list_tokens(org_id=context.org_id, user_id=owner)
+        )
+
+    async def revoke_token(
+        self, context: SessionContext, token_id: int, source_ip: str | None
+    ) -> None:
+        self._limit(("token", context.user.id), *TOKEN_CHANGES, table=self.invites)
+        await self._rules(
+            lambda: self.store.revoke_token(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                token_id=token_id,
+                now=self.clock(),
+                source_ip=source_ip,
+            )
+        )
+
+    async def authenticate_ingest(self, presented: str, legacy: str | None) -> IngestActor | None:
+        """Who a bearer value is for the ingest route, or None (the same for an unknown, a
+        revoked and a wrong one). A personal token is looked up by the hash of its value and its
+        owner's role is read now; the shared token is compared in constant time and counts only
+        while the Owner has not turned it off. Every step runs whatever the earlier ones found,
+        so an unknown token costs what a known one does."""
+        found = await run_in_threadpool(
+            lambda: self.store.authenticate_token(
+                token_hash=hash_token(presented), now=self.clock()
+            )
+        )
+        allowed = await run_in_threadpool(self.store.legacy_token_enabled)
+        shared = legacy is not None and same(legacy, presented)
+        if found is not None:
+            return IngestActor(found.user_id, found.token_id)
+        if shared and allowed:
+            return IngestActor(None, None)
+        return None
+
+    async def legacy_token(self) -> bool:
+        """Whether the shared token may record runs (the Owner's switch)."""
+        return await run_in_threadpool(self.store.legacy_token_enabled)
+
+    async def set_legacy_token(
+        self, context: SessionContext, enabled: bool, source_ip: str | None
+    ) -> bool:
+        return await self._rules(
+            lambda: self.store.set_legacy_token(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                enabled=enabled,
+                now=self.clock(),
+                source_ip=source_ip,
+            )
+        )
+
+    # --- the audit trail ---
+
+    async def audit(
+        self, filter: AuditFilter, before_id: int | None, limit: int
+    ) -> Sequence[AuditRecord]:
+        return await run_in_threadpool(
+            lambda: self.store.list_audit(filter=filter, before_id=before_id, limit=limit)
+        )
+
+    async def begin_export(
+        self,
+        context: SessionContext,
+        filter: AuditFilter,
+        file_format: str,
+        source_ip: str | None,
+    ) -> int:
+        """Write the `audit.exported` event, before any row leaves, and say which events the
+        export covers: those up to the newest one that exists now, so the export does not hold
+        its own event and cannot grow while it streams."""
+        newest = await run_in_threadpool(self.store.newest_audit_id)
+        asked = {
+            "person": filter.person,
+            "action": filter.action,
+            "since": filter.since.isoformat() if filter.since else None,
+            "until": filter.until.isoformat() if filter.until else None,
+        }
+        entry = AuditEntry(
+            "audit.exported",
+            actor_user_id=context.user.id,
+            org_id=context.org_id,
+            detail={"format": file_format, **{k: v for k, v in asked.items() if v is not None}},
+            source_ip=source_ip,
+        )
+        await run_in_threadpool(lambda: self.store.record(entry, self.clock()))
+        return newest
+
+    async def export_rows(self, filter: AuditFilter, newest: int) -> AsyncIterator[AuditRecord]:
+        """The events up to id `newest` that match, newest first, a page at a time."""
+        before = newest + 1
+        while True:
+            page = await run_in_threadpool(
+                partial(self.store.list_audit, filter=filter, before_id=before, limit=AUDIT_PAGE)
+            )
+            for record in page:
+                yield record
+            if len(page) < AUDIT_PAGE:
+                return
+            before = page[-1].id
+
+    async def purge_audit(self) -> int:
+        """Remove the events older than the retention (the only thing that ever does)."""
+        now = self.clock()
+        cutoff = now - timedelta(days=self.audit_retention_days)
+        return await run_in_threadpool(lambda: self.store.purge_audit(older_than=cutoff, now=now))

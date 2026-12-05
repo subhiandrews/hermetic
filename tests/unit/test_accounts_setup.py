@@ -67,7 +67,7 @@ def test_a_database_behind_head_is_refused_whatever_flags_are_given(tmp_path: Pa
         AccountOptions(),
         AccountOptions(log_mail_links=True, public_url="http://localhost:8080"),
     ):
-        with pytest.raises(AccountSetupError, match="revision 0004, this version needs 0006") as e:
+        with pytest.raises(AccountSetupError, match="revision 0004, this version needs 0007") as e:
             plan_accounts(url, options)
         assert "run `hermetic db upgrade`" in str(e.value)
 

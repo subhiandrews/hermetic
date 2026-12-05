@@ -410,7 +410,7 @@ def test_a_run_saved_before_spec_coverage_reads_without_it(tmp_path: Path) -> No
                 "0, 'passed', 0, 0, 0, 0, 0, 0, 0, 0, '{}', '[]', '[]', '[]', '[]')"
             )
         )
-    assert upgrade(location) == head_revision() == "0006"
+    assert upgrade(location) == head_revision() == "0007"
     store = SqlRunStore(location)
     assert store.get("default", "old").spec_coverage is None
     (summary,) = store.list()

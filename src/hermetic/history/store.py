@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from hermetic.contract.coverage import RunCoverage
@@ -23,6 +25,7 @@ from hermetic.contract.record import (
 # is reserved for the file store's index, in any case.
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _RESERVED_RUN_ID = "index"
+LEGACY_ACTOR = "legacy shared token"  # how the audit trail names a run sent with that token
 
 
 def is_valid_run_id(run_id: str) -> bool:
@@ -107,4 +110,25 @@ class RunStore(Protocol):
     def canary(self, service: str, run_id: str) -> RunCanary:
         """Return the run's canary report (None inside when it recorded none), or raise
         RunNotFoundError. A store need not load the run's results for this."""
+        ...
+
+
+@dataclass(frozen=True)
+class Attribution:
+    """Who sent a run to the server, for the run's row and its `run.recorded` audit event.
+
+    `user_id` and `token_id` are both None for a run sent with the legacy shared token."""
+
+    user_id: int | None
+    token_id: int | None
+    source_ip: str | None
+    now: datetime
+
+
+class AttributingRunStore(RunStore, Protocol):
+    """A store that records who sent a run, with the audit event, in one transaction. Only the
+    database store does: accounts need it, and a server with accounts always has it."""
+
+    def save_attributed(self, record: RunRecord, attribution: Attribution) -> None:
+        """`save`, and also keep who recorded the run and write its `run.recorded` event."""
         ...

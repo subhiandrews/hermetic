@@ -16,7 +16,14 @@ from hermetic.web.body import MAX_JSON_BYTES, MAX_PROBLEMS
 from tests.accounts_support import Env, make_env
 
 MARK = "SECRETMARK"
-PREFIXES = ("/api/auth", "/api/account", "/api/members", "/api/invitations")
+PREFIXES = (
+    "/api/auth",
+    "/api/account",
+    "/api/members",
+    "/api/invitations",
+    "/api/tokens",
+    "/api/settings",
+)
 
 
 def chunks() -> Iterator[bytes]:
@@ -48,7 +55,8 @@ HOSTILE: dict[str, tuple[dict[str, Any], int]] = {
 
 def body_routes(app: Any) -> list[tuple[str, str]]:
     """The routes of ours that read a JSON body: every non-GET route under /api/auth,
-    /api/account, /api/members and /api/invitations that documents a request body."""
+    /api/account, /api/members, /api/invitations, /api/tokens and /api/settings that documents a
+    request body."""
     found = []
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith(PREFIXES):
@@ -85,6 +93,8 @@ def test_the_walk_finds_every_account_route_with_a_body(env: Env) -> None:
         ("POST", "/api/invitations"),
         ("POST", "/api/invitations/preview"),
         ("POST", "/api/invitations/accept"),
+        ("POST", "/api/tokens"),
+        ("PUT", "/api/settings/legacy-token"),
     ]
 
 
@@ -147,6 +157,8 @@ VALID: dict[str, dict[str, Any]] = {
         "name": "Nia New",
         "password": "correct horse battery",
     },
+    "/api/tokens": {"name": "ci laptop"},
+    "/api/settings/legacy-token": {"enabled": False},
 }
 CONTROLS = ["\x00", "\x07", "\n", "\x1f", "\x7f", "\ud800", "\udfff"]
 
@@ -160,8 +172,8 @@ def test_a_control_character_in_any_field_of_any_route_is_a_422(env: Env, contro
     csrf = {"x-csrf-token": env.client.cookies.get("hermetic_csrf") or ""}
     for method, path in body_routes(env.app):
         for field, value in VALID[path].items():
-            if isinstance(value, int):
-                continue  # a number has no text to put a control character in
+            if isinstance(value, int):  # a number or a flag has no text to put one in
+                continue
             if isinstance(value, list):  # a list of strings: it goes in every item
                 tainted: Any = [f"{v[:2]}{control}{v[2:]}" for v in value]
             else:
@@ -186,6 +198,12 @@ def test_every_string_field_of_every_request_model_refuses_control_characters() 
         model.model_validate(valid)
         for name, field in model.model_fields.items():
             sample = valid[name]
+            if isinstance(sample, bool):  # a strict flag: nothing but true or false
+                assert field.annotation is bool, f"{model.__name__}.{name}"
+                for wrong in ("true", 1, 0, "yes", None):
+                    with pytest.raises(ValidationError):
+                        model.model_validate({**valid, name: wrong})
+                continue
             if isinstance(sample, int):  # a bounded number (an id): no text
                 assert field.annotation is int, f"{model.__name__}.{name}"
                 continue

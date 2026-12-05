@@ -369,11 +369,14 @@ def _redact_form(text: str, found: set[str]) -> str | None:
     return urlencode([(k, REDACTED if _is_sensitive_key(k) else v) for k, v in pairs])
 
 
-def capture_body(raw: bytes, secrets: Secrets | None = None) -> Captured:
+def capture_body(
+    raw: bytes, secrets: Secrets | None = None, limit: int | None = MAX_BODY_CHARS
+) -> Captured:
     """Decode a body for storage.
 
     Secret-looking JSON and form fields are masked, then every maskable value of `secrets`,
-    then the text is cut to a bound. The values masked by field are added to `secrets` (when
+    then the text is cut to `limit` characters (None: not cut, for a body that was cut once
+    already). The values masked by field are added to `secrets` (when
     given) as learned, so later text that quotes a long enough one is masked too. An empty body
     has no text; a body that is not UTF-8 is described, not stored.
     """
@@ -404,8 +407,8 @@ def capture_body(raw: bytes, secrets: Secrets | None = None) -> Captured:
             text = json.dumps(redacted)
         except RecursionError:  # parsed, but too deep for the redaction walk: store nothing
             return Captured(NESTED_BODY, False)
-    if len(text) > MAX_BODY_CHARS:
-        return Captured(text[:MAX_BODY_CHARS] + f"... [truncated, {len(text)} characters]", False)
+    if limit is not None and len(text) > limit:
+        return Captured(text[:limit] + f"... [truncated, {len(text)} characters]", False)
     return Captured(text, True)
 
 

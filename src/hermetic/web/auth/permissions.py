@@ -8,8 +8,8 @@ A route says one of:
 - `DASHBOARD_READ`: the run history's reads, which need a session (any role) once the install
   has accounts, and stay open before the first account exists (setup mode) and on a server with
   no accounts, exactly as before accounts existed;
-- `INGEST`: the legacy shared `HERMETIC_API_TOKEN` (checked by the route; no cookie is read, so
-  CSRF has nothing to protect).
+- `INGEST`: a personal API token or the legacy shared `HERMETIC_API_TOKEN` (checked by the route;
+  no cookie is read, so CSRF has nothing to protect).
 
 `tests/unit/test_permissions.py` fails when a route under /api has none of them. Handlers see
 only a `SessionContext` (user, workspace, role), never how the person signed in, so a new
@@ -45,7 +45,7 @@ class Kind(StrEnum):
     authenticated = "authenticated"
     role = "role"
     read = "read"
-    shared_token = "shared-token"
+    shared_token = "api-token"
 
 
 @dataclass(frozen=True)
