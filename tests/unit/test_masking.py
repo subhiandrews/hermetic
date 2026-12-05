@@ -666,3 +666,11 @@ def test_a_body_is_masked_with_the_pattern_built_once() -> None:
     )
     record = make_record("r", results=[make_result("failed", message=secret, exchanges=[exchange])])
     assert secret not in stored_text(mask_record(record))
+
+
+def test_a_password_in_a_link_nested_in_a_curl_address_is_learned() -> None:
+    password = mark("cookie")
+    curl = f"curl 'http://svc/a?next=http://u:{password}@x'"
+    record = make_record("r", results=[make_result("failed", curl=curl, message=f"saw {password}")])
+    masked = mask_record(record).results[0]
+    assert password not in (masked.curl or "") and password not in (masked.message or "")

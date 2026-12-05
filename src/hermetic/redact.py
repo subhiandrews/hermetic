@@ -297,10 +297,12 @@ def url_secrets(url: str) -> Secrets:
     """The userinfo password (a credential) and the secret-looking query and fragment values
     (learned: a test chooses them, as it does a body's) of a URL."""
     found = Secrets()
+    # Read from the text, not the parse: also a link nested in a query (`?next=http://u:pw@x`),
+    # and an address `urlsplit` rejects.
+    found.credentials.update(m.group(1) for m in USER_PASSWORD.finditer(url))
     try:
         parts = urlsplit(url)
-    except ValueError:  # a malformed URL (`[bad`): read the same parts from the text
-        found.credentials.update(m.group(1) for m in USER_PASSWORD.finditer(url))
+    except ValueError:  # a malformed URL (`[bad`): read the query and fragment from the text
         before, _, fragment = url.partition("#")
         query = before.partition("?")[2]
     else:
