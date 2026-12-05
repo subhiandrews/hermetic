@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from hermetic.history import FileRunStore
+from hermetic.history import FileRunStore, HttpRunStore, RunStoreError
 from hermetic.history.accounts import MAX_TOKENS, MemberRuleError
 from hermetic.history.sql_models import ApiTokenRow, AuditRow, RunRow, UserRow
 from hermetic.history.sql_store import make_engine
@@ -533,3 +533,21 @@ def test_creating_a_token_writes_its_event_in_the_same_transaction(
     reply = dev.call("POST", "/api/tokens", {"name": "x"})
     assert reply.status_code == 500
     assert rows(env, ApiTokenRow) == []
+
+
+def test_the_http_run_store_the_cli_uses_records_with_a_personal_token_and_needs_no_change(
+    env: Env, dev: Person
+) -> None:
+    """`hermetic run --history-dir <url>` saves through HttpRunStore with HERMETIC_API_TOKEN as
+    the bearer: a personal token is one more value for it, and run only ever saves."""
+    made = make_token(dev)
+    client = TestClient(env.app, base_url="http://localhost")
+    store = HttpRunStore("http://localhost", token=made["secret"], client=client)
+    store.save(make_record("from-cli"))
+    assert [s.run_id for s in env.runs.list()] == ["from-cli"]
+    (run,) = rows(env, RunRow)
+    assert run.via_token == made["id"]
+    with pytest.raises(RunStoreError, match="check the token"):
+        HttpRunStore("http://localhost", token="hm_" + "a" * 43, client=client).save(
+            make_record("refused")
+        )

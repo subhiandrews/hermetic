@@ -69,7 +69,31 @@ Change the left side of `-v` to the directory you are importing. Import each dir
 
 ## Connect the CLI to a dashboard
 
-By default `hermetic run` records to `.hermetic/runs/` on the machine that ran it. To record to a dashboard instead, give the dashboard a token and point `run` at it.
+By default `hermetic run` records to `.hermetic/runs/` on the machine that ran it. To record to a dashboard instead, give `run` a token and point it at the dashboard. Once the dashboard has accounts, the token should be a **personal API token** (next section); the shared `HERMETIC_API_TOKEN` below is the older way, still accepted until the Owner turns it off.
+
+### With a personal API token (once the dashboard has accounts)
+
+A Developer, Admin or Owner makes a token for their own use: it can only record runs, it names who recorded each one, and it can be revoked by itself.
+
+1. Signed in, send `POST /api/tokens` with `{"name": "laptop"}` and the CSRF header (the dashboard's screen for this comes in a later release; until then use the API, see `docs/api/openapi.json`). The reply holds a `secret` that starts with `hm_`. **It is shown once**: only a hash is kept, so a lost token is replaced, never read back.
+2. On the machine that runs tests, put it where the CLI looks for the token:
+
+   ```bash
+   export HERMETIC_API_TOKEN=hm_...        # the secret from step 1
+   hermetic run --target http://localhost:8080 --spec openapi.yaml --auth bearer=API_TOKEN \
+     --history-dir https://dashboard.example.com
+   ```
+
+   The server needs no `HERMETIC_API_TOKEN` of its own for this.
+3. `GET /api/tokens` lists your tokens (name, prefix, when made, when last used; never the secret). `DELETE /api/tokens/{id}` revokes one; an Admin or the Owner can list everyone's with `?everyone=true` and revoke anyone's. A revoked token gets `401` and its run is not stored.
+
+Every use checks its owner's role at that moment: a token stops working when its owner is demoted to Viewer or removed from the workspace. A Viewer cannot make, list or revoke tokens.
+
+### Turning off the shared token
+
+The shared `HERMETIC_API_TOKEN` cannot say who recorded a run, so it is deprecated. It keeps working after accounts exist until the Owner turns it off with `PUT /api/settings/legacy-token` and `{"enabled": false}` (Owner only; an Admin can read the state at `GET /api/settings/legacy-token`, which says `deprecated: true`). Switch your CI jobs to personal tokens first. Off, the shared token gets the same `401` as any wrong token; personal tokens are not affected; `{"enabled": true}` turns it back on.
+
+### With the shared token (before accounts, or until it is turned off)
 
 1. On the dashboard host, add a token of 32 or more characters to `docker/.env` and restart:
 
@@ -78,7 +102,7 @@ By default `hermetic run` records to `.hermetic/runs/` on the machine that ran i
    docker compose -f docker/docker-compose.dashboard.yml up -d
    ```
 
-   Without a token the API is read-only.
+   Without a token (and without personal tokens) the API is read-only.
 
 2. On the machine that runs tests, with the same token in its environment:
 
@@ -92,6 +116,8 @@ By default `hermetic run` records to `.hermetic/runs/` on the machine that ran i
 
 `HERMETIC_HISTORY` sets the same thing without a flag. The token is sent only over TLS, or over plain `http` to this machine; put a TLS proxy in front of any dashboard that other machines reach.
 
+Whichever token you use, the server masks credentials in every record it receives before it stores it (headers, URL user info and secret-looking query parameters, secret-looking JSON and form fields, curl commands, log excerpts and the failure text), so one client that leaks a secret does not leak it to everyone who can read the history. A record with more distinct credentials than that can mask is refused with a `422` and not stored.
+
 ## Configuration
 
 Set these in `docker/.env` (or the environment).
@@ -99,7 +125,7 @@ Set these in `docker/.env` (or the environment).
 | Variable | Default | Meaning |
 |---|---|---|
 | `HERMETIC_DB_PASSWORD` | none, required | The database password. Letters and digits only |
-| `HERMETIC_API_TOKEN` | none | Lets `hermetic run --history-dir <url>` record runs; 32 or more characters |
+| `HERMETIC_API_TOKEN` | none | The legacy shared token that lets `hermetic run --history-dir <url>` record runs; 32 or more characters. Deprecated once the dashboard has accounts: use personal API tokens, and turn this off (see "Turning off the shared token"). On the CLI side the same variable holds the personal token |
 | `HERMETIC_BIND` | `127.0.0.1` | The address the page is published on |
 | `HERMETIC_PORT` | `8080` | The port it is published on |
 
@@ -113,6 +139,7 @@ Account settings (all optional, environment variables of the `backend` service; 
 | `HERMETIC_SMTP_HOST`, `HERMETIC_SMTP_PORT` (587), `HERMETIC_SMTP_USER`, `HERMETIC_SMTP_PASSWORD`, `HERMETIC_SMTP_FROM`, `HERMETIC_SMTP_SECURITY` (`starttls`, `ssl` or `none`) | The SMTP server that sends the links in account mail |
 | `HERMETIC_LOG_MAIL_LINKS` | `true` prints mail, links included, to the server log instead of sending it. Development only |
 | `HERMETIC_TRUSTED_PROXY` | `true` (the default in this compose file) because the bundled nginx appends `X-Forwarded-For` |
+| `HERMETIC_AUDIT_RETENTION_DAYS` | Days the audit trail keeps an event, 1 to 36500 (default 400). A job at startup and then daily removes older ones; nothing else deletes an event. See "The audit trail" |
 | `HERMETIC_PROXY_HOPS` | How many proxies append to `X-Forwarded-For`; the client is that many entries from the right (default 1, the bundled nginx alone). **Set `2` when a TLS proxy on the host terminates HTTPS in front of the bundled nginx** (the usual setup, since nginx is published on loopback): nginx then appends the host proxy's address, so with 1 every visitor would share the host proxy's address in the throttle and the audit trail, and anyone could pause the Owner's sign-in. With 2 the client (the entry the host proxy appended) is used. Count only proxies you run; a number too high reads an entry the client wrote. Used only with `HERMETIC_TRUSTED_PROXY` |
 
 A host name other than `localhost` is refused with a `421` until you allow it: add `--allowed-host <name>` to the backend's `command` in the compose file.
@@ -123,7 +150,7 @@ A server on a database (the compose stack) keeps accounts; a server on a directo
 
 1. **Set up mail.** Registration sends a verification link, so the server needs to send email. Set `HERMETIC_PUBLIC_URL` (the address you open the dashboard at) and an SMTP server (`HERMETIC_SMTP_HOST`, `HERMETIC_SMTP_FROM`, and `HERMETIC_SMTP_USER` with `HERMETIC_SMTP_PASSWORD` if it needs a login; port 587 with STARTTLS by default, `HERMETIC_SMTP_SECURITY=ssl` for port 465). Without them registration, resend and password reset are refused with a message saying so. To try it on your own machine, `HERMETIC_LOG_MAIL_LINKS=true` prints the links to the server log instead; anyone who can read that log can use the links, so never leave it on.
 2. **Read the setup code.** At startup the backend prints a one-time setup code to its log (`docker compose -f docker/docker-compose.dashboard.yml logs backend`, look for `setup mode`). It proves you control the server. It is not `HERMETIC_API_TOKEN`, which CI jobs and developers who record runs also hold. A new code is made at every start, and it is only needed while there is no account.
-3. **Register.** `POST /api/auth/register` with your email, a password of 12 or more characters, a workspace name and the setup code (the dashboard's screens for this come in a later release; until then use the API: see `docs/api/openapi.json`). Open the link in the email (valid 24 hours, one use); that creates the workspace with you as its Owner. Then sign in at `POST /api/auth/sign-in`. From then on every read needs a session; the shared `HERMETIC_API_TOKEN` keeps working for `hermetic run --history-dir`.
+3. **Register.** `POST /api/auth/register` with your email, a password of 12 or more characters, a workspace name and the setup code (the dashboard's screens for this come in a later release; until then use the API: see `docs/api/openapi.json`). Open the link in the email (valid 24 hours, one use); that creates the workspace with you as its Owner. Then sign in at `POST /api/auth/sign-in`. From then on every read needs a session; the shared `HERMETIC_API_TOKEN` keeps working for `hermetic run --history-dir` until the Owner turns it off, and people can make personal tokens (see "Connect the CLI to a dashboard").
 
 Sessions end after 12 hours idle and after 7 days in any case. Five wrong passwords from one address pause that address for 15 minutes without affecting anyone on another address (so anyone sharing the Owner's address, such as a shared NAT, can pause the Owner's sign-in from it). Guessing from many addresses at once adds a delay of up to a minute, never a lock, but only to an address that has already failed on that account, counted from its own last attempt so other addresses cannot renew it: the Owner signing in from a new address (or after a restart) is never held by it, so attackers rotating addresses cannot keep the Owner out. Guessing across many fresh addresses is bounded only by the per-address limits, the 12-character password minimum and the cost of each check; that is the accepted residual risk (on the order of a thousand guesses an hour from a routed /48). Put the dashboard behind TLS: cookies are marked Secure and a browser will not send them over plain http except to `localhost`.
 
@@ -137,6 +164,15 @@ Once you are the Owner, you and any Admin can invite people. This needs mail, ex
 - The person opens the link, enters a name and a password (12 or more characters) and is signed in with the invited role; the email comes from the invitation and counts as verified. A link that is expired, revoked, used or made up gets the same answer: ask an admin.
 - `PATCH /api/members/{user_id}` changes a role (it takes effect on the person's next request), `DELETE /api/members/{user_id}` removes a person (signed out everywhere; their history and the runs they recorded stay). The Owner cannot be changed or removed.
 - `POST /api/members/transfer-ownership` (Owner only, with your own password) makes an Admin the Owner and you an Admin.
+
+### The audit trail
+
+An Admin or the Owner (a Viewer or Developer sees nothing) can read what happened: accounts created, sign-ins and locks, invitations, role changes, removals, ownership transfers, token created and revoked, the shared token switched, each run recorded (who, which token, which service and run id; never a body) and each export. There is no screen yet; use the API, signed in:
+
+- `GET /api/audit` lists events, newest first. Filter with `person` (a user id from `GET /api/members`), `action` (such as `run.recorded` or `member.role_changed`), and `since` and `until` (ISO 8601; UTC when no zone is given). Page with `limit` (up to 200) and `before` (the `next_before` of the previous page).
+- `GET /api/audit/export?format=csv` (or `format=json`) downloads everything that matches the same filters. The export is itself written to the trail. In the CSV a cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with a single quote, so a name someone chose cannot run as a spreadsheet formula.
+
+No one can edit or delete an event. Events older than `HERMETIC_AUDIT_RETENTION_DAYS` (default 400) are removed by a job that runs at startup and then daily. An event holds the person's id, the request's source IP and small details; an invitation's event holds the email it went to. The IP and the email are personal data kept for that long, and removing a person does not remove their past events. What is kept, and why, is in [architecture.md](architecture.md) under Accounts.
 
 ## Use your own PostgreSQL
 

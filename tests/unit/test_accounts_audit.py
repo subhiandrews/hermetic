@@ -433,12 +433,16 @@ def test_the_retention_flag_and_variable_set_the_days(
         cli, ["serve", "--history-dir", db(tmp_path), "--audit-retention-days", "30"]
     )
     assert flagged.exit_code == 0 and calls[1].state.accounts.audit_retention_days == 30
+    empty = runner.invoke(  # the compose file passes an unset variable as an empty one
+        cli, ["serve", "--history-dir", db(tmp_path)], env={"HERMETIC_AUDIT_RETENTION_DAYS": ""}
+    )
+    assert empty.exit_code == 0 and calls[2].state.accounts.audit_retention_days == 400
     from_env = runner.invoke(
         cli,
         ["serve", "--history-dir", db(tmp_path)],
         env={"HERMETIC_AUDIT_RETENTION_DAYS": "90"},
     )
-    assert from_env.exit_code == 0 and calls[2].state.accounts.audit_retention_days == 90
+    assert from_env.exit_code == 0 and calls[3].state.accounts.audit_retention_days == 90
 
 
 def test_the_retention_must_be_a_sensible_number_of_days_and_needs_a_database(

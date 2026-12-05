@@ -20,6 +20,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the audit trail
+         * @description Events, newest first, filtered by person, action and date range. Page with
+         *     `next_before`. An event names the person's id, name and email as they are now.
+         */
+        get: operations["listAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export the audit trail as CSV or JSON
+         * @description Everything that matches the filters, as a file. The export is itself an event
+         *     (`audit.exported`), written first. In the CSV a cell that starts with `=`, `+`, `-`,
+         *     `@`, a tab or a carriage return gets a leading single quote, so a name a person chose
+         *     cannot run as a spreadsheet formula.
+         */
+        get: operations["exportAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/password-reset": {
         parameters: {
             query?: never;
@@ -588,6 +632,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/legacy-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Say whether the shared API token still records runs
+         * @description The shared `HERMETIC_API_TOKEN` is deprecated: personal tokens replace it. This says
+         *     whether the server has one and whether the Owner has left it on.
+         */
+        get: operations["getLegacyToken"];
+        /**
+         * Turn the shared API token off or on
+         * @description Owner only. Off, the shared token gets 401 like any wrong one; personal tokens are
+         *     not affected.
+         */
+        put: operations["setLegacyToken"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List personal API tokens
+         * @description The person's open tokens, newest first: name, prefix, when made and last used. Never
+         *     the secret.
+         */
+        get: operations["listTokens"];
+        put?: never;
+        /**
+         * Create a personal API token
+         * @description A named token that can only record runs: set it as `HERMETIC_API_TOKEN` for
+         *     `hermetic run --history-dir <url>`. The reply holds the secret once; only its hash is
+         *     kept. The token stops working when its owner is demoted to Viewer or removed, or when it
+         *     is revoked.
+         */
+        post: operations["createToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a personal API token
+         * @description The person's own token; an Admin or the Owner may revoke anyone's. It stops working
+         *     at once.
+         */
+        delete: operations["revokeToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -606,6 +725,51 @@ export interface components {
              * @description The token from the invitation link.
              */
             token: string;
+        };
+        /** AuditEventOut */
+        AuditEventOut: {
+            /** Action */
+            action: string;
+            /** Actor Email */
+            actor_email: string | null;
+            /** Actor Name */
+            actor_name: string | null;
+            /**
+             * Actor User Id
+             * @description Null for an event no person caused.
+             */
+            actor_user_id: number | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Detail
+             * @description Small facts about the event; never a password, a token or a body.
+             */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: number;
+            /** Source Ip */
+            source_ip: string | null;
+            /** Target */
+            target: string | null;
+        };
+        /** AuditPageOut */
+        AuditPageOut: {
+            /**
+             * Events
+             * @description Newest first.
+             */
+            events: components["schemas"]["AuditEventOut"][];
+            /**
+             * Next Before
+             * @description Pass as `before` for the next, older page; null when there is none.
+             */
+            next_before: number | null;
         };
         /**
          * AuthStatus
@@ -853,6 +1017,14 @@ export interface components {
             /** Tool */
             tool?: string | null;
         };
+        /** CreateTokenRequest */
+        CreateTokenRequest: {
+            /**
+             * Name
+             * @description What the token is for, such as `ci` or `laptop`.
+             */
+            name: string;
+        };
         /** EmailRequest */
         EmailRequest: {
             /** Email */
@@ -1053,6 +1225,41 @@ export interface components {
         InvitedOut: {
             /** Invitations */
             invitations: components["schemas"]["InvitationOut"][];
+        };
+        /**
+         * LegacyTokenOut
+         * @description The shared HERMETIC_API_TOKEN, which personal tokens replace.
+         */
+        LegacyTokenOut: {
+            /**
+             * Accepted
+             * @description Whether a run sent with the shared token is accepted now.
+             */
+            accepted: boolean;
+            /**
+             * Configured
+             * @description Whether the server was started with the shared token.
+             */
+            configured: boolean;
+            /**
+             * Deprecated
+             * @default true
+             * @constant
+             */
+            deprecated?: true;
+            /**
+             * Enabled
+             * @description The Owner's switch. On until the Owner turns it off.
+             */
+            enabled: boolean;
+        };
+        /** LegacyTokenRequest */
+        LegacyTokenRequest: {
+            /**
+             * Enabled
+             * @description Whether the shared HERMETIC_API_TOKEN may still record runs.
+             */
+            enabled: boolean;
         };
         /**
          * LineMark
@@ -1518,6 +1725,72 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
+        /** TokenCreatedOut */
+        TokenCreatedOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            /**
+             * Last Used At
+             * @description Null until it is used; written at most once a minute.
+             */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email: string;
+            /**
+             * Prefix
+             * @description The first characters of the token, to tell tokens apart.
+             */
+            prefix: string;
+            /**
+             * Secret
+             * @description The token itself, for `HERMETIC_API_TOKEN`. Shown this once: only its hash is kept, so a lost one cannot be read back, only replaced.
+             */
+            secret: string;
+            /**
+             * User Id
+             * @description Whose token it is.
+             */
+            user_id: number;
+        };
+        /**
+         * TokenOut
+         * @description A personal API token as a list shows it. The secret is never in a list.
+         */
+        TokenOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            /**
+             * Last Used At
+             * @description Null until it is used; written at most once a minute.
+             */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email: string;
+            /**
+             * Prefix
+             * @description The first characters of the token, to tell tokens apart.
+             */
+            prefix: string;
+            /**
+             * User Id
+             * @description Whose token it is.
+             */
+            user_id: number;
+        };
         /** TokenRequest */
         TokenRequest: {
             /**
@@ -1525,6 +1798,11 @@ export interface components {
              * @description The token from the link in the email.
              */
             token: string;
+        };
+        /** TokensOut */
+        TokensOut: {
+            /** Tokens */
+            tokens: components["schemas"]["TokenOut"][];
         };
         /** TransferOwnershipRequest */
         TransferOwnershipRequest: {
@@ -1641,6 +1919,163 @@ export interface operations {
                 };
             };
             /** @description The body is not valid JSON of the shape this route takes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAudit: {
+        parameters: {
+            query?: {
+                /** @description Only events caused by this user id. */
+                person?: number | null;
+                /** @description Only this action, such as `run.recorded` or `token.created`. */
+                action?: string | null;
+                /** @description Only events at or after this time (UTC if no zone). */
+                since?: string | null;
+                /** @description Only events before this time (UTC if no zone). */
+                until?: string | null;
+                /** @description The `next_before` of the page before. */
+                before?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPageOut"];
+                };
+            };
+            /** @description No valid session: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A role that is too low: only an Admin or the Owner reads the trail. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description accounts are not configured on this server: they need a database history */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description A filter is not valid (an unknown shape, a number or date out of range). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportAudit: {
+        parameters: {
+            query?: {
+                format?: "csv" | "json";
+                /** @description Only events caused by this user id. */
+                person?: number | null;
+                /** @description Only this action, such as `run.recorded` or `token.created`. */
+                action?: string | null;
+                /** @description Only events at or after this time (UTC if no zone). */
+                since?: string | null;
+                /** @description Only events before this time (UTC if no zone). */
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every event that matches, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventOut"][];
+                    "text/csv": string;
+                };
+            };
+            /** @description No valid session: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A role that is too low: only an Admin or the Owner reads the trail. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description accounts are not configured on this server: they need a database history */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description A filter is not valid (an unknown shape, a number or date out of range). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3194,7 +3629,7 @@ export interface operations {
                     "application/json": components["schemas"]["RunSummary"];
                 };
             };
-            /** @description The bearer token is missing or wrong. */
+            /** @description The bearer token is missing, wrong, revoked, or its owner is no longer a Developer or above, or it is the shared token and the Owner turned that off. All answer alike, and the run is not stored. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3203,7 +3638,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Ingest is off: the server has no `HERMETIC_API_TOKEN`. */
+            /** @description Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3231,7 +3666,7 @@ export interface operations {
                     "text/plain": unknown;
                 };
             };
-            /** @description The body is not a valid run record, the run's `service` differs from the address, the `run_id` is not valid, or the record's `schema_version` is newer than the server's (the message names both versions; upgrade the server, or send a record this server's version can read). For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message. */
+            /** @description The body is not a valid run record, the run's `service` differs from the address, the `run_id` is not valid, the record's `schema_version` is newer than the server's (the message names both versions; upgrade the server, or send a record this server's version can read), or it holds more distinct credentials than the server can mask. For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3623,6 +4058,387 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getLegacyToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyTokenOut"];
+                };
+            };
+            /** @description No valid session: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A role that is too low. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description accounts are not configured on this server: they need a database history */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setLegacyToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyTokenOut"];
+                };
+            };
+            /** @description No valid session: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A missing or wrong CSRF token, or a role that is too low. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description accounts are not configured on this server: they need a database history */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is larger than 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description The body is not valid JSON of the shape this route takes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTokens: {
+        parameters: {
+            query?: {
+                /** @description An Admin or the Owner: every person's tokens. */
+                everyone?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokensOut"];
+                };
+            };
+            /** @description No valid session: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A role that is too low (a Viewer; or `everyone` below Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description accounts are not configured on this server: they need a database history */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenCreatedOut"];
+                };
+            };
+            /** @description No valid session: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A missing or wrong CSRF token, or a role that is too low. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description accounts are not configured on this server: they need a database history */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The person already holds as many open tokens as one may (50). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is larger than 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description The body is not valid JSON of the shape this route takes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: wait for `Retry-After` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token id (not the token). */
+                token_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            /** @description No valid session: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A missing or wrong CSRF token, or a role that is too low. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description accounts are not configured on this server: they need a database history; or no open token with that id (also for another person's token, when the caller is a Developer). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too many requests: wait for `Retry-After` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The history could not be read, or an unexpected error. */
             500: {
