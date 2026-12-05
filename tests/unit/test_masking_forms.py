@@ -8,10 +8,13 @@ import time
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
-from hermetic.contract.record import RunRecord
-from hermetic.history import Exchange
+from hermetic.contract.record import LogExcerpt, Outage, RunRecord
+from hermetic.history import Exchange, FileRunStore
 from hermetic.redact import REDACTED
+from hermetic.web import masking
+from hermetic.web.app import create_app
 from hermetic.web.auth.tokens import new_api_token
 from hermetic.web.masking import MAX_SECRETS, Unmaskable, mask_record
 from tests.factories import make_record, make_result
@@ -311,3 +314,141 @@ def test_a_learned_value_is_not_looked_for_where_it_is_ordinary_text() -> None:
     masked = mask_record(make_record("r", results=[result])).results[0]
     assert masked.status == "failed"
     assert masked.message == f"got {REDACTED}, not wrongly"  # a whole word in prose only
+
+
+# --- the short options that take a value, and the options that name an address ---
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl -XPUT http://s/",
+        "curl -sSXPUT http://s/",
+        "curl -oupload.json http://s/",
+        "curl -AAgent/1.0 http://s/",
+        "curl -eREF http://s/",
+        "curl -mFIVE http://s/",
+        "curl -TUPLOAD http://s/",
+        "curl -wDONE http://s/",
+    ],
+)
+def test_an_attached_value_of_an_option_masking_ignores_is_not_read_as_flags(command: str) -> None:
+    assert curl_of(command) == command  # `-XPUT` is a method, not `-U` with the value `T`
+
+
+@pytest.mark.parametrize(
+    "command", [f"curl -sSu a:{SECRET} http://s/", f"curl -uUSER:{SECRET} http://s/"]
+)
+def test_a_credential_option_in_a_cluster_or_attached_is_still_masked(command: str) -> None:
+    masked = curl_of(command)
+    assert SECRET not in masked and "REDACTED" in masked
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"curl --url=https://bob:{SECRET}@h/x",
+        f"curl --url https://bob:{SECRET}@h/x",
+        f"curl --proxy=http://bob:{SECRET}@h:3128 http://s/",
+        f"curl --preproxy=http://bob:{SECRET}@h:3128 http://s/",
+        f"curl -xhttp://bob:{SECRET}@h:3128 http://s/",
+        f"curl -sSxhttp://bob:{SECRET}@h:3128 http://s/",
+        f"curl -x http://bob:{SECRET}@h:3128 http://s/",
+        f"curl --proxy-header 'Authorization: Bearer {SECRET}' http://s/",
+        f"curl --proxy-header='Proxy-Authorization: Basic {SECRET}' http://s/",
+    ],
+)
+def test_user_info_of_an_address_option_and_a_proxy_header_are_masked(command: str) -> None:
+    masked = curl_of(command)
+    assert SECRET not in masked
+    assert "h:3128" in masked or "h/x" in masked or "Authorization" in masked
+    assert curl_of(masked) == masked
+
+
+# --- a credential only a curl body shows ---
+
+BODY_FORMS = [
+    ("-d", json.dumps({"password": SECRET})),
+    ("--data=", json.dumps({"password": SECRET})),
+    ("--data-raw=", f"client_secret={SECRET}"),
+    ("--data-raw ", json.dumps({"api_key": SECRET})),
+    ("-F ", f"password={SECRET}"),
+    ("--form=", f"password={SECRET}"),
+]
+
+
+def curl_only_record(option: str, value: str) -> RunRecord:
+    """The secret is in the curl bodies and nowhere else but the text that quotes it."""
+    quoted = f"the service answered with {SECRET} and nothing else"
+    curl = f"curl {option}'{value}' http://s/"
+    log = LogExcerpt(source="docker:api", text=quoted, error=quoted)
+    early = make_result(
+        "failed",
+        test_id="t::early",
+        message=quoted,
+        warnings=[quoted],
+        logs=[log],
+        cause_detail=quoted,
+        cause_signature=quoted,
+        curl=curl,
+    )
+    later = make_result("failed", test_id="t::later", message=quoted, warnings=[quoted])
+    request = Exchange(
+        method="POST",
+        url="http://s/",
+        request_headers={},
+        request_body=None,
+        status_code=500,
+        response_headers={},
+        response_body=None,
+        duration_ms=1.0,
+    )
+    outage = Outage(
+        test_id="t::early",
+        operation_id=None,
+        request=request,
+        curl=curl,
+        unanswered=1,
+        failed=1,
+        failed_tests=["t::early"],
+        started_at=None,
+        answered_again_at=None,
+        logs=[log],
+    )
+    # The later result comes before and after the early one, so order cannot matter.
+    return make_record(
+        "r", results=[later, early, later.model_copy(update={"test_id": "t::l2"})], outages=[outage]
+    )
+
+
+@pytest.mark.parametrize(("option", "value"), BODY_FORMS)
+def test_a_credential_only_a_curl_body_shows_is_masked_everywhere_in_the_record(
+    option: str, value: str
+) -> None:
+    masked = mask_record(curl_only_record(option, value))
+    assert SECRET not in masked.model_dump_json()
+    assert mask_record(masked) == masked
+
+
+@pytest.mark.parametrize(("option", "value"), BODY_FORMS[:1])
+def test_a_record_whose_curl_secret_is_not_learned_up_front_is_refused_not_stored(
+    option: str, value: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    monkeypatch.setattr(masking, "_curl_values", lambda _curl: iter(()))
+    record = curl_only_record(option, value)
+    with pytest.raises(Unmaskable):
+        mask_record(record)
+    store = FileRunStore(tmp_path)
+    client = TestClient(create_app(store, ingest_token="t" * 20), base_url="http://localhost")
+    reply = client.post(
+        "/api/services/default/runs",
+        content=record.model_dump_json(),
+        headers={"authorization": "Bearer " + "t" * 20},
+    )
+    assert reply.status_code == 422 and SECRET not in reply.text
+    assert store.list() == []
+
+
+def test_a_curl_that_cannot_be_read_teaches_nothing_and_is_replaced() -> None:
+    record = make_record("r", results=[make_result("failed", curl="curl -d 'unclosed")])
+    assert mask_record(record).results[0].curl == masking.CURL_OMITTED

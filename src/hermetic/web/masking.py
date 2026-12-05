@@ -97,9 +97,11 @@ _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")  # what an environment v
 _CREDENTIAL = "credential"
 _HEADER = "header"
 _BODY = "body"
+_ADDRESS = "address"  # a URL, which may carry user info
 _LONG_OPTIONS = {
     **dict.fromkeys(("--user", "--proxy-user", "--cookie", "--oauth2-bearer"), _CREDENTIAL),
-    **dict.fromkeys(("--header",), _HEADER),
+    **dict.fromkeys(("--header", "--proxy-header"), _HEADER),
+    **dict.fromkeys(("--url", "--proxy", "--preproxy"), _ADDRESS),
     **dict.fromkeys(
         (
             "--data",
@@ -115,7 +117,10 @@ _LONG_OPTIONS = {
     ),
 }
 _SHORT_OPTIONS = {"u": _CREDENTIAL, "U": _CREDENTIAL, "b": _CREDENTIAL, "H": _HEADER}
-_SHORT_OPTIONS |= {"d": _BODY, "F": _BODY}
+_SHORT_OPTIONS |= {"d": _BODY, "F": _BODY, "x": _ADDRESS}
+# The other short options of curl that take a value. In a cluster the first of them ends the
+# scan: what follows is its value (`-XPUT`, `-oFILE`), not more flags.
+_OTHER_VALUE_OPTIONS = frozenset("AcCDeEKmoPQrtTwXyYz")
 
 
 def _option(word: str) -> tuple[str, str, str | None] | None:
@@ -129,9 +134,31 @@ def _option(word: str) -> tuple[str, str, str | None] | None:
         for i, letter in enumerate(word[1:], start=2):
             if letter in _SHORT_OPTIONS:  # the first one takes the rest of the word
                 return _SHORT_OPTIONS[letter], word[:i], word[i:] or None
-            if not letter.isalnum():
+            if letter in _OTHER_VALUE_OPTIONS or not letter.isalnum():
                 return None
     return None
+
+
+def _curl_values(curl: str) -> Iterator[tuple[str, str]]:
+    """The kind and value of each option of a curl command that takes one (nothing when the
+    command cannot be read)."""
+    try:
+        words = shlex.split(curl)
+    except ValueError:
+        return
+    waiting: str | None = None
+    for word in words:
+        if waiting is not None:
+            yield waiting, word
+            waiting = None
+            continue
+        option = _option(word)
+        if option is None:
+            continue
+        if option[2] is None:
+            waiting = option[0]
+        else:
+            yield option[0], option[2]
 
 
 class Unmaskable(Exception):
@@ -149,6 +176,13 @@ def _learn(record: RunRecord) -> Secrets:
     """Every credential the record shows itself: values of credential headers and cookies,
     passwords in URLs, and the values of secret-looking fields of bodies."""
     secrets = url_secrets(record.target)
+    # The bodies of a curl command are masked as a body is, which learns their secret fields'
+    # values: learn them first, so the patterns built from `secrets` hold every one.
+    curls = [r.curl for r in record.results] + [o.curl for o in record.outages]
+    for curl in curls:
+        for kind, value in _curl_values(curl) if curl else ():
+            if kind == _BODY:
+                capture_body(value.encode("utf-8", "surrogatepass"), secrets, limit=None)
     for exchange in _exchanges(record):
         secrets.update(secret_values(exchange.request_headers))
         secrets.update(secret_values(exchange.response_headers))
@@ -167,6 +201,7 @@ def _learn(record: RunRecord) -> Secrets:
 class _Masker:
     def __init__(self, secrets: Secrets) -> None:
         self.secrets = secrets
+        self._known_secrets = secrets.everything()
         # Built once for the record: sorting the secrets and a pass over a string for each
         # of up to MAX_SECRETS of them, for every string of a record, is what this saves.
         maskable = secrets.maskable()
@@ -245,6 +280,10 @@ class _Masker:
         # Not cut again: a body the CLI cut already ends in its note, and cutting twice would
         # make a second pass change what the first left.
         masked = capture_body(text.encode("utf-8", "surrogatepass"), self.secrets, limit=None)
+        # The patterns were built from what `_learn` found: a value learned now (what masking
+        # already masked stands for nothing) would be missing from the text masked before it.
+        if any("REDACTED" not in v for v in self.secrets.everything() - self._known_secrets):
+            raise Unmaskable("a credential was found while masking, after the text before it")
         return self.plain(masked.text or "")
 
     # --- the parts of a record ---
@@ -310,6 +349,8 @@ class _Masker:
         """The value of a curl option, whether it was a word of its own or attached."""
         if kind == _CREDENTIAL:
             return REDACTED
+        if kind == _ADDRESS:
+            return self._word(word)
         if kind == _BODY:
             return self.body(word) or ""
         name, colon, value = word.partition(":")  # a header
@@ -461,14 +502,21 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(item)
 
 
-def _check(record: RunRecord, secrets: Secrets, masker: _Masker) -> None:
-    """Refuse a masked record that still holds an issued token or a credential it showed.
+def _check(record: RunRecord, masker: _Masker) -> None:
+    """Refuse a masked record that still holds an issued token or a credential it showed
+    (every one the masking knew in the end: what it already masked stands for nothing).
 
     The backstop for a field nobody thought of. A credential shorter than a learned value may
     be is not looked for (it would be found in the words around it). A test id is read from its
     parametrize part on: the name before it is the suite's own source text, as `mask_test_id`
     leaves it."""
-    found = secrets_pattern({v for v in secrets.everything() if len(v) >= MIN_LEARNED_LENGTH})
+    found = secrets_pattern(
+        {
+            v
+            for v in masker.secrets.everything()
+            if len(v) >= MIN_LEARNED_LENGTH and "REDACTED" not in v
+        }
+    )
     ids = set(masker.ids())
     for text in _strings(record.model_dump(mode="python")):
         if text in ids:
@@ -481,7 +529,6 @@ def mask_record(record: RunRecord) -> RunRecord:
     """The record with credentials masked, or `Unmaskable`. Statuses and ids are as they were."""
     try:
         secrets = _learn(record)
-        shown = secrets.copy()  # masking a body learns more (what it already masked): not these
         masker = _Masker(secrets)
         masked = record.model_copy(
             update={
@@ -512,7 +559,7 @@ def mask_record(record: RunRecord) -> RunRecord:
                 else masker.code(record.code_coverage),
             }
         )
-        _check(masked, shown, masker)
+        _check(masked, masker)
         return masked
     except Unmaskable:
         raise
