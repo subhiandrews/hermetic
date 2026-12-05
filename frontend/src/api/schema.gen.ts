@@ -1286,7 +1286,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A missing or wrong CSRF token, or a role that is too low. */
+            /** @description The current password is wrong, or a CSRF failure. */
             403: {
                 headers: {
                     [name: string]: unknown;

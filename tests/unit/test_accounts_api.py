@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from hermetic.history.accounts import AccountError
-from tests.accounts_support import PASSWORD, SETUP_CODE, Env, MemoryMailer, make_env
+from hermetic.web.auth import Passwords
+from tests.accounts_support import CHEAP, PASSWORD, SETUP_CODE, Env, MemoryMailer, make_env
 
 OWNER = "owner@example.test"
 REGISTER = {"email": OWNER, "password": PASSWORD, "workspace": "Acme", "setup_code": SETUP_CODE}
@@ -49,7 +54,7 @@ def test_the_first_registration_needs_the_setup_code_and_creates_the_owner_on_ve
     assert ok.status_code == 202
     (mail,) = env.mailer.sent
     assert mail.to == OWNER
-    assert mail.body.count("https://hermetic.example.test/verify-email#token=") == 1
+    assert mail.body.count("http://localhost/verify-email#token=") == 1
     # Not signed in until the link is opened, and no workspace yet.
     assert env.sign_in().status_code == 403
     assert env.client.get("/api/auth/status").json()["setup"] is True
@@ -135,7 +140,7 @@ def test_resend_does_nothing_for_an_account_that_is_already_verified(env: Env) -
     assert len(env.mailer.sent) == sent
 
 
-def test_the_same_address_cannot_be_flooded_from_many_sources_or_one_source_with_many(
+def test_one_source_is_limited_across_different_addresses_to_ten_link_requests(
     env: Env,
 ) -> None:
     env.client.get("/api/auth/status")
@@ -185,20 +190,33 @@ def test_sign_in_sets_http_only_same_site_cookies_and_rotates_the_session_id(env
 
 
 @pytest.mark.parametrize(
-    ("base_url", "headers", "trusted", "secure"),
+    ("public_url", "base_url", "headers", "trusted", "secure"),
     [
-        ("https://hermetic.example.test", {}, False, True),
-        ("http://hermetic.example.test", {}, False, True),
-        ("http://localhost", {}, False, False),
-        ("http://[::1]:8000", {}, False, False),
-        ("http://localhost", {"x-forwarded-proto": "https"}, True, True),
-        ("http://localhost", {"x-forwarded-proto": "https"}, False, False),
+        # No public URL: judged from the request, Secure except over plain http to this machine.
+        (None, "https://hermetic.example.test", {}, False, True),
+        (None, "http://hermetic.example.test", {}, False, True),
+        (None, "http://localhost", {}, False, False),
+        (None, "http://[::1]:8000", {}, False, False),
+        (None, "http://localhost", {"x-forwarded-proto": "https"}, True, True),
+        (None, "http://localhost", {"x-forwarded-proto": "https"}, False, False),
+        # An https public URL makes them always Secure: a TLS proxy in front of the server that
+        # rewrites Host to loopback and sends no forwarded headers cannot downgrade them.
+        ("https://hermetic.example.test", "http://localhost", {}, False, True),
+        ("https://hermetic.example.test", "http://127.0.0.1:8000", {}, True, True),
+        # An http public URL says the deployment is plain http: a browser would refuse Secure.
+        ("http://localhost:8080", "http://localhost", {}, False, False),
+        ("http://hermetic.example.test", "http://hermetic.example.test", {}, False, False),
     ],
 )
-def test_cookies_are_secure_except_over_plain_http_to_this_machine(
-    tmp_path: Path, base_url: str, headers: dict[str, str], trusted: bool, secure: bool
+def test_cookies_are_secure_by_the_public_url_and_else_by_the_request(
+    tmp_path: Path,
+    public_url: str | None,
+    base_url: str,
+    headers: dict[str, str],
+    trusted: bool,
+    secure: bool,
 ) -> None:
-    env = make_env(tmp_path, base_url=base_url, trusted_proxy=trusted)
+    env = make_env(tmp_path, base_url=base_url, trusted_proxy=trusted, public_url=public_url)
     reply = env.client.get("/api/auth/status", headers=headers)
     assert ("Secure" in reply.headers["set-cookie"]) is secure
 
@@ -623,3 +641,221 @@ def test_the_default_clock_is_the_current_time_in_utc() -> None:
     from hermetic.web.auth.service import utcnow
 
     assert abs((utcnow() - datetime.now(UTC)).total_seconds()) < 5
+
+
+# --- argon2 work that anyone can ask for, and guesses that arrive together ---
+
+
+class CountingPasswords(Passwords):
+    """Counts the argon2 work asked of it and holds each check for a moment, so requests that
+    arrive together overlap."""
+
+    def __init__(self, hold: float = 0.0) -> None:
+        super().__init__(CHEAP._hasher)
+        self.hold = hold
+        self.hashes = 0
+        self.verifies = 0
+        self._lock = threading.Lock()
+
+    def hash(self, password: str) -> str:
+        with self._lock:
+            self.hashes += 1
+        return super().hash(password)
+
+    def verify(self, stored: str | None, password: str) -> bool:
+        with self._lock:
+            self.verifies += 1
+        time.sleep(self.hold)
+        return super().verify(stored, password)
+
+
+async def together(env: Env, path: str, bodies: list[dict[str, Any]]) -> list[httpx.Response]:
+    """POST all the bodies at the same moment, as one browser session's cookies would."""
+    cookies = dict(env.client.cookies.items())
+    cookies["hermetic_csrf"] = "csrf-for-the-test"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=env.app),
+        base_url="http://localhost",
+        cookies=cookies,
+        headers={"x-csrf-token": "csrf-for-the-test"},
+    ) as client:
+        return list(await asyncio.gather(*(client.post(path, json=body) for body in bodies)))
+
+
+def test_concurrent_wrong_passwords_cannot_all_be_checked_before_the_first_is_counted(
+    tmp_path: Path,
+) -> None:
+    passwords = CountingPasswords(hold=0.2)
+    env = make_env(tmp_path, passwords=passwords, hashing_slots=50)
+    env.register_and_verify()
+    passwords.verifies = 0
+    bodies = [{"email": OWNER, "password": f"wrong guess {i}"} for i in range(20)]
+    replies = asyncio.run(together(env, "/api/auth/sign-in", bodies))
+    statuses = sorted(r.status_code for r in replies)
+    assert statuses.count(401) == passwords.verifies <= 5  # at most five guesses were checked
+    assert set(statuses) <= {401, 429} and statuses.count(429) >= 15
+    assert all(r.headers["retry-after"].isdigit() for r in replies if r.status_code == 429)
+
+
+def test_concurrent_wrong_current_passwords_are_limited_the_same_way(tmp_path: Path) -> None:
+    passwords = CountingPasswords(hold=0.2)
+    env = make_env(tmp_path, passwords=passwords, hashing_slots=50)
+    env.register_and_verify()
+    env.sign_in()
+    passwords.verifies = 0
+    bodies = [
+        {"current_password": f"wrong guess {i}", "new_password": "an entirely new password"}
+        for i in range(20)
+    ]
+    replies = asyncio.run(together(env, "/api/account/password", bodies))
+    statuses = sorted(r.status_code for r in replies)
+    assert statuses.count(403) == passwords.verifies <= 5
+    assert set(statuses) <= {403, 429} and statuses.count(429) >= 15
+
+
+def test_one_source_cannot_guess_at_many_addresses_without_being_slowed(tmp_path: Path) -> None:
+    env = make_env(tmp_path)
+    env.client.get("/api/auth/status")
+    statuses = [
+        env.post("/api/auth/sign-in", {"email": f"user{i}@example.test", "password": "x" * 12})
+        for i in range(34)
+    ]
+    codes = [r.status_code for r in statuses]
+    assert codes[:30] == [401] * 30  # the first thirty are free
+    assert codes[30] == 401 and 429 in codes[31:]  # then each address from here is delayed
+    assert [r for r in env.audit() if r[3] == {"limit": "origin"}]
+
+
+def test_when_every_argon2_place_is_taken_a_sign_in_gets_503_and_is_not_counted(
+    tmp_path: Path,
+) -> None:
+    passwords = CountingPasswords(hold=0.3)
+    env = make_env(tmp_path, passwords=passwords, hashing_slots=1)
+    env.register_and_verify()
+    passwords.verifies = 0
+    bodies = [{"email": f"u{i}@example.test", "password": "x" * 12} for i in range(4)]
+    replies = asyncio.run(together(env, "/api/auth/sign-in", bodies))
+    codes = sorted(r.status_code for r in replies)
+    assert codes == [401, 503, 503, 503] and passwords.verifies == 1
+    busy = next(r for r in replies if r.status_code == 503)
+    assert busy.headers["retry-after"] == "1" and "busy" in busy.json()["detail"]
+    (origin,) = env.accounts.throttle._origins.values()
+    assert origin.failures == 1  # only the one that ran was counted
+    assert env.accounts._hashing_now == 0  # and the place is free again
+    assert env.sign_in().status_code == 200
+
+
+def test_a_made_up_reset_token_costs_no_argon2_hash_and_is_limited_per_source(
+    tmp_path: Path,
+) -> None:
+    passwords = CountingPasswords()
+    env = make_env(tmp_path, passwords=passwords)
+    env.register_and_verify()
+    passwords.hashes = 0
+    body = {"token": "made-up", "password": "a perfectly good password"}
+    codes = [env.post("/api/auth/password-reset/confirm", body).status_code for _ in range(10)]
+    assert codes == [400] * 10 and passwords.hashes == 0
+    limited = env.post("/api/auth/password-reset/confirm", body)
+    assert limited.status_code == 429 and limited.headers["retry-after"].isdigit()
+    assert passwords.hashes == 0
+    env.clock.advance(minutes=11)
+    assert env.post("/api/auth/password-reset/confirm", body).status_code == 400
+
+
+def test_a_real_reset_token_hashes_once_and_a_busy_server_leaves_it_unused(tmp_path: Path) -> None:
+    passwords = CountingPasswords()
+    env = make_env(tmp_path, passwords=passwords)
+    env.register_and_verify()
+    env.post("/api/auth/password-reset", {"email": OWNER})
+    token = env.mailer.token()
+    body = {"token": token, "password": "a perfectly good password"}
+    env.accounts._hashing_slots = 0
+    busy = env.post("/api/auth/password-reset/confirm", body)
+    assert busy.status_code == 503 and busy.headers["retry-after"] == "1"
+    env.accounts._hashing_slots = 4
+    passwords.hashes = 0
+    assert env.post("/api/auth/password-reset/confirm", body).status_code == 200
+    assert passwords.hashes == 1
+
+
+def test_registration_is_refused_busy_too_when_every_place_is_taken(tmp_path: Path) -> None:
+    env = make_env(tmp_path, hashing_slots=0)
+    env.client.get("/api/auth/status")
+    reply = env.post("/api/auth/register", REGISTER)
+    assert reply.status_code == 503 and "busy" in reply.json()["detail"]
+    assert env.mailer.sent == []
+
+
+def test_a_right_password_for_an_unverified_account_is_not_counted_as_a_failure(
+    env: Env,
+) -> None:
+    env.client.get("/api/auth/status")
+    env.post("/api/auth/register", REGISTER)
+    assert [env.sign_in().status_code for _ in range(8)] == [403] * 8  # never throttled
+
+
+def test_the_session_is_looked_up_once_per_request_by_the_permission_dependency(env: Env) -> None:
+    env.register_and_verify()
+    env.sign_in()
+    seen: list[str | None] = []
+    real = env.accounts.session
+
+    async def counting(cookie: str | None) -> Any:
+        seen.append(cookie)
+        return await real(cookie)
+
+    env.accounts.session = counting  # type: ignore[method-assign]
+    assert env.client.get("/api/auth/session").status_code == 200
+    assert len(seen) == 1
+    body = {"current_password": PASSWORD, "new_password": "an entirely new password"}
+    assert env.post("/api/account/password", body).status_code == 200
+    assert len(seen) == 2
+
+
+def test_a_session_that_ends_before_the_handler_runs_is_401_not_500(env: Env) -> None:
+    env.register_and_verify()
+    env.sign_in()
+    real = env.accounts.session
+    state = {"calls": 0}
+
+    async def vanishing(cookie: str | None) -> Any:
+        state["calls"] += 1
+        return await real(cookie) if state["calls"] == 1 else None  # gone by the next request
+
+    env.accounts.session = vanishing  # type: ignore[method-assign]
+    assert env.client.get("/api/auth/session").status_code == 200
+    body = {"current_password": PASSWORD, "new_password": "an entirely new password"}
+    assert env.post("/api/account/password", body).status_code == 401  # a clean 401, no 500
+
+
+def test_changing_the_password_voids_a_reset_link_asked_for_earlier(env: Env) -> None:
+    env.register_and_verify()
+    env.post("/api/auth/password-reset", {"email": OWNER})
+    link = env.mailer.token()
+    env.sign_in()
+    new = "an entirely new password"
+    assert (
+        env.post(
+            "/api/account/password", {"current_password": PASSWORD, "new_password": new}
+        ).status_code
+        == 200
+    )
+    stale = env.post("/api/auth/password-reset/confirm", {"token": link, "password": "z" * 14})
+    assert stale.status_code == 400
+    assert env.sign_in(password=new).status_code == 200
+
+
+def test_the_change_password_403_documents_its_own_reason(env: Env) -> None:
+    responses = env.app.openapi()["paths"]["/api/account/password"]["post"]["responses"]
+    assert responses["403"]["description"] == "The current password is wrong, or a CSRF failure."
+    assert "401" in responses
+
+
+def test_a_reset_link_used_between_the_check_and_the_change_is_refused(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.register_and_verify()
+    monkeypatch.setattr(env.store, "reset_token_valid", lambda **kwargs: True)
+    body = {"token": "used-by-someone-else-meanwhile", "password": "a perfectly good password"}
+    reply = env.post("/api/auth/password-reset/confirm", body)
+    assert reply.status_code == 400 and "already used" in reply.json()["detail"]

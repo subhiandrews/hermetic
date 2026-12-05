@@ -2136,7 +2136,7 @@
             "description": "No valid session: sign in."
           },
           "403": {
-            "description": "A missing or wrong CSRF token, or a role that is too low."
+            "description": "The current password is wrong, or a CSRF failure."
           },
           "404": {
             "description": "accounts are not configured on this server: they need a database history"

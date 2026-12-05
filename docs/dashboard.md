@@ -109,10 +109,10 @@ Account settings (all optional, environment variables of the `backend` service; 
 
 | Variable | Meaning |
 |---|---|
-| `HERMETIC_PUBLIC_URL` | The address people open the dashboard at, such as `https://hermetic.example.com`; account mail links point to it |
+| `HERMETIC_PUBLIC_URL` | The address people open the dashboard at, such as `https://hermetic.example.com`; account mail links point to it; with an `https://` address the session cookies are always Secure |
 | `HERMETIC_SMTP_HOST`, `HERMETIC_SMTP_PORT` (587), `HERMETIC_SMTP_USER`, `HERMETIC_SMTP_PASSWORD`, `HERMETIC_SMTP_FROM`, `HERMETIC_SMTP_SECURITY` (`starttls`, `ssl` or `none`) | The SMTP server that sends the links in account mail |
 | `HERMETIC_LOG_MAIL_LINKS` | `true` prints mail, links included, to the server log instead of sending it. Development only |
-| `HERMETIC_TRUSTED_PROXY` | `true` (the default in this compose file) because the bundled nginx appends `X-Forwarded-For`; if another proxy sits in front of nginx, make nginx see the real client address (nginx `real_ip`), or every visitor shares one address in the throttle and the audit trail |
+| `HERMETIC_TRUSTED_PROXY` | `true` (the default in this compose file) because the bundled nginx appends `X-Forwarded-For`; exactly one appending proxy hop is assumed (the last entry is the client), so if another proxy sits in front of nginx, make nginx see the real client address (nginx `real_ip`), or every visitor shares one address in the throttle and the audit trail |
 
 A host name other than `localhost` is refused with a `421` until you allow it: add `--allowed-host <name>` to the backend's `command` in the compose file.
 

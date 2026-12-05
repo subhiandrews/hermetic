@@ -6,9 +6,9 @@ reads its JSON body through `parse_json`, which bounds its size and parses it of
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 
 from hermetic.history.accounts import SessionContext
 from hermetic.web.auth.models import (
@@ -54,6 +54,11 @@ _SESSION: Responses = {
 }
 
 
+# The session the permission dependency already resolved (FastAPI runs it once per request, and
+# `declare(AUTHENTICATED)` names the same one), so a handler never looks the session up again.
+Signed = Annotated[SessionContext, Depends(AUTHENTICATED)]
+
+
 def _body(model: type[Any]) -> dict[str, Any]:
     """The OpenAPI request body of a route that reads its JSON through `parse_json`."""
     return {
@@ -83,9 +88,9 @@ def _me(context: SessionContext) -> Me:
 
 
 def _start_session(response: Response, request: Request, accounts: Accounts, cookie: str) -> None:
-    set_cookie(response, request, accounts.trusted_proxy, SESSION_COOKIE, cookie)
+    set_cookie(response, request, accounts, SESSION_COOKIE, cookie)
     # A new CSRF token with every session, so one that leaked from an earlier one is useless.
-    set_cookie(response, request, accounts.trusted_proxy, CSRF_COOKIE, new_token())
+    set_cookie(response, request, accounts, CSRF_COOKIE, new_token())
 
 
 def add_account_routes(router: FastAPI) -> None:
@@ -111,7 +116,7 @@ def add_account_routes(router: FastAPI) -> None:
             )
         setup = not await accounts.has_workspace()
         if not request.cookies.get(CSRF_COOKIE):
-            set_cookie(response, request, accounts.trusted_proxy, CSRF_COOKIE, new_token())
+            set_cookie(response, request, accounts, CSRF_COOKIE, new_token())
         context = await accounts.session(request.cookies.get(SESSION_COOKIE))
         return AuthStatus(
             accounts=True,
@@ -233,7 +238,7 @@ def add_account_routes(router: FastAPI) -> None:
         await accounts.sign_out(
             request.cookies.get(SESSION_COOKIE), client_ip(request, accounts.trusted_proxy)
         )
-        clear_cookie(response, request, accounts.trusted_proxy, SESSION_COOKIE)
+        clear_cookie(response, request, accounts, SESSION_COOKIE)
         return Message(detail="signed out")
 
     @router.get(
@@ -244,11 +249,8 @@ def add_account_routes(router: FastAPI) -> None:
         responses=_SESSION | _NO_ACCOUNTS,
         **declare(AUTHENTICATED),
     )
-    async def get_session(request: Request) -> Me:
+    async def get_session(context: Signed) -> Me:
         """The person, the workspace and the role of the session."""
-        accounts = _accounts(request)
-        context = await accounts.session(request.cookies.get(SESSION_COOKIE))
-        assert context is not None  # the declaration refused a request without one
         return _me(context)
 
     @router.post(
@@ -291,17 +293,15 @@ def add_account_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Change your password",
         operation_id="changePassword",
-        responses={403: {"description": "The current password is wrong, or a CSRF failure."}}
+        responses=_SESSION
         | _BODY
-        | _SESSION
-        | _NO_ACCOUNTS,
+        | _NO_ACCOUNTS
+        | {403: {"description": "The current password is wrong, or a CSRF failure."}},
         **declare(AUTHENTICATED, extra=_body(ChangePasswordRequest)),
     )
-    async def change_password(request: Request) -> Message:
+    async def change_password(request: Request, context: Signed) -> Message:
         """Needs the current password. Ends every other session of the person."""
         accounts = _accounts(request)
-        context = await accounts.session(request.cookies.get(SESSION_COOKIE))
-        assert context is not None  # the declaration refused a request without one
         body = await parse_json(request, ChangePasswordRequest)
         await accounts.change_password(
             context,
