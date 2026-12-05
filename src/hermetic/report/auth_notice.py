@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from hermetic.history.models import RESPONSE_CHECK_PREFIX, AuthUse, Exchange, RunRecord
+from hermetic.contract.record import RESPONSE_CHECK_PREFIX, AuthUse, Exchange, RunRecord
 
 REFUSED = (401, 403)
 MIN_REFUSED = 2  # one refused test is a finding about that test, not about the run

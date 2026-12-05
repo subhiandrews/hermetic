@@ -49,7 +49,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["e2e/**", "*.config.ts", "*.config.js"],
+    files: ["e2e/**", "scripts/**", "*.config.ts", "*.config.js"],
     languageOptions: { globals: { ...globals.node } },
   },
 );

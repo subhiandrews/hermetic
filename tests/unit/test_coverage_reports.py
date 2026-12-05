@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from hermetic.coverage.models import CodeCoverage
+from hermetic.contract.coverage import CodeCoverage
 from hermetic.coverage.reports import (
     BUILTIN_COVERAGE_SOURCES,
     CoberturaReport,

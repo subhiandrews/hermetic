@@ -9,8 +9,8 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from hermetic.coverage.models import RunCoverage
-from hermetic.history.models import (
+from hermetic.contract.coverage import RunCoverage
+from hermetic.contract.record import (
     Cause,
     FailedCurls,
     ResultsPage,

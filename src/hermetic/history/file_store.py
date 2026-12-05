@@ -12,8 +12,8 @@ from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
-from hermetic.coverage.models import RunCoverage
-from hermetic.history.models import (
+from hermetic.contract.coverage import RunCoverage
+from hermetic.contract.record import (
     RECENT_RUNS,
     Cause,
     FailedCurls,

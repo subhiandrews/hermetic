@@ -18,7 +18,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from hermetic.coverage.models import CodeCoverage, FileCoverage
+from hermetic.contract.coverage import CodeCoverage, FileCoverage
 from hermetic.coverage.sources import CoverageSourceError, CoverageSourceFactory
 
 MAX_REPORT_BYTES = 32 * 1024 * 1024  # a report larger than this is refused unread

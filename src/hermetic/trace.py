@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 
 import httpx
 
-from hermetic.history.models import LineMark
+from hermetic.contract.record import LineMark
 
 HEADER = "traceparent"
 # A trace id as a service logs it: 32 hex digits, not part of a longer hex run (a digest).

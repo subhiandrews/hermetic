@@ -13,6 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import app
+from hermetic.contract.record import Exchange, Outage, RunRecord, TestResult
 from hermetic.execute import execute_suite
 from hermetic.execute.outage import (
     MAX_OUTAGE_TESTS,
@@ -21,7 +22,6 @@ from hermetic.execute.outage import (
     find_outages,
 )
 from hermetic.execute.plugin import _Recording
-from hermetic.history.models import Exchange, Outage, RunRecord, TestResult
 from hermetic.logs import BUILTIN_LOG_SOURCES, LogLine, LogRead, LogSource, attach_logs
 from hermetic.logs.attach import LogBudget
 from hermetic.net import origin_of

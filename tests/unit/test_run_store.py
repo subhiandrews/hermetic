@@ -13,6 +13,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from hermetic.contract.record import (
+    MAX_CURL_CHARS,
+    MAX_CURLS,
+    RECENT_RUNS,
+    CanaryReport,
+    TestStatus,
+)
 from hermetic.history import (
     FileRunStore,
     HttpRunStore,
@@ -27,7 +34,6 @@ from hermetic.history import (
 )
 from hermetic.history.file_store import _ServiceDir
 from hermetic.history.migrate import upgrade
-from hermetic.history.models import MAX_CURL_CHARS, MAX_CURLS, RECENT_RUNS, CanaryReport, TestStatus
 from hermetic.history.sql_store import SqlRunStore
 from hermetic.web import create_app
 from tests.factories import make_record, make_result

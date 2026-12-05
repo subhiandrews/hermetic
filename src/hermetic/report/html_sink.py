@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from html import escape
 
-from hermetic.coverage.models import CodeCoverage, SpecCoverage
-from hermetic.history.models import (
+from hermetic.contract.coverage import CodeCoverage, SpecCoverage
+from hermetic.contract.record import (
     FIRST_CAUSE,
     CanaryReport,
     Exchange,

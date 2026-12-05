@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
+from hermetic.contract.record import CanaryProbeReport, Exchange, NoResponse, TestResult, TestStatus
 from hermetic.execute.auth import NO_PROXY, Auth, AuthError
 from hermetic.execute.canary import (
     CanaryOperation,
@@ -22,7 +23,6 @@ from hermetic.execute.canary import (
     unavailable,
 )
 from hermetic.execute.mocks import Declared, MockControl, Mocks
-from hermetic.history.models import CanaryProbeReport, Exchange, NoResponse, TestResult, TestStatus
 from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (

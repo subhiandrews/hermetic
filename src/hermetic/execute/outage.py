@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 
-from hermetic.history.models import Exchange, Outage, TestResult
+from hermetic.contract.record import Exchange, Outage, TestResult
 from hermetic.logs import LogSource
 from hermetic.logs.attach import GRACE, LogBudget, run_traces
 from hermetic.redact import MaskWith

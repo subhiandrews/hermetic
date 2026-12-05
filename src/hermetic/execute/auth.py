@@ -16,7 +16,7 @@ from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 import httpx
 
-from hermetic.history.models import AuthScheme, AuthUse
+from hermetic.contract.record import AuthScheme, AuthUse
 from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.identity import NAME as IDENTITY_NAME
 from hermetic.ingest import ServiceModel

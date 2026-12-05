@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from hermetic.history.models import Exchange
+from hermetic.contract.record import Exchange
 from hermetic.redact import REDACTED
 from hermetic.report.curl import build_curl
 

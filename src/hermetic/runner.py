@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Literal
 
 from hermetic import __version__
-from hermetic.coverage.models import CodeCoverage, SpecCoverage
+from hermetic.contract import SCHEMA_VERSION
+from hermetic.contract.coverage import CodeCoverage, SpecCoverage
+from hermetic.contract.record import CanaryBreak, CanaryProbeReport, CanaryReport, Outage
 from hermetic.coverage.sources import CoverageSource, bounded, failed
 from hermetic.coverage.spec import spec_coverage
 from hermetic.execute import execute_suite
@@ -31,7 +33,6 @@ from hermetic.history import (
     SuiteChange,
     TestResult,
 )
-from hermetic.history.models import CanaryBreak, CanaryProbeReport, CanaryReport, Outage
 from hermetic.ingest import ServiceModel
 from hermetic.logs import LogSource
 from hermetic.redact import mask_prose, redact_url, url_secrets
@@ -218,6 +219,7 @@ def run_suite(
         results = label_causes(results, model, target)
     cause_groups, cause_groups_omitted = group_causes(results)
     record = RunRecord(
+        schema_version=SCHEMA_VERSION,
         service=service,
         run_id=new_run_id(started),
         started_at=started.isoformat(),

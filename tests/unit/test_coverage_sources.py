@@ -7,7 +7,7 @@ from importlib.metadata import EntryPoint
 import pytest
 from pydantic import ValidationError
 
-from hermetic.coverage.models import (
+from hermetic.contract.coverage import (
     MAX_ERROR_CHARS,
     MAX_FILE_NAME_CHARS,
     MAX_FILES,
