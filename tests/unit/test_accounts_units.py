@@ -78,7 +78,7 @@ def test_a_source_that_failed_is_delayed_by_the_account_wide_delay_up_to_a_minut
 def test_attackers_never_delay_a_fresh_source() -> None:
     clock = Time()
     throttle = SignInThrottle(clock)
-    for round_ in range(5):  # sources rotate and keep the account over its free attempts for hours
+    for round_ in range(5):  # sources rotate and keep the account over its free attempts
         for i in range(ACCOUNT_FREE + 20):
             throttle.attempt("owner", f"bot{round_}-{i}")
         assert throttle.wait("owner", f"bot{round_}-0") > 0
@@ -88,6 +88,18 @@ def test_attackers_never_delay_a_fresh_source() -> None:
     assert throttle.wait("owner", "new-cafe") > 0
     throttle.succeeded("owner", "new-cafe")
     assert throttle.wait("owner", "new-cafe") == 0  # a right password clears it
+
+
+def test_a_flood_of_made_up_accounts_cannot_evict_an_account_whose_delay_is_running() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock, max_entries=10)
+    for _ in range(ACCOUNT_FREE + 5):  # attackers push the Owner's account over its free attempts
+        throttle.attempt("owner", "bot")
+    for i in range(50):  # a flood of made-up account names from one source fills the tables
+        throttle.attempt(f"fake{i}", "flood")
+    assert throttle.wait("owner", "bot") > 0
+    entry = throttle._accounts.get("owner")
+    assert entry is not None and entry.failures == ACCOUNT_FREE + 5  # its count survived
 
 
 def test_the_delay_counts_from_the_sources_own_last_attempt_so_others_cannot_renew_it() -> None:

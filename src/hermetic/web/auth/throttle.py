@@ -133,6 +133,9 @@ class SignInThrottle:
         everyone.failures += 1
         everyone.last = now
         over = everyone.failures - ACCOUNT_FREE
+        # Only an eviction guard: `wait` counts from the source's own last attempt and ignores it,
+        # but a full table must never drop an account entry whose delay is still running.
+        everyone.until = now + _delay(over)
 
         origin = _touch(self._origins, source, now, self._max)
         if now - origin.last > ACCOUNT_FORGET:
