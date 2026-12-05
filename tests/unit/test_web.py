@@ -511,6 +511,12 @@ def test_a_newer_run_the_model_cannot_read_is_still_refused_as_too_new() -> None
     assert response.status_code == 422 and "newer than this server's" in response.json()["detail"]
 
 
+def test_a_deeply_nested_body_is_a_validation_error_not_a_server_error() -> None:
+    client = ingesting()
+    response = client.post("/api/services/default/runs", content=b"[" * 100_000, headers=BEARER)
+    assert response.status_code == 422
+
+
 @pytest.mark.parametrize("version", [True, "9", 0, SCHEMA_VERSION])
 def test_a_bad_version_in_an_unreadable_run_is_an_ordinary_validation_error(
     version: object,

@@ -49,3 +49,9 @@ def test_old_module_paths_still_export_the_same_objects() -> None:
 def test_versions_are_positive_integers() -> None:
     assert hermetic.contract.SCHEMA_VERSION >= 1
     assert hermetic.contract.API_VERSION >= 1
+
+
+def test_a_record_without_a_version_reads_as_version_one_whatever_the_current_one_is() -> None:
+    from hermetic.contract.record import RunRecord
+
+    assert RunRecord.model_fields["schema_version"].default == 1

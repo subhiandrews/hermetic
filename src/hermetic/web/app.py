@@ -141,7 +141,7 @@ def _newer_schema(body: bytes) -> int | None:
     """The `schema_version` of a body this server cannot read, when it is newer than its own."""
     try:
         version = json.loads(body).get("schema_version")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return None
     if isinstance(version, int) and not isinstance(version, bool) and version > SCHEMA_VERSION:
         return version
@@ -349,7 +349,7 @@ def create_app(
             record = await run_in_threadpool(RunRecord.model_validate_json, body)
         except ValidationError as exc:
             # A newer record may not fit this server's model at all: say so, not what is wrong.
-            newer = _newer_schema(body)
+            newer = await run_in_threadpool(_newer_schema, body)
             if newer is not None:
                 raise HTTPException(422, _too_new(newer)) from exc
             # Only where and what, never the input: it is untrusted and may hold secrets. A dict

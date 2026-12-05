@@ -19,7 +19,17 @@ export interface ServiceSummary extends Omit<Schemas["ServiceSummary"], "latest"
   recent: RunSummary[]; // newest first, the first is `latest`
 }
 
-export type ResultSummary = Present<Schemas["ResultSummary"], "cause">;
+export type ResultSummary = Present<
+  Schemas["ResultSummary"],
+  | "cause"
+  | "cause_detail"
+  | "cause_operation"
+  | "cause_status"
+  | "cause_signature"
+  | "trace_id"
+  | "started_at"
+  | "finished_at"
+>;
 export type StatusCounts = Required<Schemas["StatusCounts"]>;
 export interface ResultsPage extends Omit<Schemas["ResultsPage"], "items" | "counts"> {
   items: ResultSummary[];

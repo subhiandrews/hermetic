@@ -1,6 +1,6 @@
 // Generates src/api/schema.gen.ts from ../docs/api/openapi.json (the API contract, itself generated
 // from the server). `npm run gen:api` writes it; src/api/schema.gen.test.ts fails when it is stale.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import openapiTS, { astToString } from "openapi-typescript";
@@ -19,7 +19,7 @@ export async function render() {
   return BANNER + astToString(ast);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   writeFileSync(OUTPUT_PATH, await render());
   console.log(`wrote ${OUTPUT_PATH}`);
 }
