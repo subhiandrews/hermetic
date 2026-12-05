@@ -76,7 +76,7 @@ def test_the_documented_access_is_each_routes_declaration(tmp_path: Path) -> Non
         for method, operation in item.items()
     }
     assert access["GET /api/services"] == "viewer"
-    assert access["POST /api/services/{service}/runs"] == "shared-token"
+    assert access["POST /api/services/{service}/runs"] == "api-token"
     assert access["POST /api/auth/sign-in"] == "public"
     assert access["GET /api/auth/session"] == "authenticated"
     assert spec["components"]["securitySchemes"]["SessionCookie"]["in"] == "cookie"
@@ -296,7 +296,7 @@ def test_another_provider_signs_people_in_and_the_permission_code_does_not_chang
         headers={"x-csrf-token": client.cookies.get("hermetic_csrf") or ""},  # rotated at sign-in
     )
     assert rejected.status_code == 401
-    assert DASHBOARD_READ.label == "viewer" and INGEST.label == "shared-token"
+    assert DASHBOARD_READ.label == "viewer" and INGEST.label == "api-token"
 
 
 def test_the_openapi_document_is_built_once_and_served_again(env: Env) -> None:
@@ -388,3 +388,69 @@ def test_the_documented_access_of_the_members_routes(env: Env) -> None:
     assert spec["/api/invitations/accept"]["post"]["x-access"] == "public"
     assert spec["/api/invitations/preview"]["post"]["x-access"] == "public"
     assert spec["/api/invitations/{invitation_id}"]["delete"]["x-access"] == "admin"
+
+
+# --- the matrix for the token, legacy-token and audit routes: every role against every route ---
+
+TOKEN_ROUTES: list[tuple[str, str, Any, Role]] = [
+    ("POST", "/api/tokens", {"name": "matrix"}, Role.developer),
+    ("GET", "/api/tokens", None, Role.developer),
+    ("DELETE", "/api/tokens/999999", None, Role.developer),
+    ("GET", "/api/settings/legacy-token", None, Role.admin),
+    ("PUT", "/api/settings/legacy-token", {"enabled": True}, Role.owner),
+    ("GET", "/api/audit", None, Role.admin),
+    ("GET", "/api/audit/export", None, Role.admin),
+]
+
+
+def test_the_matrix_lists_every_token_and_audit_route(env: Env) -> None:
+    declared = {
+        (method, route.path)
+        for route in env.app.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith(("/api/tokens", "/api/settings", "/api/audit"))
+        for method in route.methods or ()
+        if method not in {"HEAD", "OPTIONS"}
+    }
+    listed = {(method, path.replace("999999", "{token_id}")) for method, path, _, _ in TOKEN_ROUTES}
+    assert declared == listed
+
+
+@pytest.mark.parametrize("person", list(Role))
+@pytest.mark.parametrize("route", TOKEN_ROUTES, ids=lambda r: f"{r[0]} {r[1]}")
+def test_each_role_gets_403_below_the_least_role_of_a_token_or_audit_route_and_never_above(
+    env: Env, person: Role, route: tuple[str, str, Any, Role]
+) -> None:
+    method, path, body, least = route
+    email = "owner@example.test" if person is Role.owner else f"{person.value}@example.test"
+    if person is not Role.owner:
+        env.add_member(email, person.value)
+    client = client_for(env, email)
+    headers = {"x-csrf-token": client.cookies.get("hermetic_csrf") or ""}
+    reply = client.request(method, path, json=body, headers=headers)
+    if not person.at_least(least):
+        assert reply.status_code == 403, reply.text
+        assert least.value in reply.json()["detail"]
+    else:
+        assert reply.status_code not in (401, 403), reply.text
+
+
+@pytest.mark.parametrize("route", TOKEN_ROUTES, ids=lambda r: f"{r[0]} {r[1]}")
+def test_a_stranger_gets_401_from_every_token_and_audit_route(
+    env: Env, route: tuple[str, str, Any, Role]
+) -> None:
+    method, path, body, _ = route
+    stranger = TestClient(env.app, base_url="http://localhost")
+    stranger.get("/api/auth/status")
+    headers = {"x-csrf-token": stranger.cookies.get("hermetic_csrf") or ""}
+    assert stranger.request(method, path, json=body, headers=headers).status_code == 401
+
+
+def test_the_documented_access_of_the_token_and_audit_routes(env: Env) -> None:
+    spec = env.app.openapi()["paths"]
+    assert spec["/api/tokens"]["post"]["x-access"] == "developer"
+    assert spec["/api/tokens/{token_id}"]["delete"]["x-access"] == "developer"
+    assert spec["/api/settings/legacy-token"]["get"]["x-access"] == "admin"
+    assert spec["/api/settings/legacy-token"]["put"]["x-access"] == "owner"
+    assert spec["/api/audit"]["get"]["x-access"] == "admin"
+    assert spec["/api/audit/export"]["get"]["x-access"] == "admin"

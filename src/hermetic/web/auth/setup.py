@@ -19,7 +19,7 @@ from hermetic.history.sql_accounts import SqlAccountStore
 from hermetic.history.store import RunStoreError
 from hermetic.net import LOOPBACK_NAMES
 from hermetic.web.auth.mail import LogMailer, Mailer, SmtpMailer, SmtpSettings
-from hermetic.web.auth.service import Accounts
+from hermetic.web.auth.service import DEFAULT_AUDIT_RETENTION_DAYS, Accounts
 
 SMTP_PASSWORD_ENV = "HERMETIC_SMTP_PASSWORD"
 SECURITY_CHOICES = ("starttls", "ssl", "none")
@@ -39,10 +39,17 @@ class AccountOptions:
     public_url: str | None = None
     trusted_proxy: bool = False
     proxy_hops: int = 1  # with trusted_proxy: the client is this many entries from the right
+    audit_retention_days: int | None = None  # None: the default, 400 days
 
     @property
     def asked_for(self) -> bool:
-        return bool(self.smtp or self.log_mail_links or self.public_url or self.trusted_proxy)
+        return bool(
+            self.smtp
+            or self.log_mail_links
+            or self.public_url
+            or self.trusted_proxy
+            or self.audit_retention_days is not None
+        )
 
 
 @dataclass(frozen=True)
@@ -127,6 +134,7 @@ def plan_accounts(location: str, options: AccountOptions) -> AccountsPlan:
         public_url=options.public_url,
         trusted_proxy=options.trusted_proxy,
         proxy_hops=options.proxy_hops,
+        audit_retention_days=options.audit_retention_days or DEFAULT_AUDIT_RETENTION_DAYS,
     )
     try:
         setup = not store.has_workspace()

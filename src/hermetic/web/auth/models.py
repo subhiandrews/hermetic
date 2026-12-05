@@ -4,9 +4,16 @@ fields they do not declare."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+)
 
 from hermetic.history.accounts import Role
 from hermetic.web.auth.passwords import MAX_LENGTH, MIN_LENGTH
@@ -43,6 +50,9 @@ WorkspaceName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), Clean
 ]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), Clean]
+TokenName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100), Clean
+]
 MAX_INVITES = 20  # addresses in one invitation request
 BIGGEST_ID = 2**63 - 1  # what a database integer holds: a larger id is a 422, not an overflow
 # What a role menu offers: never Owner, which is granted only by a transfer.
@@ -115,6 +125,16 @@ class TransferOwnershipRequest(Request):
     password: AnyPassword = Field(description="The Owner's own, current password.")
 
 
+class CreateTokenRequest(Request):
+    name: TokenName = Field(description="What the token is for, such as `ci` or `laptop`.")
+
+
+class LegacyTokenRequest(Request):
+    enabled: StrictBool = Field(
+        description="Whether the shared HERMETIC_API_TOKEN may still record runs."
+    )
+
+
 REQUEST_MODELS: tuple[type[Request], ...] = (
     RegisterRequest,
     TokenRequest,
@@ -127,6 +147,8 @@ REQUEST_MODELS: tuple[type[Request], ...] = (
     AcceptInvitationRequest,
     ChangeRoleRequest,
     TransferOwnershipRequest,
+    CreateTokenRequest,
+    LegacyTokenRequest,
 )
 
 
@@ -205,3 +227,58 @@ class InvitationPreviewOut(BaseModel):
     workspace: str
     email: str
     role: GrantableRole
+
+
+class TokenOut(BaseModel):
+    """A personal API token as a list shows it. The secret is never in a list."""
+
+    id: int
+    name: str
+    prefix: str = Field(description="The first characters of the token, to tell tokens apart.")
+    created_at: datetime
+    last_used_at: datetime | None = Field(
+        description="Null until it is used; written at most once a minute."
+    )
+    user_id: int = Field(description="Whose token it is.")
+    owner_email: str
+
+
+class TokenCreatedOut(TokenOut):
+    secret: str = Field(
+        description="The token itself, for `HERMETIC_API_TOKEN`. Shown this once: only its hash "
+        "is kept, so a lost one cannot be read back, only replaced."
+    )
+
+
+class TokensOut(BaseModel):
+    tokens: list[TokenOut]
+
+
+class LegacyTokenOut(BaseModel):
+    """The shared HERMETIC_API_TOKEN, which personal tokens replace."""
+
+    deprecated: Literal[True] = True
+    configured: bool = Field(description="Whether the server was started with the shared token.")
+    enabled: bool = Field(description="The Owner's switch. On until the Owner turns it off.")
+    accepted: bool = Field(description="Whether a run sent with the shared token is accepted now.")
+
+
+class AuditEventOut(BaseModel):
+    id: int
+    at: datetime
+    action: str
+    actor_user_id: int | None = Field(description="Null for an event no person caused.")
+    actor_name: str | None
+    actor_email: str | None
+    target: str | None
+    detail: dict[str, Any] = Field(
+        description="Small facts about the event; never a password, a token or a body."
+    )
+    source_ip: str | None
+
+
+class AuditPageOut(BaseModel):
+    events: list[AuditEventOut] = Field(description="Newest first.")
+    next_before: int | None = Field(
+        description="Pass as `before` for the next, older page; null when there is none."
+    )

@@ -31,6 +31,7 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -118,6 +119,10 @@ class RunRow(Base):
     canary: Mapped[object | None] = mapped_column(Json)
     # Added by migration 0005; the workspace the run belongs to (null before there is one).
     org_id: Mapped[int | None] = mapped_column(BigId)
+    # Added by migration 0007: the person and the personal token that recorded the run. Null for
+    # runs recorded before it and for runs recorded with the legacy shared token.
+    recorded_by: Mapped[int | None] = mapped_column(BigId)
+    via_token: Mapped[int | None] = mapped_column(BigId)
 
     results: Mapped[list[TestResultRow]] = relationship(order_by="TestResultRow.position")
 
@@ -173,6 +178,8 @@ class OrgRow(Base):
     singleton: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
     name: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    # Added by migration 0007: whether the shared HERMETIC_API_TOKEN may still record runs.
+    legacy_token_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class UserRow(Base):
@@ -246,6 +253,7 @@ class AuditRow(Base):
     __table_args__ = (
         Index("ix_audit_events_created", "created_at"),
         Index("ix_audit_events_actor", "actor_user_id", "created_at"),
+        Index("ix_audit_events_action", "action", "created_at"),  # added by migration 0007
     )
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
@@ -287,4 +295,22 @@ class InvitationRow(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
     accepted_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+
+
+class ApiTokenRow(Base):
+    """A personal API token (migration 0007). Only the hash of the secret is kept; `prefix` is
+    its first characters, to tell one token from another in a list."""
+
+    __tablename__ = "api_tokens"
+    __table_args__ = (Index("ix_api_tokens_user", "user_id"),)
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    org_id: Mapped[int] = mapped_column(BigId, ForeignKey("orgs.id"))
+    user_id: Mapped[int] = mapped_column(BigId, ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256 hex; never the token
+    prefix: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    last_used_at: Mapped[datetime | None] = mapped_column(UtcDateTime())  # at most once a minute
     revoked_at: Mapped[datetime | None] = mapped_column(UtcDateTime())

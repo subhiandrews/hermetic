@@ -79,6 +79,8 @@ services:
       # HERMETIC_PROXY_HOPS=2 so the client is the second entry from the right. Empty means 1.
       HERMETIC_TRUSTED_PROXY: ${HERMETIC_TRUSTED_PROXY:-true}
       HERMETIC_PROXY_HOPS: ${HERMETIC_PROXY_HOPS:-}
+      # Days the audit trail keeps an event. Empty means 400.
+      HERMETIC_AUDIT_RETENTION_DAYS: ${HERMETIC_AUDIT_RETENTION_DAYS:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

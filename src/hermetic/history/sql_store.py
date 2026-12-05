@@ -35,9 +35,19 @@ from hermetic.contract.record import (
     summarize,
 )
 from hermetic.history.results import FAILING, capped_curls
-from hermetic.history.sql_models import OrgRow, PayloadRow, RunRow, ServiceRow, TestResultRow
+from hermetic.history.sql_models import (
+    AuditRow,
+    OrgRow,
+    PayloadRow,
+    RunRow,
+    ServiceRow,
+    TestResultRow,
+)
 from hermetic.history.store import (
+    LEGACY_ACTOR,
+    Attribution,
     ResultNotFoundError,
+    RunConflictError,
     RunNotFoundError,
     RunStoreError,
     is_valid_run_id,
@@ -134,6 +144,33 @@ def _scrub(value: Any) -> Any:
     return value
 
 
+def _recorded_event(
+    record: RunRecord,
+    org_id: int | None,
+    who: Attribution,
+    replaced: tuple[bool, int | None] | None = None,
+) -> AuditRow:
+    """The `run.recorded` event: the service and run id and who sent it, never a body. A run sent
+    with the legacy shared token has no person or token, which the event says in words."""
+    detail: dict[str, Any] = {"service": record.service, "run_id": record.run_id}
+    if who.user_id is None:
+        detail["actor"] = LEGACY_ACTOR
+    else:
+        detail["via_token"] = who.token_id
+    if replaced is not None:  # the run this one took the place of, and who had recorded it
+        detail["replaced"] = True
+        detail["previous_recorded_by"] = replaced[1]
+    return AuditRow(
+        org_id=org_id,
+        actor_user_id=who.user_id,
+        action="run.recorded",
+        target=f"run:{record.service}/{record.run_id}",
+        detail=detail,
+        source_ip=who.source_ip,
+        created_at=who.now,
+    )
+
+
 def _columns(row: Any, names: tuple[str, ...]) -> dict[str, Any]:
     return {name: getattr(row, name) for name in names}
 
@@ -191,6 +228,12 @@ class SqlRunStore:
         self._engine = make_engine(location)
 
     def save(self, record: RunRecord) -> None:
+        self._save(record, None)
+
+    def save_attributed(self, record: RunRecord, attribution: Attribution) -> None:
+        self._save(record, attribution)
+
+    def _save(self, record: RunRecord, attribution: Attribution | None) -> None:
         if not is_valid_run_id(record.run_id):
             raise RunStoreError(f"invalid run id: {record.run_id!r}")
         data = _scrub(record.model_dump(mode="json"))
@@ -202,7 +245,12 @@ class SqlRunStore:
         ):
             org_id = session.scalar(select(OrgRow.id).order_by(OrgRow.id).limit(1))
             service_id = self._ensure_service(session, record.service, org_id)
-            self._delete_run(session, service_id, record.run_id)
+            replaced = self._delete_run(
+                session,
+                service_id,
+                record.run_id,
+                only_by=attribution.user_id if attribution else None,
+            )
             run = RunRow(
                 service_id=service_id,
                 org_id=org_id,
@@ -217,6 +265,8 @@ class SqlRunStore:
                 operations_percent=summary.operations_percent,
                 responses_percent=summary.responses_percent,
                 lines_percent=summary.lines_percent,
+                recorded_by=attribution.user_id if attribution else None,
+                via_token=attribution.token_id if attribution else None,
                 **{name: data[name] for name in _RUN_COLUMNS},
             )
             run.results = [
@@ -228,6 +278,8 @@ class SqlRunStore:
                 for position, result in enumerate(data["results"])
             ]
             session.add(run)
+            if attribution is not None:  # the event shares the run's transaction
+                session.add(_recorded_event(record, org_id, attribution, replaced))
 
     def get(self, service: str, run_id: str) -> RunRecord:
         if not is_valid_service(service) or not is_valid_run_id(run_id):
@@ -444,14 +496,25 @@ class SqlRunStore:
             assert found is not None
             return found
 
-    def _delete_run(self, session: Session, service_id: int, run_id: str) -> None:
-        """Remove an earlier run with this id, so saving it again replaces it."""
-        old = session.scalar(
-            select(RunRow.id).where(RunRow.service_id == service_id, RunRow.run_id == run_id)
-        )
-        if old is None:
-            return
+    def _delete_run(
+        self, session: Session, service_id: int, run_id: str, only_by: int | None = None
+    ) -> tuple[bool, int | None] | None:
+        """Remove an earlier run with this id, so saving it again replaces it. Answers None when
+        there was none, else (True, who recorded it). With `only_by` (a person sending the run)
+        a run recorded by anyone else is kept and `RunConflictError` raised: the shared token
+        may still replace any run, as it always could."""
+        found = session.execute(
+            select(RunRow.id, RunRow.recorded_by).where(
+                RunRow.service_id == service_id, RunRow.run_id == run_id
+            )
+        ).one_or_none()
+        if found is None:
+            return None
+        old, previous = found
+        if only_by is not None and previous != only_by:
+            raise RunConflictError(f"run {run_id!r} was recorded by someone else")
         results = select(TestResultRow.id).where(TestResultRow.run_pk == old)
         session.execute(delete(PayloadRow).where(PayloadRow.result_id.in_(results)))
         session.execute(delete(TestResultRow).where(TestResultRow.run_pk == old))
         session.execute(delete(RunRow).where(RunRow.id == old))
+        return True, previous
