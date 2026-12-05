@@ -15,6 +15,7 @@ from hermetic.web.auth.passwords import Passwords
 from hermetic.web.auth.throttle import (
     ACCOUNT_FREE,
     ACCOUNT_MAX_DELAY,
+    ORIGIN_FREE,
     SOURCE_PAUSES,
     RateLimiter,
     SignInThrottle,
@@ -40,7 +41,7 @@ def test_the_pauses_grow_and_the_fifth_failure_pauses_that_source_for_15_minutes
     assert throttle.wait("a", "ip") == 0
     results = []
     for _ in range(5):
-        results.append(throttle.failed("a", "ip"))
+        results.append(throttle.attempt("a", "ip"))
         clock.now += 0.5
     assert results == [None, None, None, None, "source"]
     assert 890 < throttle.wait("a", "ip") <= SOURCE_PAUSES[-1]
@@ -48,26 +49,26 @@ def test_the_pauses_grow_and_the_fifth_failure_pauses_that_source_for_15_minutes
     assert throttle.wait("b", "ip") == 0
     clock.now += 900
     assert throttle.wait("a", "ip") == 0
-    assert throttle.failed("a", "ip") == "source"  # and it pauses again at once
+    assert throttle.attempt("a", "ip") == "source"  # and it pauses again at once
 
 
 def test_an_early_failure_pauses_briefly() -> None:
     clock = Time()
     throttle = SignInThrottle(clock)
-    throttle.failed("a", "ip")
+    throttle.attempt("a", "ip")
     assert throttle.wait("a", "ip") == 0
-    throttle.failed("a", "ip")
+    throttle.attempt("a", "ip")
     assert 0 < throttle.wait("a", "ip") <= SOURCE_PAUSES[1]
 
 
 def test_many_sources_slow_the_account_down_up_to_a_minute_and_never_lock_it() -> None:
     clock = Time()
     throttle = SignInThrottle(clock)
-    results = [throttle.failed("a", f"ip{i}") for i in range(ACCOUNT_FREE + 1)]
+    results = [throttle.attempt("a", f"ip{i}") for i in range(ACCOUNT_FREE + 1)]
     assert results[:-1] == [None] * ACCOUNT_FREE and results[-1] == "account"
     assert 0 < throttle.wait("a", "fresh-ip") <= 1
     for i in range(30):
-        throttle.failed("a", f"more{i}")
+        throttle.attempt("a", f"more{i}")
     assert throttle.wait("a", "fresh-ip") == ACCOUNT_MAX_DELAY  # the cap: a minute, not a lock
     clock.now += ACCOUNT_MAX_DELAY
     assert throttle.wait("a", "fresh-ip") == 0
@@ -77,13 +78,13 @@ def test_a_success_forgets_the_failures_and_quiet_counts_are_forgotten() -> None
     clock = Time()
     throttle = SignInThrottle(clock)
     for _ in range(4):
-        throttle.failed("a", "ip")
+        throttle.attempt("a", "ip")
         clock.now += 5
     throttle.succeeded("a", "ip")
-    assert throttle.failed("a", "ip") is None  # counting from one again, not the fifth
+    assert throttle.attempt("a", "ip") is None  # counting from one again, not the fifth
     clock.now += 25 * 3600
     for _ in range(4):
-        assert throttle.failed("a", "ip") is None  # a day of quiet reset the count
+        assert throttle.attempt("a", "ip") is None  # a day of quiet reset the count
         clock.now += 5
     throttle.succeeded("never", "seen")  # no error for a pair that has no entry
 
@@ -92,12 +93,91 @@ def test_the_tables_stay_bounded_when_made_up_addresses_flood_them() -> None:
     clock = Time()
     throttle = SignInThrottle(clock, max_entries=5)
     for i in range(50):
-        throttle.failed(f"ghost{i}", "ip")
+        throttle.attempt(f"ghost{i}", f"ip{i}")
     assert len(throttle._sources) <= 5 and len(throttle._accounts) <= 5
+    assert len(throttle._origins) <= 5
     clock.now += 2 * 24 * 3600  # everything is forgotten, so trimming drops it by age
     for i in range(7):
-        throttle.failed(f"late{i}", "ip")
+        throttle.attempt(f"late{i}", f"ip{i}")
     assert len(throttle._sources) <= 5
+
+
+def test_a_flood_of_made_up_addresses_does_not_clear_a_pause_that_is_running() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock, max_entries=5)
+    for _ in range(5):
+        throttle.attempt("owner", "attacker")
+    assert throttle.wait("owner", "attacker") > 800
+    for i in range(500):  # each one a new key with no pause: evictable, the owner's is not
+        assert throttle.wait(f"ghost{i}", f"ip{i}") == 0
+        throttle.attempt(f"ghost{i}", f"ip{i}")
+    assert throttle.wait("owner", "attacker") > 800
+    assert ("owner", "attacker") in throttle._sources
+
+
+def test_the_least_recently_seen_entry_goes_first_and_a_touch_keeps_one() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock, max_entries=3)
+    for name in ("a", "b", "c"):
+        throttle.attempt(name, "ip" + name)
+    throttle.attempt("a", "ipa")  # a is now the most recently seen
+    throttle.attempt("d", "ipd")
+    assert ("a", "ipa") in throttle._sources and ("b", "ipb") not in throttle._sources
+
+
+def test_a_table_full_of_pauses_answers_a_new_key_as_throttled() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock, max_entries=2)
+    for name in ("a", "b"):
+        throttle.attempt(name, "ip" + name)
+        throttle.attempt(name, "ip" + name)  # the second failure pauses for a second
+    assert 0 < throttle.wait("new", "ipnew") <= 1
+    assert throttle.wait("a", "ipa") > 0
+    clock.now += 2  # the pauses are over: room again
+    assert throttle.wait("new", "ipnew") == 0
+    throttle.attempt("new", "ipnew")
+    assert len(throttle._sources) == 2
+
+
+def test_one_source_trying_many_addresses_is_delayed_but_never_locked() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock)
+    results = [throttle.attempt(f"user{i}", "ip") for i in range(ORIGIN_FREE + 1)]
+    assert results[:-1] == [None] * ORIGIN_FREE and results[-1] == "origin"
+    assert 0 < throttle.wait("another-address", "ip") <= 1
+    assert throttle.wait("another-address", "elsewhere") == 0
+    for i in range(30):
+        throttle.attempt(f"more{i}", "ip")
+    assert throttle.wait("fresh", "ip") == ACCOUNT_MAX_DELAY  # a minute at most
+    clock.now += ACCOUNT_MAX_DELAY
+    assert throttle.wait("fresh", "ip") == 0
+
+
+def test_a_right_password_takes_back_its_attempt_from_the_source_count() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock)
+    for _ in range(3):
+        throttle.attempt("a", "ip")
+    throttle.succeeded("a", "ip")
+    assert throttle._origins["ip"].failures == 2  # the other tries stay counted
+    throttle.succeeded("a", "ip")
+    throttle.succeeded("a", "ip")
+    throttle.succeeded("a", "ip")
+    assert throttle._origins["ip"].failures == 0  # never below zero
+    for i in range(ORIGIN_FREE + 5):
+        throttle.attempt(f"user{i}", "ip")
+    assert throttle.wait("x", "ip") > 0
+    for _ in range(5):
+        throttle.succeeded("user0", "ip")
+    assert throttle.wait("x", "ip") == 0  # back under the free count: no delay
+
+
+def test_two_thousand_failures_never_overflow() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock)
+    for i in range(2000):  # 2.0 ** 1999 does not fit a float
+        throttle.attempt("a", f"ip{i}")
+    assert throttle.wait("a", "fresh") == ACCOUNT_MAX_DELAY
 
 
 def test_the_rate_limiter_allows_so_many_a_window_and_says_when_to_come_back() -> None:
@@ -112,6 +192,29 @@ def test_the_rate_limiter_allows_so_many_a_window_and_says_when_to_come_back() -
     for i in range(10):
         limiter.hit(f"other{i}", 1, 60)
     assert len(limiter._hits) <= 3
+
+
+def test_a_flood_does_not_reset_a_key_that_is_at_its_limit() -> None:
+    clock = Time()
+    limiter = RateLimiter(clock, max_entries=3)
+    assert limiter.hit("owner", 1, 600) == 0
+    assert limiter.hit("owner", 1, 600) == pytest.approx(600)
+    for i in range(100):
+        limiter.hit(f"ghost{i}", 2, 600)  # below their limit: evictable
+    assert limiter.hit("owner", 1, 600) == pytest.approx(600)  # still limited
+    assert "owner" in limiter._hits and len(limiter._hits) <= 3
+
+
+def test_a_rate_limiter_full_of_limited_keys_tells_a_new_key_to_wait() -> None:
+    clock = Time()
+    limiter = RateLimiter(clock, max_entries=2)
+    for key in ("a", "b"):
+        assert limiter.hit(key, 1, 60) == 0  # one hit of one: at the limit
+    assert limiter.hit("new", 1, 60) == pytest.approx(60)
+    assert "new" not in limiter._hits
+    clock.now += 61
+    assert limiter.hit("new", 1, 60) == 0  # the old ones can go now
+    assert len(limiter._hits) == 2
 
 
 # --- passwords and tokens ---
@@ -129,7 +232,10 @@ def test_no_stored_hash_still_costs_a_verification_and_never_matches() -> None:
     passwords = Passwords()
     assert not passwords.verify(None, "anything at all")
     assert not passwords.verify(None, "decoy for an address with no account")
-    assert passwords._decoy is not None  # made once, then reused
+
+
+def test_the_decoy_is_made_with_the_hasher_not_on_the_first_unknown_address() -> None:
+    assert Passwords(CHEAP._hasher)._decoy.startswith("$argon2id$")
 
 
 def test_tokens_are_random_and_stored_only_as_hashes_compared_in_constant_time() -> None:

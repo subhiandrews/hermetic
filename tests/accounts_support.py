@@ -22,11 +22,12 @@ from hermetic.history.sql_models import AuditRow, MembershipRow, OrgRow, UserRow
 from hermetic.history.sql_store import SqlRunStore, make_engine
 from hermetic.web import create_app
 from hermetic.web.auth import Accounts, MailMessage, Passwords
+from hermetic.web.auth.service import HASHING_SLOTS
 
 SETUP_CODE = "setup-code-for-tests"
 PASSWORD = "correct horse battery"
 CHEAP = Passwords(PasswordHasher(time_cost=1, memory_cost=8, parallelism=1))
-PUBLIC_URL = "https://hermetic.example.test"
+PUBLIC_URL = "http://localhost"
 
 
 class MemoryMailer:
@@ -131,6 +132,8 @@ def make_env(
     public_url: str | None = PUBLIC_URL,
     ingest_token: str | None = None,
     store_wrapper: Any = None,
+    passwords: Passwords | None = None,
+    hashing_slots: int | None = None,
 ) -> Env:
     location = f"sqlite:///{tmp_path / 'hermetic.db'}"
     upgrade(location)
@@ -143,8 +146,9 @@ def make_env(
         public_url=public_url,
         trusted_proxy=trusted_proxy,
         setup_code=SETUP_CODE,
-        passwords=CHEAP,
+        passwords=passwords or CHEAP,
         clock=clock,
+        hashing_slots=HASHING_SLOTS if hashing_slots is None else hashing_slots,
     )
     runs = SqlRunStore(location)
     app = create_app(runs, ["*"], ingest_token, accounts)

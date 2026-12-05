@@ -17,7 +17,8 @@ MAX_LENGTH = 1024  # bounds the work a request can ask for
 class Passwords:
     def __init__(self, hasher: PasswordHasher | None = None) -> None:
         self._hasher = hasher or PasswordHasher()  # argon2id
-        self._decoy: str | None = None
+        # Made now, not on first use, so the first unknown address costs the same as the rest.
+        self._decoy = self._hasher.hash("decoy for an address with no account")
 
     def hash(self, password: str) -> str:
         return self._hasher.hash(password)
@@ -26,8 +27,6 @@ class Passwords:
         """Whether `password` matches `stored`. With nothing stored (an unknown address) it
         still does the same work against a decoy, so the answer takes as long either way."""
         if stored is None:
-            if self._decoy is None:
-                self._decoy = self._hasher.hash("decoy for an address with no account")
             stored = self._decoy
             password = password + "!"  # never matches the decoy
         try:
