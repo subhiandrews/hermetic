@@ -75,20 +75,36 @@ def test_a_source_that_failed_is_delayed_by_the_account_wide_delay_up_to_a_minut
     assert throttle.wait("a", "ip0") == 0
 
 
-def test_attackers_never_delay_a_fresh_source_not_even_after_a_restart() -> None:
+def test_attackers_never_delay_a_fresh_source() -> None:
     clock = Time()
     throttle = SignInThrottle(clock)
-    for round_ in range(5):  # sources rotate and keep the account delayed for hours
+    for round_ in range(5):  # sources rotate and keep the account over its free attempts for hours
         for i in range(ACCOUNT_FREE + 20):
             throttle.attempt("owner", f"bot{round_}-{i}")
-        assert throttle.wait("owner", "bot0-0") > 0
+        assert throttle.wait("owner", f"bot{round_}-0") > 0
         assert throttle.wait("owner", "new-cafe") == 0  # the Owner on a new IP signs in at once
         clock.now += 30
-    assert SignInThrottle(clock).wait("owner", "home") == 0  # and from a fresh process
     throttle.attempt("owner", "new-cafe")  # a typo there counts, and then the delay applies
     assert throttle.wait("owner", "new-cafe") > 0
     throttle.succeeded("owner", "new-cafe")
     assert throttle.wait("owner", "new-cafe") == 0  # a right password clears it
+
+
+def test_the_delay_counts_from_the_sources_own_last_attempt_so_others_cannot_renew_it() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock)
+    for i in range(ACCOUNT_FREE + 20):  # attackers are already over the account's free attempts
+        throttle.attempt("owner", f"bot{i}")
+    throttle.attempt("owner", "home")  # the Owner's one typo
+    assert 0 < throttle.wait("owner", "home") <= ACCOUNT_MAX_DELAY
+    clock.now += ACCOUNT_MAX_DELAY - 1
+    for i in range(50):  # the attackers keep going, which used to renew the Owner's wait
+        throttle.attempt("owner", f"more{i}")
+    assert 0 < throttle.wait("owner", "home") <= 1
+    clock.now += 1
+    assert (
+        throttle.wait("owner", "home") == 0
+    )  # a minute after the Owner's own attempt, whatever others did
 
 
 def test_a_day_old_failure_no_longer_brings_the_account_delay() -> None:

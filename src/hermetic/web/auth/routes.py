@@ -217,7 +217,8 @@ def add_account_routes(router: FastAPI) -> None:
         value as `X-CSRF-Token` on every state-changing request). The session id is always new.
         Failures are throttled per (account, source IP) with growing delays, five from one
         source pause that source for 15 minutes, and a per-account delay across all sources applies
-        only to a source that already failed on the account, so it never locks the account."""
+        only to a source that already failed on the account and counts from that source's own last
+        attempt, so it never locks the account and other sources cannot renew it."""
         accounts = _accounts(request)
         body = await parse_json(request, SignInRequest)
         cookie, context = await accounts.sign_in(

@@ -2496,7 +2496,7 @@
     },
     "/api/auth/sign-in": {
       "post": {
-        "description": "Starts a session: sets the HttpOnly session cookie and a fresh CSRF cookie (send its\nvalue as `X-CSRF-Token` on every state-changing request). The session id is always new.\nFailures are throttled per (account, source IP) with growing delays, five from one\nsource pause that source for 15 minutes, and a per-account delay across all sources applies\nonly to a source that already failed on the account, so it never locks the account.",
+        "description": "Starts a session: sets the HttpOnly session cookie and a fresh CSRF cookie (send its\nvalue as `X-CSRF-Token` on every state-changing request). The session id is always new.\nFailures are throttled per (account, source IP) with growing delays, five from one\nsource pause that source for 15 minutes, and a per-account delay across all sources applies\nonly to a source that already failed on the account and counts from that source's own last\nattempt, so it never locks the account and other sources cannot renew it.",
         "operationId": "signIn",
         "requestBody": {
           "content": {

@@ -8,12 +8,15 @@ source address as the Owner (a shared NAT, or every visitor when the proxy chain
 to pass the client's address on: see `--proxy-hops`) can pause the Owner's sign-in from that source
 with five wrong passwords, again and again. An Owner on another source is unaffected. A second
 counter per account, across every source, adds a delay (at most a minute), but only to a source
-that has already failed on that account (an entry for that (account, source) with failures). A
+that has already failed on that account (an entry for that (account, source) with failures), and
+the delay counts from that source's own last attempt, so attempts from other sources can never push
+it later. A
 source with no failures on the account, including the Owner's fresh one (a new device, a new
 network, a restart), is never held by it, so attackers rotating sources cannot keep the delay
 renewing against the Owner and cannot lock the Owner out. The accepted residual risk: guessing
 across many fresh sources is bounded only by the per-source limits, the 12-character password
-minimum and the decoy cost, since each fresh source gets its first attempts unslowed.
+minimum and the decoy cost, since each fresh source gets its first attempts unslowed: a routed /48
+(256 sources) can make on the order of a thousand guesses an hour against one account.
 A third counter per source, across every address, delays a source that tries many addresses (the
 same bound, so cycling through made-up addresses does not dodge the per-account limits). Unknown
 addresses are counted exactly like known ones, so the reply tells nothing about who has an
@@ -101,14 +104,16 @@ class SignInThrottle:
     def wait(self, account: str, source: str) -> float:
         """Seconds to wait before this (account, source) may try again; 0 when it may. The
         account-wide delay applies only to a source that has failures of its own on this account
-        (and not a day old: `attempt` forgets those too)."""
+        (and not a day old: `attempt` forgets those too), and it is counted from that source's own
+        last attempt, so attempts from other sources can never push it later."""
         now = self._clock()
         mine = self._sources.get((account, source))
-        failed = mine is not None and mine.failures > 0 and now - mine.last <= SOURCE_FORGET
-        everyone = self._accounts.get(account) if failed else None
-        found = (mine, everyone, self._origins.get(source))
-        paused = max((c.until for c in found if c is not None), default=0.0) - now
-        return max(paused, 0.0)
+        until = [c.until for c in (mine, self._origins.get(source)) if c is not None]
+        if mine is not None and mine.failures > 0 and now - mine.last <= SOURCE_FORGET:
+            everyone = self._accounts.get(account)
+            if everyone is not None and now - everyone.last <= ACCOUNT_FORGET:
+                until.append(mine.last + _delay(everyone.failures - ACCOUNT_FREE))
+        return max(max(until, default=0.0) - now, 0.0)
 
     def attempt(self, account: str, source: str) -> Throttled | None:
         """Count an attempt, call it right after `wait` said 0 and before any `await`. Says which
@@ -128,7 +133,6 @@ class SignInThrottle:
         everyone.failures += 1
         everyone.last = now
         over = everyone.failures - ACCOUNT_FREE
-        everyone.until = now + _delay(over)
 
         origin = _touch(self._origins, source, now, self._max)
         if now - origin.last > ACCOUNT_FORGET:
