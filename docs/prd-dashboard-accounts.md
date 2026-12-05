@@ -47,14 +47,14 @@ Rules that always hold:
 
 **Register.** As the first user of an install I create the workspace.
 - Self-registration is available only while the install has no accounts. After that, people join only by invitation, and the sign-in page does not offer "Create an account".
-- To complete the first registration I enter a setup code, which proves I control the server: the value of `HERMETIC_API_TOKEN` when it is set, otherwise a one-time code printed to the server log at startup.
+- To complete the first registration I enter a setup code, which proves I control the server: a one-time code printed to the server log at startup. The shared `HERMETIC_API_TOKEN` is not accepted, because CI jobs and developers who record runs also hold it.
 - Email, password (12 or more characters) and workspace name; nothing else.
 - I cannot sign in until I open the verification link (valid 24 hours, single use); opening it creates the workspace with me as Owner.
 - Resending is limited to once a minute; an expired or used link offers a new one; the reply never says whether an address is registered.
 
 **Sign in.**
 - Email and password. A wrong email and a wrong password give the same message.
-- Failed sign-ins are throttled per (account, source IP) with growing delays; five failures from one source pause that source for 15 minutes. Another source can still sign in, so a stranger cannot lock the Owner out by repeating failures. The throttled reply is the same for an address that has no account, so it does not reveal who is registered.
+- Failed sign-ins are throttled per (account, source IP) with growing delays; five failures from one source pause that source for 15 minutes. Another source can still sign in, so a stranger cannot lock the Owner out by repeating failures. A per-account limit across all sources adds delay but never a hard lock, so guessing from many addresses is slowed too. The source IP comes from `X-Forwarded-For` only when a trusted proxy set it. The throttled reply is the same for an address that has no account, so it does not reveal who is registered.
 - An unverified account is told to verify, with a resend button.
 - Password reset sends a link valid 1 hour, single use; resetting ends every session.
 - A session ends after 12 hours idle, after 7 days in any case, on sign out and on password change elsewhere.
@@ -71,14 +71,14 @@ Rules that always hold:
 **Members.**
 - Owners and Admins see everyone with role, status (Active, Invited) and last activity.
 - Changing a role confirms first and takes effect on the person's next request.
-- Removing a person needs their email typed to confirm; the button is off until it matches; Cancel has focus. They are signed out everywhere and their API tokens stop working; runs they recorded stay in the history under their name.
+- Removing a person asks for their email to be typed to confirm (proposed, see decision 5); the button is off until it matches; Cancel has focus. They are signed out everywhere and their API tokens stop working; runs they recorded stay in the history under their name.
 
 **Transfer ownership.** As the Owner I hand the workspace to an Admin.
 - I pick an Admin and re-enter my password; I become an Admin; there is still exactly one Owner.
 - It is written to the audit log; I cannot undo it myself.
 
 **Record a run.** As a Developer (or above) I send runs from the CLI.
-- I create a named personal API token in Account; it is shown once and can only record runs; I can revoke it; its last use is shown.
+- I create a named personal API token in Account; it is shown once and can only record runs; I can revoke it; its last use is shown. Every use checks the owner's current role, so a token stops working when its owner is demoted to Viewer or removed.
 - `HERMETIC_API_TOKEN` takes that token. A revoked token gets 401 and the run is not stored.
 - Each recorded run is attributed in the audit log ("recorded run X on service Y via token Z").
 
@@ -94,7 +94,7 @@ Rules that always hold:
 - Cookie sessions (HttpOnly, Secure, SameSite=Lax) with CSRF protection on every state-changing route; session ids rotate at sign-in.
 - Rate limits on sign-in, resend and reset; no user enumeration on sign-in, reset, resend or invite.
 - Every API route declares the least role it needs through one shared dependency; a test fails if a route has no declaration. Reads require sign-in.
-- Role checks and the "one Owner, at least one Admin" rules are enforced on the server; the UI only mirrors them.
+- Role checks and the Owner rules (exactly one Owner, granted only by transfer; the Owner cannot be demoted, removed or leave) are enforced on the server; the UI only mirrors them.
 - Audit events are written in the same transaction as the change they record.
 - The server also masks credentials in ingested run records (today only the CLI does), so one client's leak does not become the workspace's.
 - Email is sent by a pluggable mailer (SMTP first). Printing links to the server log is an explicit opt-in flag, off by default, because a link is a bearer credential and anyone who can read the log could use it. With no mailer configured and the flag off, every flow that issues a link (registration, reset, invitation) is refused with a message saying how to configure SMTP.
@@ -143,7 +143,7 @@ Proposed in the design and not yet confirmed; the first two are the likeliest to
 3. One workspace per install now, with `org_id` in the schema.
 4. SMTP as the first mailer.
 5. Typed-email confirmation for removing a person (a plain confirm would also work).
-6. The setup code for the first registration, and per-(account, source IP) throttling instead of a hard per-account lock.
+6. A one-time setup code (from the server log) for the first registration, and per-(account, source IP) throttling plus a per-account delay instead of a hard per-account lock.
 
 ## Risks
 
