@@ -2094,7 +2094,7 @@
             "description": "The `Host` header is not one the server answers to (plain text)."
           },
           "422": {
-            "description": "The body is not a valid run record, the run's `service` differs from the address, or the `run_id` is not valid. For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message."
+            "description": "The body is not a valid run record, the run's `service` differs from the address, the `run_id` is not valid, or the record's `schema_version` is newer than the server's (the message names both versions; upgrade the server, or send a record this server's version can read). For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message."
           },
           "500": {
             "content": {

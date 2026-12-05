@@ -12,6 +12,7 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
+from hermetic.contract import SCHEMA_VERSION
 from hermetic.contract.coverage import RunCoverage
 from hermetic.contract.record import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT, RECENT_RUNS
 from hermetic.history import (
@@ -489,6 +490,49 @@ def test_a_run_id_the_store_cannot_use_is_a_client_error_not_a_server_error(run_
     response = client.post("/api/services/default/runs", content=body, headers=BEARER)
     assert response.status_code == 422 and "run id" in response.text
     assert client.get("/api/services").json() == []
+
+
+def test_a_run_newer_than_the_server_is_refused_naming_both_versions() -> None:
+    store = MemoryStore()
+    client = ingesting(store)
+    newer = SCHEMA_VERSION + 1
+    record = make_record("r1").model_dump(mode="json") | {"schema_version": newer}
+    response = client.post("/api/services/default/runs", content=json.dumps(record), headers=BEARER)
+    assert response.status_code == 422
+    assert f"schema_version is {newer}" in response.json()["detail"]
+    assert f"this server's {SCHEMA_VERSION}" in response.json()["detail"]
+    assert store.list("default") == []
+
+
+def test_a_newer_run_the_model_cannot_read_is_still_refused_as_too_new() -> None:
+    client = ingesting()
+    body = json.dumps({"schema_version": SCHEMA_VERSION + 1, "run_id": {"shape": "changed"}})
+    response = client.post("/api/services/default/runs", content=body, headers=BEARER)
+    assert response.status_code == 422 and "newer than this server's" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("version", [True, "9", 0, SCHEMA_VERSION])
+def test_a_bad_version_in_an_unreadable_run_is_an_ordinary_validation_error(
+    version: object,
+) -> None:
+    client = ingesting()
+    body = json.dumps({"schema_version": version, "run_id": 1})
+    response = client.post("/api/services/default/runs", content=body, headers=BEARER)
+    assert response.status_code == 422 and isinstance(response.json()["detail"], list)
+
+
+def test_older_and_unversioned_runs_are_still_accepted() -> None:
+    client = ingesting()
+    record = make_record("r1").model_dump(mode="json")
+    older = json.dumps(record | {"schema_version": SCHEMA_VERSION - 1})
+    assert (
+        client.post("/api/services/default/runs", content=older, headers=BEARER).status_code == 201
+    )
+    del record["schema_version"], record["run_id"]
+    legacy = json.dumps(record | {"run_id": "r2"})
+    assert (
+        client.post("/api/services/default/runs", content=legacy, headers=BEARER).status_code == 201
+    )
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hermetic.contract import SCHEMA_VERSION
 from hermetic.contract.coverage import CodeCoverage, SpecCoverage, lines_percent, percent
 from hermetic.contract.service import DEFAULT_SERVICE, SERVICE_PATTERN
 from hermetic.contract.usage import GenerationUsage
@@ -266,7 +267,7 @@ class AuthUse(_Frozen):
 class RunRecord(_Frozen):
     # Records written before services existed have neither field; they read as version 1 of the
     # default service. A server refuses a record newer than its own SCHEMA_VERSION.
-    schema_version: int = 1
+    schema_version: int = SCHEMA_VERSION
     service: str = Field(default=DEFAULT_SERVICE, pattern=SERVICE_PATTERN)
     run_id: str
     started_at: str  # ISO 8601, UTC

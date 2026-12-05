@@ -50,3 +50,5 @@ curl -s -X POST "$BASE/api/services/petstore/runs" \
 ```
 
 Regenerate the spec after changing `src/hermetic/web/app.py` or the history models with `uv run python scripts/export-openapi.py`. Changes are additive within a version (see Database in `docs/architecture.md`).
+
+**Versions.** Every run record has a `schema_version`. Within a version changes are additive and new fields have defaults, so older records still read; a breaking change bumps the version. Posting a record whose `schema_version` is newer than the server's is a 422 whose `detail` names both versions; older records are accepted. The API's own version is `info.version` of the spec.

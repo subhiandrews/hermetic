@@ -167,6 +167,10 @@ A run can hold thousands of results with large payloads, so a view of one run do
 - **Store errors never reach a client or the log.** A missing or malformed run id is a 404 and an unreadable run is a generic 500; every response, errors included, carries the security headers. The store's message can quote the record (a corrupt file's validation error does), so only the kind of failure is logged.
 - **The run list is capped**, because history only grows: `/api/services/<service>/runs` returns the newest 200 unless `limit` says otherwise, and the dashboard shows what it gets.
 
+### Versioning the run record
+
+A run record carries `schema_version` (`SCHEMA_VERSION` in `hermetic.contract`; `runs.schema_version` holds it in the database). The rule: within a version, changes are additive and every new field has a default, so older records still read (they read as the field's default, "none"); a breaking change (a rename, a removal, a retyped field, a changed meaning) bumps `SCHEMA_VERSION`. The runner writes the current version, and stores keep reading older records. The ingest route (`POST /api/services/<service>/runs`) accepts a record of the server's version or older, and refuses a newer one with a 422 that names both versions (`the run's schema_version is 2, newer than this server's 1: upgrade the server, ...`), even when the newer record no longer fits the server's model; nothing is stored. The HTTP API's own version (`API_VERSION`, the `info.version` of `docs/api/openapi.json`) is separate and covers paths and envelopes.
+
 ### Database
 
 History can live in a SQL database instead of files, so a server and many writers share it. PostgreSQL is the one built for and tested against (`postgresql://user:password@host/db`); the store is written with SQLAlchemy and keeps to portable column types, so another mainstream database should need a driver rather than a rewrite, but only PostgreSQL and SQLite (the unit tests) are exercised. `hermetic run` and `hermetic serve` take a database URL (`postgresql://`, `postgres://`, `sqlite:///path`) where they take a history directory.

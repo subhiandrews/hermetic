@@ -3,6 +3,7 @@ an endpoint that accepts runs from `hermetic run`. The UI is the separate `front
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import threading
@@ -18,6 +19,8 @@ from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from hermetic.contract import API_VERSION as CONTRACT_API_VERSION
+from hermetic.contract import SCHEMA_VERSION
 from hermetic.contract.coverage import RunCoverage
 from hermetic.contract.record import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT
 from hermetic.history import (
@@ -48,7 +51,7 @@ DEFAULT_RUN_LIMIT = 200
 MAX_RUN_LIMIT = 10_000
 MAX_INGEST_BYTES = 10 * 1024 * 1024  # a run with every exchange recorded is far below this
 
-API_VERSION = "1"  # of the HTTP API in docs/api/openapi.json, not of the package
+API_VERSION = str(CONTRACT_API_VERSION)  # of the HTTP API in docs/api/openapi.json
 
 _DESCRIPTION = """\
 The run history behind the Hermetic dashboard: services, their runs, the results of a run and
@@ -112,7 +115,9 @@ _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
     422: {
         "description": (
             "The body is not a valid run record, the run's `service` differs from the address, "
-            "or the `run_id` is not valid. For a bad record `detail` lists `{loc, msg}` "
+            "the `run_id` is not valid, or the record's `schema_version` is newer than the "
+            "server's (the message names both versions; upgrade the server, or send a record "
+            "this server's version can read). For a bad record `detail` lists `{loc, msg}` "
             "problems (never the input); otherwise it is a message."
         )
     },
@@ -123,6 +128,24 @@ _LIMIT_DOC = "The most runs to return, newest first."
 _SERVICE = PathParam(description="The service name.")
 _RUN_ID = PathParam(description="The run id, unique only within its service.")
 _bearer = HTTPBearer(auto_error=False, description="The server's `HERMETIC_API_TOKEN`.")
+
+
+def _too_new(version: int) -> str:
+    return (
+        f"the run's schema_version is {version}, newer than this server's {SCHEMA_VERSION}: "
+        "upgrade the server, or send a record this version can read"
+    )
+
+
+def _newer_schema(body: bytes) -> int | None:
+    """The `schema_version` of a body this server cannot read, when it is newer than its own."""
+    try:
+        version = json.loads(body).get("schema_version")
+    except (ValueError, AttributeError):
+        return None
+    if isinstance(version, int) and not isinstance(version, bool) and version > SCHEMA_VERSION:
+        return version
+    return None
 
 
 def _harden(response: Response, path: str) -> None:
@@ -325,6 +348,10 @@ def create_app(
         try:
             record = await run_in_threadpool(RunRecord.model_validate_json, body)
         except ValidationError as exc:
+            # A newer record may not fit this server's model at all: say so, not what is wrong.
+            newer = _newer_schema(body)
+            if newer is not None:
+                raise HTTPException(422, _too_new(newer)) from exc
             # Only where and what, never the input: it is untrusted and may hold secrets. A dict
             # key is input too, and pydantic puts it in the location, so only names the model
             # declares (and list positions) are kept.
@@ -333,6 +360,8 @@ def create_app(
                 for e in exc.errors(include_input=False, include_url=False, include_context=False)
             ]
             raise HTTPException(422, problems) from exc
+        if record.schema_version > SCHEMA_VERSION:
+            raise HTTPException(422, _too_new(record.schema_version))
         if record.service != service:
             raise HTTPException(422, "the run's service does not match the address")
         if not is_valid_run_id(record.run_id):
