@@ -12,7 +12,7 @@ from hermetic.history.store import RunStoreError
 
 DASHBOARD_HINT = 'this needs the dashboard extra: pip install "hermetic-agent[dashboard]"'
 DASHBOARD_MODULES = frozenset(
-    {"alembic", "fastapi", "psycopg", "sqlalchemy", "starlette", "uvicorn"}
+    {"alembic", "argon2", "fastapi", "psycopg", "sqlalchemy", "starlette", "uvicorn"}
 )
 
 

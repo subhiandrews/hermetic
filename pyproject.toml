@@ -39,6 +39,7 @@ dependencies = [
 # a file or http history work without. Tests and CI install every extra (`--all-extras`).
 dashboard = [
   "alembic>=1.14",
+  "argon2-cffi>=23.1",
   "fastapi>=0.165.0",
   "psycopg[binary]>=3.2",
   "sqlalchemy>=2.0.36",
