@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Accept invitation</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="hermetic.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="t" data-theme="{{theme}}" style="min-height: 780px; display: flex; flex-direction: column">
+<div class="top"><span class="brand">
+<svg width="28" height="28" viewBox="0 0 48 48" role="img" aria-label="Hermetic"><polygon points="24,4 41.3,14 41.3,34 24,44 6.7,34 6.7,14" fill="#4f46e5" stroke="#4f46e5" stroke-width="4" stroke-linejoin="round"/><rect x="15.5" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="27.9" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="17.5" y="21.7" width="13" height="4.6" rx="2.3" fill="#fff"/></svg>
+hermetic</span></div>
+<div style="flex: 1 1 0; display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start; justify-content: center; padding: 48px 24px">
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 416px">
+<span class="small muted">The invitation link</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 20px">
+<div class="col" style="gap: 8px">
+<span class="small muted">Priya Nair invited you to</span>
+<h1>Acme Payments</h1>
+<div class="row" style="gap: 8px"><span class="small muted">You will join as</span><span class="badge viewer">Viewer</span></div>
+<p class="small muted">Viewers can see the dashboard. An admin can change your role later.</p>
+</div>
+<div class="field"><label for="ie">Email</label><input id="ie" class="input" type="email" value="sam@acme.example" readonly aria-describedby="ie-h"><span id="ie-h" class="hint">Set by the invitation. It cannot be changed here.</span></div>
+<div class="field"><label for="in">Your name</label><input id="in" class="input" type="text" value="Sam Okafor" autocomplete="name"></div>
+<div class="field"><label for="ip">Create a password</label><input id="ip" class="input" type="password" value="orchid lantern carpet" autocomplete="new-password"><span class="hint">At least 12 characters.</span></div>
+<button class="btn primary block" type="button">Accept invitation and sign in</button>
+<p class="small muted">Already have an account in another workspace? <a class="link" href="SignIn.dc.html">Sign in</a> to accept it there.</p>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 416px">
+<span class="small muted">If the link cannot be used</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<span class="badge bad" style="align-self: flex-start">Invitation expired</span>
+<h2>This invitation has expired</h2>
+<p class="muted">Invitations last 7 days and work once. Ask Priya Nair or another admin of Acme Payments to send a new one.</p>
+</div>
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<span class="badge bad" style="align-self: flex-start">Invitation cancelled</span>
+<h2>This invitation was cancelled</h2>
+<p class="muted">An admin withdrew it. Contact them if you think this is a mistake.</p>
+</div>
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<span class="badge ok" style="align-self: flex-start">Already accepted</span>
+<h2>You already joined</h2>
+<p class="muted">This invitation was used. <a class="link" href="SignIn.dc.html">Sign in</a> to continue.</p>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light","section":"Look"},"$preview":{"width":1280,"height":780}}'>
+class Component extends DCLogic {
+renderVals() {
+return { theme: this.props.theme ?? 'light' };
+}
+}
+</script>
+</body>
+</html>

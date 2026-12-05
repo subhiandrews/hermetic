@@ -1,6 +1,6 @@
 # PRD: Hermetic dashboard
 
-Status: v1 delivered. Design: [design/dashboard-frontend.md](design/dashboard-frontend.md). API: [api/README.md](api/README.md). Install and run: [dashboard.md](dashboard.md).
+Status: v1 delivered. Design: [design/dashboard-frontend.md](design/dashboard-frontend.md). API: [api/README.md](api/README.md). Install and run: [dashboard.md](dashboard.md). Next iteration (accounts, roles, audit trail): [prd-dashboard-accounts.md](prd-dashboard-accounts.md).
 
 ## Problem
 
@@ -9,7 +9,7 @@ Status: v1 delivered. Design: [design/dashboard-frontend.md](design/dashboard-fr
 ## Users
 
 - **Today:** one team, one open dashboard. Whoever can reach the server can read; whoever holds the API token can send runs.
-- **Later:** accounts with roles. Admin (users, settings), owner (a service's settings and tickets), developer (read, copy, file tickets), viewer (read only).
+- **Later:** accounts with roles, now specified in [prd-dashboard-accounts.md](prd-dashboard-accounts.md) (Owner, Admin, Developer, Viewer). The role sketch that stood here (owner as a service's owner, tickets) is superseded.
 
 ## Goals
 
@@ -20,7 +20,7 @@ Status: v1 delivered. Design: [design/dashboard-frontend.md](design/dashboard-fr
 
 ## Non-goals (v1)
 
-- Sign-in, users and roles (roadmap).
+- Sign-in, users and roles (next iteration: [prd-dashboard-accounts.md](prd-dashboard-accounts.md)).
 - Starting or scheduling runs from the UI.
 - Editing tests, specs or the manifest.
 - Live updates (the page refetches on focus; there is no push).
@@ -81,7 +81,7 @@ Status: v1 delivered. Design: [design/dashboard-frontend.md](design/dashboard-fr
 
 ## Roadmap
 
-1. **Authentication and user management:** sign-in, then roles (admin, owner, developer, viewer) and an admin UI. The API and schema must leave room for per-user and per-service permissions, and the token for ingest stays for machines.
+1. **Authentication and user management:** specified in [prd-dashboard-accounts.md](prd-dashboard-accounts.md) (four roles, invitations, audit trail; personal tokens for ingest). Per-service permissions stay out of that iteration, and its schema leaves room for them.
 2. **An agent that improves the product, and ticketing:** a failure becomes a ticket (Jira, GitHub issues) with the curl and evidence attached, and an agent can propose fixes to the tests or the service. The schema and the API must not block this: stable ids for runs, results and failure signatures (`cause_signature`), additive fields for ticket links, and room for new endpoints.
 3. **Pagination of `/api/services`** with server-side search.
 4. **Run duration** in the run summary and on History and Run.

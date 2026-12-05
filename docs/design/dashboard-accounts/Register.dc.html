@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Register</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="hermetic.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="t" data-theme="{{theme}}" style="min-height: 780px; display: flex; flex-direction: column">
+<div class="top"><span class="brand">
+<svg width="28" height="28" viewBox="0 0 48 48" role="img" aria-label="Hermetic"><polygon points="24,4 41.3,14 41.3,34 24,44 6.7,34 6.7,14" fill="#4f46e5" stroke="#4f46e5" stroke-width="4" stroke-linejoin="round"/><rect x="15.5" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="27.9" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="17.5" y="21.7" width="13" height="4.6" rx="2.3" fill="#fff"/></svg>
+hermetic</span>
+<span class="right muted">Already have an account? <a class="link" href="SignIn.dc.html">Sign in</a></span></div>
+<div style="flex: 1 1 0; display: flex; flex-wrap: wrap; gap: 48px; align-items: center; justify-content: center; padding: 48px 24px">
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 416px">
+<span class="small muted">Step 1 of 2</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 20px">
+<div class="col" style="gap: 6px"><h1>Create your account</h1><p class="muted">You will be the owner of this Hermetic workspace. You can invite your team afterwards.</p></div>
+<div class="field"><label for="email">Work email</label><input id="email" class="input" type="email" value="dana@acme.example" autocomplete="email"><span class="hint">We send a link to confirm this address.</span></div>
+<div class="field"><label for="pw">Password</label><input id="pw" class="input" type="password" value="correct horse battery" autocomplete="new-password"><span class="hint">At least 12 characters. A passphrase works well.</span></div>
+<div class="field"><label for="org">Workspace name</label><input id="org" class="input" type="text" value="Acme Payments"><span class="hint">Shown to people you invite. You can change it later.</span></div>
+<button class="btn primary block" type="button">Create account</button>
+<p class="small muted">By creating an account you agree to the terms. Nothing is shared until you verify your email.</p>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 416px">
+<span class="small muted">Step 2 of 2: what appears next</span>
+<div class="card" style="display: flex; flex-direction: column; gap: 20px">
+<div class="avatar" style="width: 48px; height: 48px" aria-hidden="true">@</div>
+<div class="col" style="gap: 6px"><h1>Check your email</h1><p class="muted">We sent a link to <b class="t2">dana@acme.example</b>. Open it on this device to finish creating your workspace.</p></div>
+<div class="alert info"><span>The link works once and expires in 24 hours. Until you open it you cannot sign in.</span></div>
+<button class="btn block" type="button">Send a new link</button>
+<p class="small muted">Wrong address? <a class="link" href="Register.dc.html">Start again</a>. Nothing arrived? Check spam, then resend. You can resend once a minute.</p>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light","section":"Look"},"$preview":{"width":1280,"height":780}}'>
+class Component extends DCLogic {
+renderVals() {
+return { theme: this.props.theme ?? 'light' };
+}
+}
+</script>
+</body>
+</html>

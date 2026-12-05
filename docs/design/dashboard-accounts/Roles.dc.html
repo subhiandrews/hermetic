@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Roles</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="hermetic.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.tbl td.c,.tbl th.c{text-align:center}
+</style>
+</helmet>
+<div class="t" data-theme="{{theme}}" style="min-height: 1020px; display: flex; flex-direction: column">
+<div class="page">
+<div class="col" style="gap: 4px"><h1>Roles</h1><p class="muted">What each role can do. A person has exactly one role in a workspace.</p></div>
+<div class="card flush">
+<table class="tbl" aria-label="What each role can do">
+<thead><tr><th>Can…</th><th class="c"><span class="badge viewer">Viewer</span></th><th class="c"><span class="badge dev">Developer</span></th><th class="c"><span class="badge admin">Admin</span></th><th class="c"><span class="badge owner">Owner</span></th></tr></thead>
+<tbody>
+<tr><td><b>See the dashboard</b><div class="small muted">Services, runs, tests, coverage, canary</div></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td></tr>
+<tr><td><b>Record a run</b><div class="small muted">Create API tokens and send runs from the CLI</div></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td></tr>
+<tr><td><b>Invite people</b><div class="small muted">Default role Viewer</div></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td></tr>
+<tr><td><b>Change roles</b><div class="small muted">Including their own; never the Owner's</div></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td></tr>
+<tr><td><b>Remove members, revoke invitations</b></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td></tr>
+<tr><td><b>See and export the audit log</b></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td></tr>
+<tr><td><b>Transfer ownership</b></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td></tr>
+<tr><td><b>Billing and account information</b><div class="small muted">Not built yet; the entry is reserved</div></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap n" role="img" aria-label="No">–</span></td><td class="c"><span class="cap y" role="img" aria-label="Yes">✓</span></td></tr>
+</tbody>
+</table>
+</div>
+
+<div class="col" style="gap: 6px"><h2>What each role sees in the header</h2><p class="muted">A control a role can never use is absent, not greyed out. A control the role normally has but cannot use right now is disabled, with the reason beside it.</p></div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div class="card flush" style="flex: 1 1 360px"><div class="top" style="border-bottom: 0; padding: 0 16px">
+<nav class="nav" aria-label="Viewer header"><a href="Roles.dc.html" aria-current="page">Services</a></nav>
+<span class="who right"><span class="avatar" aria-hidden="true">LP</span><span class="badge viewer">Viewer</span></span></div>
+<div style="padding: 0 16px 16px" class="small muted">Viewer: Services only. No Members, no Audit log, no API tokens, no "record" help text.</div></div>
+<div class="card flush" style="flex: 1 1 360px"><div class="top" style="border-bottom: 0; padding: 0 16px">
+<nav class="nav" aria-label="Developer header"><a href="Roles.dc.html" aria-current="page">Services</a></nav>
+<span class="who right"><span class="avatar" aria-hidden="true">MS</span><span class="badge dev">Developer</span></span></div>
+<div style="padding: 0 16px 16px" class="small muted">Developer: Services, plus Account › API tokens. The Services page shows "How to record a run".</div></div>
+<div class="card flush" style="flex: 1 1 360px"><div class="top" style="border-bottom: 0; padding: 0 16px">
+<nav class="nav" aria-label="Admin header"><a href="Roles.dc.html" aria-current="page">Services</a><a href="Members.dc.html">Members</a><a href="Audit.dc.html">Audit log</a></nav>
+<span class="who right"><span class="avatar" aria-hidden="true">PN</span><span class="badge admin">Admin</span></span></div>
+<div style="padding: 0 16px 16px" class="small muted">Admin: adds Members and Audit log. Owner adds the Billing entry in Account.</div></div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div class="card col" style="flex: 1 1 360px; gap: 12px"><h3>Disabled with a reason</h3>
+<div class="row wrap"><button class="btn off" type="button" disabled aria-describedby="why1">Change role</button><span id="why1" class="small muted">You cannot change the Owner's role. Transfer ownership instead.</span></div>
+<div class="row wrap"><button class="btn off" type="button" disabled aria-describedby="why2">Remove</button><span id="why2" class="small muted">The last Admin cannot be removed.</span></div></div>
+<div class="card col" style="flex: 1 1 360px; gap: 12px"><h3>When a Viewer opens a page they cannot use</h3>
+<div class="alert warn"><span>Your role (Viewer) cannot open the audit log. Ask an admin of Acme Payments if you need access.</span></div>
+<p class="small muted">Same message from the API: 403 with the role needed, never a blank page.</p></div>
+<div class="card col" style="flex: 1 1 360px; gap: 12px"><h3>Later, with SSO</h3>
+<p class="muted">The company's identity provider decides who someone is. Hermetic keeps the four roles and maps IdP groups to them (for example group "hermetic-admins" → Admin). Local passwords can then be turned off per workspace.</p></div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light","section":"Look"},"$preview":{"width":1280,"height":1020}}'>
+class Component extends DCLogic {
+renderVals() {
+return { theme: this.props.theme ?? 'light' };
+}
+}
+</script>
+</body>
+</html>

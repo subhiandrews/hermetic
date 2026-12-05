@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Account</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="hermetic.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="t" data-theme="{{theme}}" style="min-height: 900px; display: flex; flex-direction: column">
+<div class="top">
+<span class="brand"><svg width="28" height="28" viewBox="0 0 48 48" role="img" aria-label="Hermetic"><polygon points="24,4 41.3,14 41.3,34 24,44 6.7,34 6.7,14" fill="#4f46e5" stroke="#4f46e5" stroke-width="4" stroke-linejoin="round"/><rect x="15.5" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="27.9" y="14.5" width="4.6" height="19" rx="2.3" fill="#fff"/><rect x="17.5" y="21.7" width="13" height="4.6" rx="2.3" fill="#fff"/></svg>hermetic</span>
+<nav class="nav" aria-label="Main"><a href="Roles.dc.html">Services</a><a href="Members.dc.html">Members</a><a href="Audit.dc.html">Audit log</a></nav>
+<a class="who right" href="Account.dc.html" aria-current="page"><span class="avatar" aria-hidden="true">DW</span><span class="col" style="line-height: 18px"><b style="font-size: 13px">Dana Whitfield</b><span class="small muted">Acme Payments</span></span><span class="badge owner">Owner</span></a>
+</div>
+<div class="page">
+<h1>Account</h1>
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+<div class="col grow" style="gap: 24px; flex-basis: 420px">
+<div class="card col" style="gap: 16px"><h2>Profile</h2>
+<div class="field"><label for="a1">Name</label><input id="a1" class="input" type="text" value="Dana Whitfield"></div>
+<div class="field"><label for="a2">Email</label><input id="a2" class="input" type="email" value="dana@acme.example" readonly><span class="hint">Changing your email needs a new verification. Contact an admin if you must change it.</span></div>
+<div class="row"><span class="muted">Role</span><span class="badge owner">Owner</span><span class="small muted">Only an Owner or Admin can change roles.</span></div>
+<button class="btn primary" type="button" style="align-self: flex-start">Save profile</button></div>
+<div class="card col" style="gap: 16px"><h2>Password</h2>
+<div class="field"><label for="a3">Current password</label><input id="a3" class="input" type="password" value="correct horse battery"></div>
+<div class="field"><label for="a4">New password</label><input id="a4" class="input" type="password" value="" placeholder="At least 12 characters"></div>
+<div class="alert info"><span>Changing it signs you out on other devices.</span></div>
+<button class="btn" type="button" style="align-self: flex-start">Change password</button></div>
+</div>
+<div class="col grow" style="gap: 24px; flex-basis: 480px">
+<div class="card col" style="gap: 16px"><div class="row"><h2>API tokens</h2><button class="btn primary right" type="button">New token</button></div>
+<p class="muted">A token lets the CLI record runs as you. Developers, Admins and Owners can create them; a Viewer cannot. Each recorded run is attributed to the token's owner in the audit log.</p>
+<div class="alert ok" role="status"><div class="col" style="gap: 6px"><b>Token created. Copy it now: it is shown once.</b><div class="row" style="gap: 8px"><code class="mono" style="background: var(--code); color: #e4e7ec; padding: 8px 10px; border-radius: 8px; word-break: break-all">hm_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</code><button class="btn" type="button">Copy</button></div></div></div>
+<table class="tbl" aria-label="API tokens" style="border: 1px solid var(--border); border-radius: 8px; overflow: hidden">
+<thead><tr><th>Name</th><th>Created</th><th>Last used</th><th><span style="position: absolute; left: -9999px">Actions</span></th></tr></thead>
+<tbody>
+<tr><td><b>ci-main</b><div class="small muted mono">hm_…a41c</div></td><td class="muted">Dec 2</td><td class="muted">2 hours ago</td><td><button class="btn danger" type="button" style="min-height: 36px">Revoke</button></td></tr>
+<tr><td><b>laptop</b><div class="small muted mono">hm_…77de</div></td><td class="muted">Dec 3</td><td class="muted">Never</td><td><button class="btn danger" type="button" style="min-height: 36px">Revoke</button></td></tr>
+</tbody></table>
+<p class="small muted">The old shared ingest token still works for now and is shown to admins as "deprecated" with a date it stops.</p></div>
+<div class="card col" style="gap: 12px"><div class="row"><h2>Billing</h2><span class="badge pend">Not available yet</span></div>
+<p class="muted">Owners will see plan, invoices and payment details here. Nothing to set up today.</p>
+<p class="small muted">Visible to the Owner only. Admins and below never see this entry.</p></div>
+<div class="card col" style="gap: 12px"><h2>Ownership</h2><p class="muted">Hand the workspace to an Admin. You become an Admin.</p><button class="btn danger" type="button" style="align-self: flex-start">Transfer ownership…</button></div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light","section":"Look"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return { theme: this.props.theme ?? 'light' };
+}
+}
+</script>
+</body>
+</html>
