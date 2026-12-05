@@ -477,13 +477,18 @@ def test_opening_and_accepting_are_rate_limited_per_source_like_the_other_public
         for _ in range(11)
     ]
     assert codes == [400] * 10 + [429]
-    limited = browser.post("/api/invitations/preview", json={"token": "x"}, headers=csrf)
-    assert limited.status_code == 429 and "retry-after" in limited.headers  # one table for both
+    # Previewing has a budget of its own: a page that previews and then accepts costs one of each.
+    previews = [
+        browser.post("/api/invitations/preview", json={"token": "x"}, headers=csrf).status_code
+        for _ in range(11)
+    ]
+    assert previews == [400] * 10 + [429]
     env.clock.advance(seconds=601)
     assert (
         browser.post("/api/invitations/preview", json={"token": "x"}, headers=csrf).status_code
         == 400
     )
+    assert browser.post("/api/invitations/accept", json=body, headers=csrf).status_code == 400
 
 
 def test_a_made_up_link_costs_no_argon2_hash_and_a_busy_server_leaves_a_real_one_unused(
@@ -955,3 +960,47 @@ def test_a_server_without_a_database_answers_404_for_every_new_route(tmp_path: P
         reply = client.request(method, path, json={})
         assert reply.status_code == 404, path
         assert "database history" in reply.json()["detail"]
+
+
+# --- an invitation does not outlive its inviter's right to grant the role ---
+
+
+def test_removing_an_admin_revokes_the_invitations_they_issued(env: Env, owner: Person) -> None:
+    admin = join(env, owner, "admin@example.test", "admin")
+    token = invite(env, admin, "friend@example.test", "admin")
+    kept = invite(env, owner, "other@example.test", "viewer")
+    assert owner.call("DELETE", f"/api/members/{user_id(env, admin.email)}").status_code == 200
+    assert accept_status(env, token) == 400  # the standard answer for a link that is not open
+    assert open_invitations(env) == 1
+    (event,) = by_action(env, "invite.revoked")
+    assert event == {"email": "friend@example.test", "role": "admin"}
+    assert accept_status(env, kept) == 200  # an invitation from someone still entitled stays
+
+
+def test_demoting_an_admin_revokes_their_invitations_but_a_change_among_admins_does_not(
+    env: Env, owner: Person
+) -> None:
+    admin = join(env, owner, "admin@example.test", "admin")
+    token = invite(env, admin, "friend@example.test", "admin")
+    the_id = user_id(env, admin.email)
+    assert owner.call("PATCH", f"/api/members/{the_id}", {"role": "admin"}).status_code == 200
+    assert open_invitations(env) == 1  # no change of role, nothing revoked
+    assert owner.call("PATCH", f"/api/members/{the_id}", {"role": "developer"}).status_code == 200
+    assert open_invitations(env) == 0
+    assert accept_status(env, token) == 400
+
+
+# --- a resend is a mail too ---
+
+
+def test_resends_count_against_the_admins_hourly_cap(
+    env: Env, owner: Person, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hermetic.web.auth.service.INVITES_PER_PERSON", (3, 3600.0))
+    invite(env, owner, "one@example.test")  # 1 of 3
+    (pending,) = owner.call("GET", "/api/members").json()["invitations"]
+    for _ in range(2):  # 2 and 3
+        assert owner.call("POST", f"/api/invitations/{pending['id']}/resend").status_code == 202
+        env.clock.advance(seconds=61)
+    capped = owner.call("POST", f"/api/invitations/{pending['id']}/resend")
+    assert capped.status_code == 429 and "retry-after" in capped.headers

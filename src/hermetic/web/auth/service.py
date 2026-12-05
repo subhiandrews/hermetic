@@ -43,7 +43,7 @@ RESET_LINK = timedelta(hours=1)
 INVITE_LINK = timedelta(days=7)
 RESEND_EVERY = 60.0  # seconds between links to one address
 INVITES_PER_PERSON = (100, 3600.0)  # addresses one Admin can invite per hour (a mail each)
-ACCEPT_PER_SOURCE = (10, 600.0)  # invitation previews and acceptances per source per 10 minutes
+ACCEPT_PER_SOURCE = (10, 600.0)  # invitation previews, and acceptances, per source per 10 minutes
 # Per source per 10 minutes, for each of: register (setup-code tries), resend, reset.
 PER_SOURCE = (10, 600.0)
 CONFIRM_PER_SOURCE = (10, 600.0)  # password-reset confirmations per source per 10 minutes
@@ -108,6 +108,9 @@ class Accounts:
         # Two tables, so addresses a source makes up cannot crowd out the per-source entries.
         self.limits = RateLimiter(lambda: clock().timestamp())  # per source
         self.addresses = RateLimiter(lambda: clock().timestamp())  # per address
+        # Signed-in Admins' invitation keys, apart from the public routes' tables above, so
+        # neither side can fill the other's table.
+        self.invites = RateLimiter(lambda: clock().timestamp())
         self._workspace = False  # once true it stays true: accounts are never removed
         self._hashing_slots = hashing_slots
         self._hashing_now = 0
@@ -446,7 +449,7 @@ class Accounts:
         mailer = self.need_mail()
         tokens = {email: new_token() for email in dict.fromkeys(emails)}
         for _ in tokens:  # a mail each: one person cannot make the server a mail cannon
-            self._limit(("invite", context.user.id), *INVITES_PER_PERSON, table=self.addresses)
+            self._limit(("invite", context.user.id), *INVITES_PER_PERSON, table=self.invites)
         now = self.clock()
         records = await self._rules(
             lambda: self.store.invite(
@@ -473,7 +476,10 @@ class Accounts:
     ) -> InvitationRecord:
         """A new link (valid 7 days) replaces the earlier one, which stops working."""
         mailer = self.need_mail()
-        self._limit(("resend-invitation", invitation_id), 1, RESEND_EVERY, table=self.addresses)
+        # The person's cap first (a resend is a mail too), then the one-a-minute key: a made-up
+        # id adds a key only after the person has passed their own limit.
+        self._limit(("invite", context.user.id), *INVITES_PER_PERSON, table=self.invites)
+        self._limit(("resend-invitation", invitation_id), 1, RESEND_EVERY, table=self.invites)
         token = new_token()
         now = self.clock()
         record = await self._rules(
@@ -506,7 +512,7 @@ class Accounts:
     async def preview_invitation(self, token: str, source_ip: str | None) -> InvitationPreview:
         """What the invitation page shows. Unknown, expired, revoked and used links get one
         reply."""
-        self._limit_source("accept", source_ip, ACCEPT_PER_SOURCE)
+        self._limit_source("preview", source_ip, ACCEPT_PER_SOURCE)
         preview = await run_in_threadpool(
             lambda: self.store.invitation_preview(token_hash=hash_token(token), now=self.clock())
         )

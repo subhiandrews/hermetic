@@ -351,7 +351,8 @@ export interface paths {
         /**
          * Hand the workspace to an Admin
          * @description Owner only. Needs the Owner's own password: a wrong one counts against the same
-         *     throttle as a wrong sign-in and gets the same reply (403). The target must be an Admin;
+         *     throttle as a wrong sign-in, but the reply is the change-password one (403, "the current
+         *     password is wrong"), not the sign-in 401. The target must be an Admin;
          *     in one transaction they become the Owner and the old Owner becomes an Admin.
          */
         post: operations["transferOwnership"];
@@ -2291,7 +2292,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description accounts are not configured on this server: they need a database history */
+            /** @description accounts are not configured on this server: they need a database history; or there is no such member or open invitation. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2552,7 +2553,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description accounts are not configured on this server: they need a database history */
+            /** @description accounts are not configured on this server: they need a database history; or there is no such member or open invitation. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2631,7 +2632,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description accounts are not configured on this server: they need a database history */
+            /** @description accounts are not configured on this server: they need a database history; or there is no such member or open invitation. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2714,7 +2715,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A missing or wrong CSRF token, or a role that is too low. */
+            /** @description A role that is too low. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2785,7 +2786,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description accounts are not configured on this server: they need a database history */
+            /** @description accounts are not configured on this server: they need a database history; or there is no such member or open invitation. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2883,7 +2884,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description accounts are not configured on this server: they need a database history */
+            /** @description accounts are not configured on this server: they need a database history; or there is no such member or open invitation. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2966,7 +2967,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description accounts are not configured on this server: they need a database history */
+            /** @description accounts are not configured on this server: they need a database history; or there is no such member or open invitation. */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -162,6 +162,42 @@ def _admin(members: dict[int, MembershipRow], actor_user_id: int) -> MembershipR
     return row
 
 
+def _revoke_issued(
+    session: Session,
+    org_id: int,
+    inviter_id: int,
+    actor_user_id: int,
+    now: datetime,
+    source_ip: str | None,
+) -> None:
+    """End the open invitations a person issued when they stop being an Admin (removed or
+    demoted): a link they sent would otherwise grant a role they can no longer grant."""
+    for row in session.scalars(
+        select(InvitationRow)
+        .where(
+            InvitationRow.org_id == org_id,
+            InvitationRow.invited_by == inviter_id,
+            InvitationRow.accepted_at.is_(None),
+            InvitationRow.revoked_at.is_(None),
+        )
+        .order_by(InvitationRow.id)
+        .with_for_update()
+    ):
+        row.revoked_at = now
+        _audit(
+            session,
+            AuditEntry(
+                "invite.revoked",
+                actor_user_id=actor_user_id,
+                org_id=org_id,
+                target=f"invitation:{row.id}",
+                detail={"email": row.email, "role": row.role},
+                source_ip=source_ip,
+            ),
+            now,
+        )
+
+
 def _open_invitation(session: Session, org_id: int, invitation_id: int) -> InvitationRow:
     row = session.scalars(
         select(InvitationRow)
@@ -590,12 +626,14 @@ class SqlAccountStore:
             sent: list[InvitationRecord] = []
             for email, token_hash in token_hashes.items():
                 row = session.scalars(
-                    select(InvitationRow).where(
+                    select(InvitationRow)
+                    .where(
                         InvitationRow.org_id == org_id,
                         InvitationRow.email == email,
                         InvitationRow.accepted_at.is_(None),
                         InvitationRow.revoked_at.is_(None),
                     )
+                    .with_for_update()
                 ).one_or_none()
                 action = "invite.resent"
                 if row is None:
@@ -805,6 +843,8 @@ class SqlAccountStore:
                 raise MemberRuleError("owner_protected", OWNER_PROTECTED)
             if before is not role:
                 target.role = role.value
+                if before.at_least(Role.admin) and not role.at_least(Role.admin):
+                    _revoke_issued(session, org_id, user_id, actor_user_id, now, source_ip)
                 _audit(
                     session,
                     AuditEntry(
@@ -838,6 +878,7 @@ class SqlAccountStore:
                 raise MemberRuleError("owner_protected", OWNER_PROTECTED)
             # The person, their audit events and the runs they recorded stay; their access goes.
             session.execute(delete(SessionRow).where(SessionRow.user_id == user_id))
+            _revoke_issued(session, org_id, user_id, actor_user_id, now, source_ip)
             session.delete(target)
             _audit(
                 session,

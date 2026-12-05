@@ -254,7 +254,7 @@ class AuditRow(Base):
     actor_user_id: Mapped[int | None] = mapped_column(BigId)
     action: Mapped[str] = mapped_column(String(64))
     target: Mapped[str | None] = mapped_column(String(255))
-    detail: Mapped[object] = mapped_column(Json)  # never a secret, a password or an email
+    detail: Mapped[object] = mapped_column(Json)  # no secret or password; an email only on invite.*
     source_ip: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
 

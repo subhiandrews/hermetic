@@ -110,7 +110,8 @@ class InvitationPreview:
 
 @dataclass(frozen=True)
 class AuditEntry:
-    """One audit event. `detail` must hold no secret, password or email."""
+    """One audit event. `detail` must hold no secret or password, and no email except on the
+    `invite.*` events (the address an invitation went to)."""
 
     action: str
     actor_user_id: int | None = None

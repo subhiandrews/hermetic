@@ -30,7 +30,7 @@ from hermetic.web.auth.models import (
     TransferOwnershipRequest,
 )
 from hermetic.web.auth.network import client_ip
-from hermetic.web.auth.permissions import PUBLIC, declare, require
+from hermetic.web.auth.permissions import NO_ACCOUNTS, PUBLIC, declare, require
 from hermetic.web.auth.routes import (
     NO_ACCOUNTS_RESPONSE,
     NO_MAIL_RESPONSES,
@@ -52,8 +52,15 @@ _BODY: Responses = {
 }
 _RULES: Responses = {
     403: {"description": "A role that is too low, a CSRF failure, or the Owner rules."},
-    404: {"description": "There is no such member or open invitation."},
     409: {"description": "The change breaks a rule: the message says which."},
+}
+# One 404 for these routes: it must name both causes, since a merge would keep only one.
+_NOT_FOUND: Responses = {
+    404: {"description": f"{NO_ACCOUNTS}; or there is no such member or open invitation."}
+}
+_LIST: Responses = {  # a GET: no CSRF token to get wrong
+    401: SESSION_RESPONSES[401],
+    403: {"description": "A role that is too low."},
 }
 _USER = Path(ge=1, le=BIGGEST_ID, description="The user id (not the email).")
 _INVITATION = Path(ge=1, le=BIGGEST_ID, description="The invitation id.")
@@ -98,7 +105,7 @@ def add_member_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="List the members and the open invitations",
         operation_id="listMembers",
-        responses=SESSION_RESPONSES | NO_ACCOUNTS_RESPONSE,
+        responses=_LIST | NO_ACCOUNTS_RESPONSE,
         **declare(require(Role.admin)),
     )
     async def list_members(request: Request, context: Signed) -> MembersOut:
@@ -116,7 +123,7 @@ def add_member_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Change a member's role",
         operation_id="changeMemberRole",
-        responses=SESSION_RESPONSES | _RULES | _BODY | NO_ACCOUNTS_RESPONSE,
+        responses=SESSION_RESPONSES | _RULES | _BODY | _NOT_FOUND,
         **declare(require(Role.admin), extra=body_schema(ChangeRoleRequest)),
     )
     async def change_role(
@@ -137,7 +144,7 @@ def add_member_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Remove a member",
         operation_id="removeMember",
-        responses=SESSION_RESPONSES | _RULES | NO_ACCOUNTS_RESPONSE,
+        responses=SESSION_RESPONSES | _RULES | _NOT_FOUND,
         **declare(require(Role.admin)),
     )
     async def remove_member(
@@ -157,13 +164,14 @@ def add_member_routes(router: FastAPI) -> None:
         responses=SESSION_RESPONSES
         | _RULES
         | _BODY
-        | NO_ACCOUNTS_RESPONSE
+        | _NOT_FOUND
         | {429: NO_MAIL_RESPONSES[429], 503: {"description": "The server is busy: try again."}},
         **declare(require(Role.owner), extra=body_schema(TransferOwnershipRequest)),
     )
     async def transfer_ownership(request: Request, context: Signed) -> Message:
         """Owner only. Needs the Owner's own password: a wrong one counts against the same
-        throttle as a wrong sign-in and gets the same reply (403). The target must be an Admin;
+        throttle as a wrong sign-in, but the reply is the change-password one (403, "the current
+        password is wrong"), not the sign-in 401. The target must be an Admin;
         in one transaction they become the Owner and the old Owner becomes an Admin."""
         accounts = account_state(request)
         body = await parse_json(request, TransferOwnershipRequest)
@@ -178,7 +186,7 @@ def add_member_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Invite people by email",
         operation_id="inviteMembers",
-        responses=SESSION_RESPONSES | _RULES | _BODY | NO_MAIL_RESPONSES | NO_ACCOUNTS_RESPONSE,
+        responses=SESSION_RESPONSES | _RULES | _BODY | NO_MAIL_RESPONSES | _NOT_FOUND,
         **declare(require(Role.admin), extra=body_schema(InviteRequest)),
     )
     async def invite(request: Request, context: Signed, background: BackgroundTasks) -> InvitedOut:
@@ -199,7 +207,7 @@ def add_member_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Send an open invitation again",
         operation_id="resendInvitation",
-        responses=SESSION_RESPONSES | _RULES | NO_MAIL_RESPONSES | NO_ACCOUNTS_RESPONSE,
+        responses=SESSION_RESPONSES | _RULES | NO_MAIL_RESPONSES | _NOT_FOUND,
         **declare(require(Role.admin)),
     )
     async def resend_invitation(
@@ -221,7 +229,7 @@ def add_member_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Revoke an open invitation",
         operation_id="revokeInvitation",
-        responses=SESSION_RESPONSES | _RULES | NO_ACCOUNTS_RESPONSE,
+        responses=SESSION_RESPONSES | _RULES | _NOT_FOUND,
         **declare(require(Role.admin)),
     )
     async def revoke_invitation(

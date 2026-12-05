@@ -3044,7 +3044,7 @@
             "description": "A role that is too low, a CSRF failure, or the Owner rules."
           },
           "404": {
-            "description": "accounts are not configured on this server: they need a database history"
+            "description": "accounts are not configured on this server: they need a database history; or there is no such member or open invitation."
           },
           "409": {
             "description": "The change breaks a rule: the message says which."
@@ -3263,7 +3263,7 @@
             "description": "A role that is too low, a CSRF failure, or the Owner rules."
           },
           "404": {
-            "description": "accounts are not configured on this server: they need a database history"
+            "description": "accounts are not configured on this server: they need a database history; or there is no such member or open invitation."
           },
           "409": {
             "description": "The change breaks a rule: the message says which."
@@ -3346,7 +3346,7 @@
             "description": "A role that is too low, a CSRF failure, or the Owner rules."
           },
           "404": {
-            "description": "accounts are not configured on this server: they need a database history"
+            "description": "accounts are not configured on this server: they need a database history; or there is no such member or open invitation."
           },
           "409": {
             "description": "The change breaks a rule: the message says which."
@@ -3417,7 +3417,7 @@
             "description": "No valid session: sign in."
           },
           "403": {
-            "description": "A missing or wrong CSRF token, or a role that is too low."
+            "description": "A role that is too low."
           },
           "404": {
             "description": "accounts are not configured on this server: they need a database history"
@@ -3455,7 +3455,7 @@
     },
     "/api/members/transfer-ownership": {
       "post": {
-        "description": "Owner only. Needs the Owner's own password: a wrong one counts against the same\nthrottle as a wrong sign-in and gets the same reply (403). The target must be an Admin;\nin one transaction they become the Owner and the old Owner becomes an Admin.",
+        "description": "Owner only. Needs the Owner's own password: a wrong one counts against the same\nthrottle as a wrong sign-in, but the reply is the change-password one (403, \"the current\npassword is wrong\"), not the sign-in 401. The target must be an Admin;\nin one transaction they become the Owner and the old Owner becomes an Admin.",
         "operationId": "transferOwnership",
         "requestBody": {
           "content": {
@@ -3485,7 +3485,7 @@
             "description": "A role that is too low, a CSRF failure, or the Owner rules."
           },
           "404": {
-            "description": "accounts are not configured on this server: they need a database history"
+            "description": "accounts are not configured on this server: they need a database history; or there is no such member or open invitation."
           },
           "409": {
             "description": "The change breaks a rule: the message says which."
@@ -3570,7 +3570,7 @@
             "description": "A role that is too low, a CSRF failure, or the Owner rules."
           },
           "404": {
-            "description": "accounts are not configured on this server: they need a database history"
+            "description": "accounts are not configured on this server: they need a database history; or there is no such member or open invitation."
           },
           "409": {
             "description": "The change breaks a rule: the message says which."
@@ -3661,7 +3661,7 @@
             "description": "A role that is too low, a CSRF failure, or the Owner rules."
           },
           "404": {
-            "description": "accounts are not configured on this server: they need a database history"
+            "description": "accounts are not configured on this server: they need a database history; or there is no such member or open invitation."
           },
           "409": {
             "description": "The change breaks a rule: the message says which."
