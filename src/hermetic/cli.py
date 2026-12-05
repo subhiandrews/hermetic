@@ -1104,14 +1104,77 @@ def serve(
             ),
         ),
     ] = None,
+    public_url: Annotated[
+        str | None,
+        typer.Option(
+            envvar="HERMETIC_PUBLIC_URL",
+            help="The address people open the dashboard at (https://hermetic.example.com), "
+            "which the links in account mail point to.",
+        ),
+    ] = None,
+    trusted_proxy: Annotated[
+        bool,
+        typer.Option(
+            "--trusted-proxy",
+            envvar="HERMETIC_TRUSTED_PROXY",
+            help="A reverse proxy in front of this server sets X-Forwarded-For (its last entry "
+            "is the client): use it for the source IP of sign-in throttling and the audit trail. "
+            "Without it the socket peer is used, so only turn it on behind a proxy that appends "
+            "the header and that clients cannot bypass.",
+        ),
+    ] = False,
+    smtp_host: Annotated[
+        str | None,
+        typer.Option(
+            envvar="HERMETIC_SMTP_HOST",
+            help="The SMTP server that sends account mail (verification and reset links). The "
+            "password is read from HERMETIC_SMTP_PASSWORD, never a flag.",
+        ),
+    ] = None,
+    smtp_port: Annotated[
+        int, typer.Option(envvar="HERMETIC_SMTP_PORT", min=1, max=65535, help="SMTP port.")
+    ] = 587,
+    smtp_user: Annotated[
+        str | None,
+        typer.Option(envvar="HERMETIC_SMTP_USER", help="SMTP user name (none: no login)."),
+    ] = None,
+    smtp_from: Annotated[
+        str | None,
+        typer.Option(envvar="HERMETIC_SMTP_FROM", help="The address account mail is sent from."),
+    ] = None,
+    smtp_security: Annotated[
+        str,
+        typer.Option(
+            envvar="HERMETIC_SMTP_SECURITY",
+            help="starttls (port 587), ssl (port 465) or none (a trusted local relay only).",
+        ),
+    ] = "starttls",
+    log_mail_links: Annotated[
+        bool,
+        typer.Option(
+            "--log-mail-links",
+            envvar="HERMETIC_LOG_MAIL_LINKS",
+            help="Development only: print account mail, links included, to the server log "
+            "instead of sending it. A link is a bearer credential: anyone who can read the log "
+            "can use it. Off by default.",
+        ),
+    ] = False,
 ) -> None:
-    """Serve the run history as the dashboard's API; with HERMETIC_API_TOKEN, accept runs."""
+    """Serve the run history as the dashboard's API; with HERMETIC_API_TOKEN, accept runs.
+
+    On a database history the server also keeps accounts (see docs/dashboard.md)."""
     # Only `serve` needs the server (the dashboard extra), so the other commands skip its import.
     try:
         with needs_dashboard_extra():
             import uvicorn
 
             from hermetic.web import WILDCARD, create_app, hostname
+            from hermetic.web.auth.setup import (
+                AccountOptions,
+                AccountSetupError,
+                plan_accounts,
+                smtp_settings,
+            )
     except DashboardExtraError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from None
@@ -1165,7 +1228,24 @@ def serve(
     except RunStoreError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    uvicorn.run(create_app(store, hosts, token), host=host, port=port)
+    try:
+        plan = plan_accounts(
+            history_dir,
+            AccountOptions(
+                smtp=smtp_settings(
+                    smtp_host, smtp_from, port=smtp_port, username=smtp_user, security=smtp_security
+                ),
+                log_mail_links=log_mail_links,
+                public_url=public_url,
+                trusted_proxy=trusted_proxy,
+            ),
+        )
+    except AccountSetupError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from None
+    for note in plan.notes:
+        typer.echo(note, err=True)
+    uvicorn.run(create_app(store, hosts, token, plan.accounts), host=host, port=port)
 
 
 MIN_TOKEN_LENGTH = 32
