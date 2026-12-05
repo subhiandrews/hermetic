@@ -77,7 +77,7 @@ Accounts. A server on a database history keeps accounts. Until the first one is 
 (setup mode) reads are open, as on a server with no accounts; after that every read needs a
 session (a cookie set by `POST /api/auth/sign-in`, with the CSRF token sent back in
 `X-CSRF-Token` on state-changing requests). Each operation's minimum access is its `x-access`
-(`public`, `authenticated`, `shared-token`, or a role).
+(`public`, `authenticated`, `api-token`, or a role).
 
 Sending a run (`POST`) needs a bearer token: a personal API token (made by a Developer, an
 Admin or the Owner at `POST /api/tokens`, which can only record runs) or the shared token the
