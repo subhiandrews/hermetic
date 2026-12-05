@@ -387,6 +387,48 @@ def test_a_database_failure_is_logged_by_kind_and_the_job_goes_on(
     assert "AccountError" in caplog.text
 
 
+def test_an_unexpected_error_in_a_pass_does_not_end_the_job_or_change_its_schedule(
+    env: Env, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+    real = env.accounts.purge_audit
+
+    async def flaky() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("boom: password=hunter2 and a query")
+        return await real()
+
+    monkeypatch.setattr(env.accounts, "purge_audit", flaky)
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 3:
+            raise asyncio.CancelledError  # cancelled while it waits: it stops cleanly
+
+    with (
+        caplog.at_level(logging.WARNING, logger="hermetic.web"),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        asyncio.run(run_retention(env.accounts, sleep=sleep))
+    assert calls == 3 and waits == [DAY, DAY, DAY]  # the failed pass was followed by two more
+    assert "RuntimeError" in caplog.text
+    assert "hunter2" not in caplog.text and "boom" not in caplog.text
+
+
+def test_cancelling_the_job_during_a_pass_stops_it(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def cancelled() -> int:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(env.accounts, "purge_audit", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run_retention(env.accounts))
+
+
 def test_the_job_logs_how_many_went_and_never_what_they_held(
     env: Env, owner: Person, caplog: pytest.LogCaptureFixture
 ) -> None:
