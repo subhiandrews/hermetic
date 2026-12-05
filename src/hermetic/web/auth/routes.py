@@ -43,15 +43,15 @@ _BODY: Responses = {
     413: {"description": "The body is larger than 64 KiB."},
     422: {"description": "The body is not valid JSON of the shape this route takes."},
 }
-_NO_MAIL: Responses = {
+NO_MAIL_RESPONSES: Responses = {
     503: {"description": "The server cannot send email: the message says how to set it up."},
     429: {"description": "Too many requests: wait for `Retry-After` seconds."},
 }
-_NO_ACCOUNTS: Responses = {404: {"description": NO_ACCOUNTS}}
+NO_ACCOUNTS_RESPONSE: Responses = {404: {"description": NO_ACCOUNTS}}
 _ONLY_401: Responses = {
     401: {"description": "No valid session: sign in."}
 }  # a GET: no CSRF, no role
-_SESSION: Responses = {
+SESSION_RESPONSES: Responses = {
     **_ONLY_401,
     403: {"description": "A missing or wrong CSRF token, or a role that is too low."},
 }
@@ -62,7 +62,7 @@ _SESSION: Responses = {
 Signed = Annotated[SessionContext, Depends(AUTHENTICATED)]
 
 
-def _body(model: type[Any]) -> dict[str, Any]:
+def body_schema(model: type[Any]) -> dict[str, Any]:
     """The OpenAPI request body of a route that reads its JSON through `parse_json`."""
     return {
         "requestBody": {
@@ -74,14 +74,14 @@ def _body(model: type[Any]) -> dict[str, Any]:
     }
 
 
-def _accounts(request: Request) -> Accounts:
+def account_state(request: Request) -> Accounts:
     accounts: Accounts | None = request.app.state.accounts
     if accounts is None:
         raise HTTPException(404, NO_ACCOUNTS)
     return accounts
 
 
-def _me(context: SessionContext) -> Me:
+def me_of(context: SessionContext) -> Me:
     user = context.user
     return Me(
         user=UserOut(id=user.id, email=user.email, name=user.name),
@@ -90,7 +90,7 @@ def _me(context: SessionContext) -> Me:
     )
 
 
-def _start_session(response: Response, request: Request, accounts: Accounts, cookie: str) -> None:
+def start_session(response: Response, request: Request, accounts: Accounts, cookie: str) -> None:
     set_cookie(response, request, accounts, SESSION_COOKIE, cookie)
     # A new CSRF token with every session, so one that leaked from an earlier one is useless.
     set_cookie(response, request, accounts, CSRF_COOKIE, new_token())
@@ -137,16 +137,16 @@ def add_account_routes(router: FastAPI) -> None:
         operation_id="register",
         responses={403: {"description": "Registration is closed, or the setup code is wrong."}}
         | _BODY
-        | _NO_MAIL
-        | _NO_ACCOUNTS,
-        **declare(PUBLIC, extra=_body(RegisterRequest)),
+        | NO_MAIL_RESPONSES
+        | NO_ACCOUNTS_RESPONSE,
+        **declare(PUBLIC, extra=body_schema(RegisterRequest)),
     )
     async def register(request: Request, background: BackgroundTasks) -> Message:
         """Only while the install has no accounts, and only with the one-time setup code the
         server printed to its log at startup. Sends a verification link (valid 24 hours, one
         use); opening it creates the workspace with this person as its Owner. Refused (503) when
         the server cannot send email."""
-        accounts = _accounts(request)
+        accounts = account_state(request)
         body = await parse_json(request, RegisterRequest)
         await accounts.register(
             email=body.email,
@@ -163,13 +163,13 @@ def add_account_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Confirm an email address with the link's token",
         operation_id="verifyEmail",
-        responses={400: {"description": BAD_LINK}} | _BODY | _NO_ACCOUNTS,
-        **declare(PUBLIC, extra=_body(TokenRequest)),
+        responses={400: {"description": BAD_LINK}} | _BODY | NO_ACCOUNTS_RESPONSE,
+        **declare(PUBLIC, extra=body_schema(TokenRequest)),
     )
     async def verify_email(request: Request) -> Message:
         """Uses the token from the verification link (single use, valid 24 hours). The first
         one creates the workspace and makes the person its Owner. They then sign in."""
-        accounts = _accounts(request)
+        accounts = account_state(request)
         body = await parse_json(request, TokenRequest)
         await accounts.verify_email(
             body.token, client_ip(request, accounts.trusted_proxy, accounts.proxy_hops)
@@ -182,13 +182,13 @@ def add_account_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Send a new verification link",
         operation_id="resendVerification",
-        responses=_BODY | _NO_MAIL | _NO_ACCOUNTS,
-        **declare(PUBLIC, extra=_body(EmailRequest)),
+        responses=_BODY | NO_MAIL_RESPONSES | NO_ACCOUNTS_RESPONSE,
+        **declare(PUBLIC, extra=body_schema(EmailRequest)),
     )
     async def resend_verification(request: Request, background: BackgroundTasks) -> Message:
         """The same reply for every address, registered or not. One link a minute per address;
         a faster request gets 429 whatever the address."""
-        accounts = _accounts(request)
+        accounts = account_state(request)
         body = await parse_json(request, EmailRequest)
         await accounts.resend_verification(
             body.email, client_ip(request, accounts.trusted_proxy, accounts.proxy_hops), background
@@ -209,8 +209,8 @@ def add_account_routes(router: FastAPI) -> None:
             },
         }
         | _BODY
-        | _NO_ACCOUNTS,
-        **declare(PUBLIC, extra=_body(SignInRequest)),
+        | NO_ACCOUNTS_RESPONSE,
+        **declare(PUBLIC, extra=body_schema(SignInRequest)),
     )
     async def sign_in(request: Request, response: Response) -> Me:
         """Starts a session: sets the HttpOnly session cookie and a fresh CSRF cookie (send its
@@ -219,7 +219,7 @@ def add_account_routes(router: FastAPI) -> None:
         source pause that source for 15 minutes, and a per-account delay across all sources applies
         only to a source that already failed on the account and counts from that source's own last
         attempt, so it never locks the account and other sources cannot renew it."""
-        accounts = _accounts(request)
+        accounts = account_state(request)
         body = await parse_json(request, SignInRequest)
         cookie, context = await accounts.sign_in(
             email=body.email,
@@ -227,20 +227,20 @@ def add_account_routes(router: FastAPI) -> None:
             source_ip=client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
             old_cookie=request.cookies.get(SESSION_COOKIE),
         )
-        _start_session(response, request, accounts, cookie)
-        return _me(context)
+        start_session(response, request, accounts, cookie)
+        return me_of(context)
 
     @router.post(
         "/api/auth/sign-out",
         tags=[TAG],
         summary="Sign out",
         operation_id="signOut",
-        responses=_NO_ACCOUNTS,
+        responses=NO_ACCOUNTS_RESPONSE,
         **declare(PUBLIC),
     )
     async def sign_out(request: Request, response: Response) -> Message:
         """Ends the session the request came with, if any. Always succeeds."""
-        accounts = _accounts(request)
+        accounts = account_state(request)
         await accounts.sign_out(
             request.cookies.get(SESSION_COOKIE),
             client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
@@ -253,12 +253,12 @@ def add_account_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Say who is signed in",
         operation_id="getSession",
-        responses=_ONLY_401 | _NO_ACCOUNTS,  # a GET sends no CSRF token, needs no role
+        responses=_ONLY_401 | NO_ACCOUNTS_RESPONSE,  # a GET sends no CSRF token, needs no role
         **declare(AUTHENTICATED),
     )
     async def get_session(context: Signed) -> Me:
         """The person, the workspace and the role of the session."""
-        return _me(context)
+        return me_of(context)
 
     @router.post(
         "/api/auth/password-reset",
@@ -266,12 +266,12 @@ def add_account_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Ask for a password reset link",
         operation_id="requestPasswordReset",
-        responses=_BODY | _NO_MAIL | _NO_ACCOUNTS,
-        **declare(PUBLIC, extra=_body(EmailRequest)),
+        responses=_BODY | NO_MAIL_RESPONSES | NO_ACCOUNTS_RESPONSE,
+        **declare(PUBLIC, extra=body_schema(EmailRequest)),
     )
     async def request_password_reset(request: Request, background: BackgroundTasks) -> Message:
         """The same reply for every address. The link is valid 1 hour and works once."""
-        accounts = _accounts(request)
+        accounts = account_state(request)
         body = await parse_json(request, EmailRequest)
         await accounts.request_reset(
             body.email, client_ip(request, accounts.trusted_proxy, accounts.proxy_hops), background
@@ -283,12 +283,12 @@ def add_account_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Set a new password with a reset link's token",
         operation_id="confirmPasswordReset",
-        responses={400: {"description": BAD_LINK}} | _BODY | _NO_ACCOUNTS,
-        **declare(PUBLIC, extra=_body(ResetConfirmRequest)),
+        responses={400: {"description": BAD_LINK}} | _BODY | NO_ACCOUNTS_RESPONSE,
+        **declare(PUBLIC, extra=body_schema(ResetConfirmRequest)),
     )
     async def confirm_password_reset(request: Request) -> Message:
         """Sets the password and ends every session of the person."""
-        accounts = _accounts(request)
+        accounts = account_state(request)
         body = await parse_json(request, ResetConfirmRequest)
         await accounts.confirm_reset(
             body.token,
@@ -302,15 +302,15 @@ def add_account_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Change your password",
         operation_id="changePassword",
-        responses=_SESSION
+        responses=SESSION_RESPONSES
         | _BODY
-        | _NO_ACCOUNTS
+        | NO_ACCOUNTS_RESPONSE
         | {403: {"description": "The current password is wrong, or a CSRF failure."}},
-        **declare(AUTHENTICATED, extra=_body(ChangePasswordRequest)),
+        **declare(AUTHENTICATED, extra=body_schema(ChangePasswordRequest)),
     )
     async def change_password(request: Request, context: Signed) -> Message:
         """Needs the current password. Ends every other session of the person."""
-        accounts = _accounts(request)
+        accounts = account_state(request)
         body = await parse_json(request, ChangePasswordRequest)
         await accounts.change_password(
             context,
