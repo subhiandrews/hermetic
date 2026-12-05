@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 from fastapi.routing import APIRoute
+from pydantic import ValidationError
 
+from hermetic.web.auth.models import REQUEST_MODELS
 from hermetic.web.body import MAX_JSON_BYTES, MAX_PROBLEMS
 from tests.accounts_support import Env, make_env
 
@@ -39,7 +41,6 @@ HOSTILE: dict[str, tuple[dict[str, Any], int]] = {
     "not JSON": ({"content": b"email=a@b.c&password=x"}, 422),
     "an unknown field": ({"json": {MARK: 1}}, 422),
     "thousands of unknown fields": ({"json": {f"k{i}": 1 for i in range(3_000)}}, 422),
-    "a NUL in a string": ({"json": {"email": "a\x00@b.test", "token": "\x00" * 10}}, 422),
 }
 
 
@@ -105,3 +106,51 @@ def test_routes_that_read_no_body_do_not_fail_on_one(env: Env) -> None:
     assert reply.status_code == 200
     # Reading routes that take no body are not affected either.
     assert env.client.request("GET", "/api/auth/status", content=b"x" * 1000).status_code == 200
+
+
+# A valid body for each route: the control-character cases change one field of it at a time, so
+# the 422 can only come from that field.
+VALID: dict[str, dict[str, Any]] = {
+    "/api/auth/register": {
+        "email": "a@b.test",
+        "password": "correct horse battery",
+        "workspace": "Team",
+        "setup_code": "code",
+    },
+    "/api/auth/verify-email": {"token": "tok"},
+    "/api/auth/resend-verification": {"email": "a@b.test"},
+    "/api/auth/sign-in": {"email": "a@b.test", "password": "correct horse battery"},
+    "/api/auth/password-reset": {"email": "a@b.test"},
+    "/api/auth/password-reset/confirm": {"token": "tok", "password": "correct horse battery"},
+    "/api/account/password": {
+        "current_password": "correct horse battery",
+        "new_password": "another horse battery",
+    },
+}
+CONTROLS = ["\x00", "\x07", "\n", "\x1f", "\x7f"]
+
+
+def test_every_route_has_a_valid_body_listed_here(env: Env) -> None:
+    assert {path for _, path in body_routes(env.app)} == set(VALID)
+
+
+@pytest.mark.parametrize("control", CONTROLS)
+def test_a_control_character_in_any_field_of_any_route_is_a_422(env: Env, control: str) -> None:
+    csrf = {"x-csrf-token": env.client.cookies.get("hermetic_csrf") or ""}
+    for method, path in body_routes(env.app):
+        for field, value in VALID[path].items():
+            body = {**VALID[path], field: f"{value[:2]}{control}{value[2:]}"}
+            reply = env.client.request(method, path, headers=csrf, json=body)
+            assert reply.status_code == 422, f"{method} {path} {field} -> {reply.status_code}"
+
+
+def test_every_string_field_of_every_request_model_refuses_control_characters() -> None:
+    """Fails for a new string field that skips the shared check (or has no valid sample)."""
+    samples = {field: value for body in VALID.values() for field, value in body.items()}
+    for model in REQUEST_MODELS:
+        valid = {name: samples[name] for name in model.model_fields}  # a new field needs a sample
+        model.model_validate(valid)
+        for name, field in model.model_fields.items():
+            assert field.annotation is str, f"{model.__name__}.{name} is not a plain string"
+            with pytest.raises(ValidationError):
+                model.model_validate({**valid, name: valid[name][:2] + "\x00" + valid[name][2:]})

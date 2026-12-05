@@ -5,10 +5,22 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from hermetic.history.accounts import Role
 from hermetic.web.auth.passwords import MAX_LENGTH, MIN_LENGTH
+
+
+def _no_control_characters(value: str) -> str:
+    """PostgreSQL cannot store a NUL in text and the others have no place in a name, an address
+    or a token, so the C0 controls (U+0000-U+001F) and DEL (U+007F) are refused with a 422."""
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        raise ValueError("must not contain control characters")
+    return value
+
+
+# Every string field of a request body ends in this check (the tests walk the models to prove it).
+Clean = AfterValidator(_no_control_characters)
 
 # Shaped like an address and nothing more: the proof is the link sent to it. Lower case, so one
 # person is one account however they type it.
@@ -21,10 +33,14 @@ Email = Annotated[
         max_length=254,
         pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
     ),
+    Clean,
 ]
-NewPassword = Annotated[str, StringConstraints(min_length=MIN_LENGTH, max_length=MAX_LENGTH)]
-AnyPassword = Annotated[str, StringConstraints(min_length=1, max_length=MAX_LENGTH)]
-Token = Annotated[str, StringConstraints(min_length=1, max_length=256)]
+NewPassword = Annotated[str, StringConstraints(min_length=MIN_LENGTH, max_length=MAX_LENGTH), Clean]
+AnyPassword = Annotated[str, StringConstraints(min_length=1, max_length=MAX_LENGTH), Clean]
+Token = Annotated[str, StringConstraints(min_length=1, max_length=256), Clean]
+WorkspaceName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), Clean
+]
 
 
 class Request(BaseModel):
@@ -36,9 +52,7 @@ class RegisterRequest(Request):
 
     email: Email
     password: NewPassword = Field(description=f"At least {MIN_LENGTH} characters.")
-    workspace: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
-    ]
+    workspace: WorkspaceName
     setup_code: Token = Field(description="The one-time code the server printed to its log.")
 
 
