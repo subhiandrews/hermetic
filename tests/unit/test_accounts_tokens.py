@@ -7,8 +7,9 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -542,12 +543,14 @@ def test_the_http_run_store_the_cli_uses_records_with_a_personal_token_and_needs
     the bearer: a personal token is one more value for it, and run only ever saves."""
     made = make_token(dev)
     client = TestClient(env.app, base_url="http://localhost")
-    store = HttpRunStore("http://localhost", token=made["secret"], client=client)
+    store = HttpRunStore(
+        "http://localhost", token=made["secret"], client=cast(httpx.Client, client)
+    )
     store.save(make_record("from-cli"))
     assert [s.run_id for s in env.runs.list()] == ["from-cli"]
     (run,) = rows(env, RunRow)
     assert run.via_token == made["id"]
     with pytest.raises(RunStoreError, match="check the token"):
-        HttpRunStore("http://localhost", token="hm_" + "a" * 43, client=client).save(
-            make_record("refused")
-        )
+        HttpRunStore(
+            "http://localhost", token="hm_" + "a" * 43, client=cast(httpx.Client, client)
+        ).save(make_record("refused"))
