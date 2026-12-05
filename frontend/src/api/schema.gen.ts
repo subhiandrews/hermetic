@@ -1010,7 +1010,11 @@ export interface components {
              * @description The user id of the person who invited them.
              */
             invited_by: number;
-            role: components["schemas"]["Role"];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "developer" | "viewer";
             /**
              * Status
              * @description `expired` after 7 days: it can still be resent or revoked.
@@ -1022,7 +1026,11 @@ export interface components {
         InvitationPreviewOut: {
             /** Email */
             email: string;
-            role: components["schemas"]["Role"];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "developer" | "viewer";
             /** Workspace */
             workspace: string;
         };

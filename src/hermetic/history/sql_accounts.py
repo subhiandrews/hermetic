@@ -624,7 +624,7 @@ class SqlAccountStore:
             if taken is not None:  # all or none: nothing was written yet
                 raise MemberRuleError("already_member", f"{taken} is already a member")
             sent: list[InvitationRecord] = []
-            for email, token_hash in token_hashes.items():
+            for email, token_hash in sorted(token_hashes.items()):  # one lock order for all callers
                 row = session.scalars(
                     select(InvitationRow)
                     .where(

@@ -884,7 +884,13 @@
             "type": "integer"
           },
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "enum": [
+              "admin",
+              "developer",
+              "viewer"
+            ],
+            "title": "Role",
+            "type": "string"
           },
           "status": {
             "description": "`expired` after 7 days: it can still be resent or revoked.",
@@ -915,7 +921,13 @@
             "type": "string"
           },
           "role": {
-            "$ref": "#/components/schemas/Role"
+            "enum": [
+              "admin",
+              "developer",
+              "viewer"
+            ],
+            "title": "Role",
+            "type": "string"
           },
           "workspace": {
             "title": "Workspace",

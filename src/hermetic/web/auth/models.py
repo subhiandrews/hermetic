@@ -183,7 +183,7 @@ class MemberOut(BaseModel):
 class InvitationOut(BaseModel):
     id: int
     email: str
-    role: Role
+    role: GrantableRole
     status: Literal["invited", "expired"] = Field(
         description="`expired` after 7 days: it can still be resent or revoked."
     )
@@ -204,4 +204,4 @@ class InvitedOut(BaseModel):
 class InvitationPreviewOut(BaseModel):
     workspace: str
     email: str
-    role: Role
+    role: GrantableRole
