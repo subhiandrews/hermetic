@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from hermetic.history import sql_accounts
 from hermetic.history.accounts import (
     AccountError,
     AuditEntry,
@@ -147,6 +148,57 @@ def test_registration_replaces_an_earlier_unverified_one_and_is_refused_once_a_w
     assert verify(store, "t1") is None
     assert verify(store, "t2") is not None
     assert not register(store, "late@example.test", "t3")
+
+
+def test_registration_leaves_a_verified_user_alone_when_a_verification_just_committed(
+    location: str, store: SqlAccountStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workspace check ran before a verification committed (READ COMMITTED): the delete must
+    not reach the new Owner (a foreign key would fail it), and nothing of the registration stays,
+    as its link could never be used."""
+    assert register(store, "a@example.test", "t1")
+    assert verify(store, "t1") is not None
+    real = sql_accounts._first_org
+    calls = {"n": 0}
+
+    def stale(session: Session) -> int | None:
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real(session)
+
+    monkeypatch.setattr(sql_accounts, "_first_org", stale)
+    assert not register(store, "late@example.test", "t2")
+    monkeypatch.undo()
+    assert store.user_by_email("late@example.test") is None
+    owner = store.user_by_email("a@example.test")
+    assert owner is not None and owner.verified_at is not None
+
+
+def test_two_registrations_of_one_address_at_once_leave_the_last_one(
+    store: SqlAccountStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other registration committed after this one listed the unverified users, so the
+    insert meets `users.email`: it tries once more and replaces the winner."""
+    assert register(store, "a@example.test", "t1")
+    real = sql_accounts._unverified
+    calls = {"n": 0}
+
+    def stale(session: Session) -> list[int]:
+        calls["n"] += 1
+        return [] if calls["n"] == 1 else real(session)
+
+    monkeypatch.setattr(sql_accounts, "_unverified", stale)
+    assert register(store, "a@example.test", "t2")
+    monkeypatch.undo()
+    assert verify(store, "t1") is None  # the first link went with its user
+    assert verify(store, "t2") is not None
+
+
+def test_a_registration_that_keeps_meeting_the_other_one_is_refused_not_a_500(
+    store: SqlAccountStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert register(store, "a@example.test", "t1")
+    monkeypatch.setattr(sql_accounts, "_unverified", lambda session: [])
+    assert not register(store, "a@example.test", "t2")  # both tries lost: closed, not an error
 
 
 def test_a_verification_token_is_single_use_and_expires(store: SqlAccountStore) -> None:

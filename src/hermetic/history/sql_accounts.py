@@ -115,6 +115,14 @@ class _WorkspaceTaken(Exception):
     """Another verification created the one workspace first."""
 
 
+class _EmailTaken(Exception):
+    """Another registration of the same address was written first."""
+
+
+def _unverified(session: Session) -> list[int]:
+    return list(session.scalars(select(UserRow.id).where(UserRow.verified_at.is_(None))))
+
+
 class SqlAccountStore:
     def __init__(self, location: str) -> None:
         self._engine = make_engine(location)
@@ -139,16 +147,44 @@ class SqlAccountStore:
         expires_at: datetime,
         source_ip: str | None,
     ) -> bool:
+        """Record an unverified registration, replacing earlier unverified ones; False when the
+        workspace exists (or appeared meanwhile). Two registrations of one address at once (a
+        double click) race on `users.email`: the loser tries once more, so the last one stands."""
+        for _ in range(2):
+            try:
+                return self._start_registration(
+                    email, password_hash, workspace, token_hash, now, expires_at, source_ip
+                )
+            except _WorkspaceTaken:
+                return False
+            except _EmailTaken:
+                continue
+        return False
+
+    def _start_registration(
+        self,
+        email: str,
+        password_hash: str,
+        workspace: str,
+        token_hash: str,
+        now: datetime,
+        expires_at: datetime,
+        source_ip: str | None,
+    ) -> bool:
         with _accounts("register"), Session(self._engine) as session, session.begin():
             if _first_org(session) is not None:
                 return False
-            # With no workspace every user is an unverified registration: only the latest stands.
-            earlier = list(session.scalars(select(UserRow.id)))
+            # With no workspace every user is an unverified registration: only the latest
+            # stands. Only unverified ones: a user a verification just made the Owner stays.
+            earlier = _unverified(session)
             session.execute(delete(EmailTokenRow).where(EmailTokenRow.user_id.in_(earlier)))
             session.execute(delete(UserRow).where(UserRow.id.in_(earlier)))
             user = UserRow(email=email, password_hash=password_hash, created_at=now)
             session.add(user)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError:  # `users.email`: a concurrent registration of this address
+                raise _EmailTaken from None
             session.add(
                 EmailTokenRow(
                     user_id=user.id,
@@ -169,6 +205,8 @@ class SqlAccountStore:
                 ),
                 now,
             )
+            if _first_org(session) is not None:  # a verification committed meanwhile: its link
+                raise _WorkspaceTaken  # could never be used, so write nothing
             return True
 
     def issue_token(
