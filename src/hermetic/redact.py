@@ -187,7 +187,44 @@ class _Node:
         self.kids: dict[str, _Node] = {}
 
 
-def _trie_pattern(values: Iterable[str], tail: Callable[[str], str] = lambda _: "") -> str:
+class PatternTooDeep(ValueError):
+    """A trie pattern would nest its groups deeper than the caller allows."""
+
+
+def _build_trie(values: Iterable[str]) -> _Node:
+    root = _Node()
+    for value in values:
+        node = root
+        for char in value:
+            node = node.kids.setdefault(char, _Node())
+        node.end = value
+    return root
+
+
+def trie_fanout(values: Iterable[str]) -> int:
+    """The most alternatives a scan can try at one position of a text, over the pattern of
+    `values`: the largest sum, along one path of the trie, of the branches each node offers (a
+    node with one way on and no end offers none). It is the part of the per-position cost that
+    grows with the number of values; a long literal is the other part (see `_trie_pattern`).
+    """
+    best = 0
+    stack = [(_build_trie(values), 0)]
+    while stack:
+        node, spent = stack.pop()
+        options = len(node.kids) + (node.end is not None)
+        spent += options if options > 1 else 0
+        if node.kids:
+            stack.extend((child, spent) for child in node.kids.values())
+        else:
+            best = max(best, spent)
+    return best
+
+
+def _trie_pattern(
+    values: Iterable[str],
+    tail: Callable[[str], str] = lambda _: "",
+    max_depth: int | None = None,
+) -> str:
     """A regex source matching any of `values` (non-empty), longest first, as a trie.
 
     Values that share a prefix share the part of the pattern that matches it, so a scan tries
@@ -195,41 +232,41 @@ def _trie_pattern(values: Iterable[str], tail: Callable[[str], str] = lambda _: 
     begins like the text does, at every position. `tail(value)` is appended where a value
     ends (a lookahead). A chain of single-child nodes is one literal; only a branch or an end
     opens a group, so the nesting is as deep as the longest run of values that are each a
-    prefix of the next.
+    prefix of the next, or of branches along one path. `max_depth` (None: no limit) is the
+    deepest nesting allowed, which also bounds the recursion of rendering it and of compiling
+    it: more raises `PatternTooDeep`.
     """
-    root = _Node()
-    for value in values:
-        node = root
-        for char in value:
-            node = node.kids.setdefault(char, _Node())
-        node.end = value
+    root = _build_trie(values)
 
-    def render(node: _Node) -> str:
+    def render(node: _Node, depth: int) -> str:
+        if max_depth is not None and depth > max_depth:
+            raise PatternTooDeep(f"more than {max_depth} nested groups")
         alternatives = []
         for char, child in node.kids.items():
             literal = char
             while child.end is None and len(child.kids) == 1:
                 ((char, child),) = child.kids.items()
                 literal += char
-            alternatives.append(re.escape(literal) + render(child))
+            alternatives.append(re.escape(literal) + render(child, depth + 1))
         if node.end is not None:  # after the longer values: the longest wins
             alternatives.append(tail(node.end))
         if not node.kids:
             return alternatives[0]
         return "(?:" + "|".join(alternatives) + ")"
 
-    return render(root)
+    return render(root, 1)
 
 
-def secrets_pattern(secrets: MaskWith) -> re.Pattern[str] | None:
+def secrets_pattern(secrets: MaskWith, max_depth: int | None = None) -> re.Pattern[str] | None:
     """One compiled pattern that finds any maskable value, longest first; None when there is none.
 
     For masking many strings with one set (`mask_secrets` sorts and replaces afresh on every
     call). A trie (see `_trie_pattern`), so a scan over a long text does not try every value
-    at every position, whatever prefix the values share.
+    at every position, whatever prefix the values share. `max_depth` limits the nesting of its
+    groups (see `_trie_pattern`), for a caller that takes its values from untrusted input.
     """
     maskable = _maskable(secrets)
-    return re.compile(_trie_pattern(maskable)) if maskable else None
+    return re.compile(_trie_pattern(maskable, max_depth=max_depth)) if maskable else None
 
 
 def mask_secrets(text: str, secrets: MaskWith) -> str:
@@ -292,7 +329,9 @@ def mask_test_id(nodeid: str, secrets: MaskWith, case: str | None = None, count:
     return name + bracket + masked + counter
 
 
-def whole_pattern(secrets: AbstractSet[str]) -> re.Pattern[str] | None:
+def whole_pattern(
+    secrets: AbstractSet[str], max_depth: int | None = None
+) -> re.Pattern[str] | None:
     """The pattern `mask_whole` replaces with; None when no value is long enough to mask.
 
     A trie like `secrets_pattern`, with one `(?<!\\w)` for the values that begin with a word
@@ -308,9 +347,9 @@ def whole_pattern(secrets: AbstractSet[str]) -> re.Pattern[str] | None:
 
     parts = []
     if starts_word:
-        parts.append(r"(?<!\w)" + _trie_pattern(starts_word, tail))
+        parts.append(r"(?<!\w)" + _trie_pattern(starts_word, tail, max_depth))
     if others:
-        parts.append(_trie_pattern(others, tail))
+        parts.append(_trie_pattern(others, tail, max_depth))
     return re.compile("|".join(parts)) if parts else None
 
 

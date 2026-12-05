@@ -12,11 +12,18 @@ from fastapi.testclient import TestClient
 
 from hermetic.contract.record import LogExcerpt, Outage, RunRecord
 from hermetic.history import Exchange, FileRunStore
-from hermetic.redact import REDACTED
+from hermetic.redact import REDACTED, PatternTooDeep, Secrets, secrets_pattern
 from hermetic.web import masking
 from hermetic.web.app import create_app
 from hermetic.web.auth.tokens import new_api_token
-from hermetic.web.masking import MAX_SECRETS, Unmaskable, mask_record
+from hermetic.web.masking import (
+    MAX_PATTERN_DEPTH,
+    MAX_SECRET_CHARS,
+    MAX_SECRET_LENGTH,
+    MAX_SECRETS,
+    Unmaskable,
+    mask_record,
+)
 from tests.factories import make_record, make_result
 
 SECRET = "zqs9X7wLkP3mNv4"
@@ -203,9 +210,133 @@ def test_a_chain_of_values_each_a_prefix_of_the_next_is_masked_longest_first() -
     assert (masked.results[0].message or "") == f"a {REDACTED} b"
 
 
-def test_a_chain_too_deep_for_a_pattern_refuses_the_record() -> None:
-    with pytest.raises(Unmaskable):
-        mask_record(chain_record(MAX_SECRETS // 2))
+def test_a_chain_of_the_deepest_nesting_allowed_is_masked_and_one_deeper_is_refused() -> None:
+    # The limit is stated (`MAX_PATTERN_DEPTH` groups), so this does not depend on the
+    # interpreter's recursion limit: the deepest allowed chain is built and compiled here.
+    deepest = MAX_PATTERN_DEPTH - 1  # the root's group is one of them
+    masked = mask_record(chain_record(deepest))
+    assert (masked.results[0].message or "") == f"a {REDACTED} b"
+    with pytest.raises(Unmaskable, match="nest too deeply"):
+        mask_record(chain_record(deepest + 1))
+
+
+def test_branches_along_one_path_count_toward_the_nesting_too() -> None:
+    values = ["a" * n + "b" for n in range(1, MAX_PATTERN_DEPTH + 2)]
+    values += ["a" * (MAX_PATTERN_DEPTH + 2)]
+    secrets = Secrets(credentials={"abcdefgh" + v for v in values})
+    with pytest.raises(PatternTooDeep):
+        secrets_pattern(secrets, MAX_PATTERN_DEPTH)
+
+
+def key_record(value: str, message: str = "") -> RunRecord:
+    """A record whose one credential is `value` (an API key header), and a message."""
+    exchange = credential_exchanges(1)[0].model_copy(
+        update={"request_headers": {"X-Api-Key": value}}
+    )
+    return make_record("r", results=[make_result("failed", exchanges=[exchange], message=message)])
+
+
+def test_a_credential_of_the_longest_length_is_masked_and_one_longer_is_refused() -> None:
+    longest = "k" + "abcdefghij" * ((MAX_SECRET_LENGTH - 1) // 10)
+    longest += "z" * (MAX_SECRET_LENGTH - len(longest))
+    assert len(longest) == MAX_SECRET_LENGTH
+    masked = mask_record(key_record(longest, f"sent {longest} again"))
+    assert (masked.results[0].message or "") == f"sent {REDACTED} again"
+    with pytest.raises(Unmaskable, match="too long"):
+        mask_record(key_record(longest + "z", f"sent {longest}z again"))
+
+
+def test_a_learned_value_longer_than_the_limit_refuses_the_record_too() -> None:
+    body = json.dumps({"password": "p" * (MAX_SECRET_LENGTH + 1)})
+    exchange = credential_exchanges(1)[0].model_copy(update={"request_body": body})
+    with pytest.raises(Unmaskable, match="too long"):
+        mask_record(make_record("r", results=[make_result("failed", exchanges=[exchange])]))
+
+
+def test_credentials_too_long_together_refuse_the_record() -> None:
+    each = MAX_SECRET_LENGTH
+    count = MAX_SECRET_CHARS // each  # exactly the limit: accepted
+    values = [f"{i:04d}" + "q" * (each - 4) for i in range(count)]
+
+    def record(values: list[str]) -> RunRecord:
+        exchanges = [
+            credential_exchanges(1)[0].model_copy(update={"request_headers": {"X-Api-Key": v}})
+            for v in values
+        ]
+        return make_record("r", results=[make_result("failed", exchanges=exchanges)])
+
+    mask_record(record(values))
+    with pytest.raises(Unmaskable, match="too long together"):
+        mask_record(record([*values, "one more credential"]))
+
+
+def test_the_work_budget_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The work is the characters scanned times what a position costs: for one value with no
+    repeat in it, one unit, so the budget is the record's text length."""
+    record = key_record("k3y-with-no-repeat", "sent k3y-with-no-repeat")
+    text = sum(map(len, masking._strings(record.model_dump(mode="python"))))
+    monkeypatch.setattr(masking, "MAX_WORK", text)
+    mask_record(record)
+    monkeypatch.setattr(masking, "MAX_WORK", text - 1)
+    with pytest.raises(Unmaskable, match="too much text"):
+        mask_record(record)
+
+
+def test_the_work_of_a_value_counts_its_branches_and_how_it_repeats() -> None:
+    assert masking._work(Secrets(), 100) == 0
+    assert masking._work(Secrets(credentials={"abcdefgh"}), 100) == 100
+    assert masking._work(Secrets(credentials={"aaaaaaaa"}), 100) == 800
+    assert masking._work(Secrets(credentials={"abababab"}), 100) == 400
+    # Two values, two branches at the root: 2 tried, and each value is one unit.
+    assert masking._work(Secrets(credentials={"abcdefgh", "bcdefghi"}), 100) == 300
+
+
+def test_values_with_distinct_first_characters_over_text_of_one_of_them_are_refused() -> None:
+    """1000 values (non-ASCII ones too) and megabytes of the last one's first character: each
+    position tries every branch, which is the work the budget stops."""
+    values = [chr(0x100 + i) + "abcdefg" for i in range(MAX_SECRETS)]
+    text = values[-1][0] * 3_000_000
+    started = time.perf_counter()
+    with pytest.raises(Unmaskable, match="too much text"):
+        mask_record(many_keys_record(values, text))
+    assert time.perf_counter() - started < 5.0
+
+
+def test_values_with_distinct_first_characters_over_text_within_the_budget_are_masked_quickly() -> (
+    None
+):
+    values = [chr(0x100 + i) + "abcdefg" for i in range(100)]
+    text = values[-1][0] * 2_000_000 + values[3]
+    started = time.perf_counter()
+    masked = mask_record(many_keys_record(values, text))
+    assert time.perf_counter() - started < 5.0
+    assert (masked.results[0].message or "").endswith(REDACTED)
+    assert values[3] not in (masked.results[0].message or "")
+
+
+def many_keys_record(values: list[str], message: str) -> RunRecord:
+    headers = {f"X-Api-Key-{i}": v for i, v in enumerate(values)}
+    exchange = credential_exchanges(1)[0].model_copy(update={"request_headers": headers})
+    return make_record("r", results=[make_result("failed", exchanges=[exchange], message=message)])
+
+
+def test_a_long_value_and_text_that_repeats_its_start_are_refused() -> None:
+    """Two values that begin with 4000 `a` and a text of `a`: each position compares up to 4000
+    characters, with no branch to show for it."""
+    values = ["a" * 4000 + "x", "a" * 4000 + "y", "bbbbbbbb"]
+    started = time.perf_counter()
+    with pytest.raises(Unmaskable, match="too much text"):
+        mask_record(many_keys_record(values, "a" * 1_000_000))
+    assert time.perf_counter() - started < 5.0
+
+
+def test_a_long_token_over_a_large_text_is_masked_quickly() -> None:
+    token = "tok_" + "aB3dE5gH7jK9mN1pQ3sT5vW7yZ".swapcase() * 38  # about 1000 characters
+    text = "the quick brown fox jumps over the lazy dog\n" * 20_000 + token
+    started = time.perf_counter()
+    masked = mask_record(many_keys_record([token], text))
+    assert time.perf_counter() - started < 5.0
+    assert (masked.results[0].message or "").endswith(REDACTED)
 
 
 def test_masking_replaces_the_longest_secret_first() -> None:

@@ -24,7 +24,8 @@ Ids (service, run, test and operation ids, trace ids) keep their values, except 
 credential or an issued token appears in one, and so do times and statuses: other parts of the
 record refer to them. The masking is idempotent (a masked record masks to itself,
 which is what a record from the CLI is) and a record it cannot mask (more distinct credentials
-than `MAX_SECRETS`, or anything unexpected) is refused with `Unmaskable`, never stored.
+than `MAX_SECRETS`, or a record over another limit set beside it, or anything
+unexpected) is refused with `Unmaskable`, never stored.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from __future__ import annotations
 import logging
 import re
 import shlex
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from hermetic.contract.coverage import Axis, CodeCoverage, FileCoverage, SpecCoverage
@@ -52,6 +53,7 @@ from hermetic.contract.record import (
 from hermetic.redact import (
     MIN_LEARNED_LENGTH,
     REDACTED,
+    PatternTooDeep,
     Secrets,
     capture_body,
     is_sensitive_header,
@@ -59,6 +61,7 @@ from hermetic.redact import (
     redact_url,
     secret_values,
     secrets_pattern,
+    trie_fanout,
     url_secrets,
     whole_pattern,
 )
@@ -71,9 +74,25 @@ from hermetic.redact import (
 # exactly what the last check refuses.
 TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_])hm_[A-Za-z0-9_-]{20,}|hm_[A-Za-z0-9_-]{43}")
 _ISSUED_TOKEN = re.compile(r"hm_[A-Za-z0-9_-]{43}")  # a whole one, what the last check looks for
-MAX_SECRETS = (
-    1000  # distinct credentials one record may hold: bounds the one pattern built from them
+# What the masker accepts, so that the patterns built from a record's secrets cost a bounded
+# amount of memory and time whatever a client sends (docs/architecture.md, Masking on ingest).
+# A record over any of them is refused (`Unmaskable`), never stored.
+MAX_SECRETS = 1000  # distinct credentials one record may hold: bounds the one pattern built
+MAX_SECRET_LENGTH = (
+    4096  # characters of one credential: bounds a trie's chain and per-position cost
 )
+MAX_SECRET_CHARS = 128 * 1024  # characters of all credentials together: bounds a trie's memory
+MAX_PATTERN_DEPTH = 64  # nested groups of a pattern: far below the recursion limit of `re`
+# Work to scan the record's text: its characters times what one position can cost, which is
+# the alternatives the trie offers along its widest path plus how often a value's start
+# repeats itself (see `_work`). One unit is 0.6 to 2.2 ns of regex time (measured on an Apple
+# M-series laptop, CPython 3.13: 1000 values with different first characters over text of one
+# of them cost 2.2 ns per value and character; one value of 4096 `a` and a text of `a` cost
+# 0.65 ns per character), so one scan of a record at the limit takes 0.3 to 1.1 s, and a
+# record is scanned a few times. A handful of credentials over some megabytes is far below
+# it (10 values, 10 MB: 1e8), and so is the largest record the tests build (1000 values, 8 MB:
+# 2.5e8).
+MAX_WORK = 5 * 10**8
 
 # A value already masked (quoted or not) is left alone: that is idempotence.
 _NOT_MASKED = r"(?!['\"]?\[REDACTED\])"
@@ -303,11 +322,63 @@ def _learn(record: RunRecord) -> Secrets:
         found -= {value for value in found if "REDACTED" in value}
     if len(secrets.credentials | secrets.learned) > MAX_SECRETS:
         raise Unmaskable("the record holds too many distinct credentials to mask")
+    _within_limits(secrets, record)
     return secrets
+
+
+def _repeats(value: str) -> int:
+    """How often the start of `value` repeats itself at most (1 for a random token, 4096 for
+    4096 `a`): the prefix function, as `max(k / smallest period of value[:k])`. A text made of
+    that repeat matches a long prefix of the value at every position, which is the part of the
+    per-position cost that does not come from branching."""
+    border = [0] * len(value)
+    best = 1
+    k = 0
+    for i in range(1, len(value)):
+        while k and value[i] != value[k]:
+            k = border[k - 1]
+        if value[i] == value[k]:
+            k += 1
+        border[i] = k
+        best = max(best, -(-(i + 1) // (i + 1 - k)))
+    return best
+
+
+def _work(secrets: Secrets, text_length: int) -> int:
+    """The most a scan of `text_length` characters for the values of `secrets` costs, in the
+    units of `MAX_WORK`: at each position, the alternatives tried plus the characters compared."""
+    values = {v for v in secrets.everything() if v}
+    if not values:
+        return 0
+    per_position = trie_fanout(values) + max(map(_repeats, values))
+    return text_length * per_position
+
+
+def _within_limits(secrets: Secrets, record: RunRecord) -> None:
+    """Refuse a record whose secrets or text make the patterns too costly (see `MAX_SECRET_LENGTH`
+    and the other limits above). The text is every string the masker scans, counted once."""
+    values = secrets.everything()
+    if any(len(v) > MAX_SECRET_LENGTH for v in values):
+        raise Unmaskable("the record holds a credential too long to mask")
+    if sum(map(len, values)) > MAX_SECRET_CHARS:
+        raise Unmaskable("the record's credentials are too long together to mask")
+    text_length = sum(map(len, _strings(record.model_dump(mode="python"))))
+    if _work(secrets, text_length) > MAX_WORK:
+        raise Unmaskable("the record holds too much text for its credentials to mask")
 
 
 def _keep(text: str) -> str:
     return text
+
+
+def _bounded(
+    build: Callable[..., re.Pattern[str] | None], values: set[str]
+) -> re.Pattern[str] | None:
+    """A pattern for `values` nesting at most `MAX_PATTERN_DEPTH` groups, or `Unmaskable`."""
+    try:
+        return build(values, MAX_PATTERN_DEPTH)
+    except PatternTooDeep:
+        raise Unmaskable("the record's credentials nest too deeply to mask") from None
 
 
 class _Masker:
@@ -319,8 +390,10 @@ class _Masker:
         # of up to MAX_SECRETS of them, for every string of a record, is what this saves.
         maskable = secrets.maskable()
         self._shortest = min(map(len, maskable), default=0)
-        self._pattern = secrets_pattern(maskable)
-        self._whole = whole_pattern({v for v in secrets.learned if len(v) < MIN_LEARNED_LENGTH})
+        self._pattern = _bounded(secrets_pattern, maskable)
+        self._whole = _bounded(
+            whole_pattern, {v for v in secrets.learned if len(v) < MIN_LEARNED_LENGTH}
+        )
         self._ids: dict[str, str] = {}
 
     def _count(self) -> int:
@@ -652,12 +725,13 @@ def _check(record: RunRecord, masker: _Masker) -> None:
     be is not looked for (it would be found in the words around it). A test id is read from its
     parametrize part on: the name before it is the suite's own source text, as `mask_test_id`
     leaves it."""
-    found = secrets_pattern(
+    found = _bounded(
+        secrets_pattern,
         {
             v
             for v in masker.secrets.everything()
             if len(v) >= MIN_LEARNED_LENGTH and "REDACTED" not in v
-        }
+        },
     )
     ids = set(masker.ids())
     for text in _strings(record.model_dump(mode="python")):
