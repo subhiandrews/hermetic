@@ -273,13 +273,22 @@ def _learn(record: RunRecord) -> Secrets:
     """Every credential the record shows itself: values of credential headers and cookies,
     passwords in URLs, and the values of secret-looking fields of bodies."""
     secrets = url_secrets(record.target)
+
+    def learn_body(text: str) -> None:
+        # Only the learning is used: the text is masked again later, with one pattern. The
+        # limit is checked after each body, so what a record can make this pass hold, and the
+        # time it takes, stay bounded.
+        capture_body(text.encode("utf-8", "surrogatepass"), secrets, limit=None, mask=_keep)
+        if len(secrets.credentials) + len(secrets.learned) > 2 * MAX_SECRETS:
+            raise Unmaskable("the record holds too many distinct credentials to mask")
+
     # The bodies of a curl command are masked as a body is, which learns their secret fields'
     # values: learn them first, so the patterns built from `secrets` hold every one.
     curls = [r.curl for r in record.results] + [o.curl for o in record.outages]
     for curl in curls:
         for kind, value in _curl_values(curl) if curl else ():
             if kind == _BODY:
-                capture_body(value.encode("utf-8", "surrogatepass"), secrets, limit=None)
+                learn_body(value)
             else:  # a credential only the command shows is still one wherever else it appears
                 secrets.update(_curl_secrets(kind, value))
     for exchange in _exchanges(record):
@@ -288,13 +297,17 @@ def _learn(record: RunRecord) -> Secrets:
         secrets.update(url_secrets(exchange.url))
         for body in (exchange.request_body, exchange.response_body):
             if body:  # the bodies learn the secret fields' values into `secrets`
-                capture_body(body.encode("utf-8", "surrogatepass"), secrets, limit=None)
+                learn_body(body)
     for found in (secrets.credentials, secrets.learned):
         # What masking left (a "Bearer [REDACTED]" header) stands for nothing to look for.
         found -= {value for value in found if "REDACTED" in value}
     if len(secrets.credentials | secrets.learned) > MAX_SECRETS:
         raise Unmaskable("the record holds too many distinct credentials to mask")
     return secrets
+
+
+def _keep(text: str) -> str:
+    return text
 
 
 class _Masker:

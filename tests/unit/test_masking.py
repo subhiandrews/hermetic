@@ -646,9 +646,17 @@ def test_a_whole_issued_token_is_masked_inside_a_word_and_in_a_test_id_name() ->
 
 
 def test_an_unparseable_exchange_url_learns_its_password_and_query_secrets() -> None:
-    password, token = mark("cookie"), mark("authheader")
+    # Marks that only the URL holds (`leaky_exchange` repeats the others in its headers),
+    # and a password with an `@` in it, which user info ends at the last of.
+    password, token = f"{mark('userinfo')}@{mark('origin')}", mark("query")
     exchange = leaky_exchange().model_copy(
-        update={"url": f"http://u:{password}@[bad/?access_token={token}#x"}
+        update={
+            "url": f"http://u:{password}@[bad/?access_token={token}#x",
+            "request_headers": {},
+            "request_body": None,
+            "response_headers": {},
+            "response_body": None,
+        }
     )
     message = f"saw {password} and {token}"
     record = make_record(
@@ -656,6 +664,7 @@ def test_an_unparseable_exchange_url_learns_its_password_and_query_secrets() -> 
     )
     masked = mask_record(record).results[0]
     assert password not in (masked.message or "") and token not in (masked.message or "")
+    assert mark("origin") not in (masked.message or "")
     assert masked.exchanges[0].url == "<unparseable URL>"
 
 

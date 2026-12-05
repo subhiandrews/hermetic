@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
@@ -177,24 +177,59 @@ def _cookie_values(header: str) -> set[str]:
     return {morsel.value for morsel in jar.values() if morsel.value}
 
 
+class _Node:
+    """A trie node: the values passing through it, and the one ending here."""
+
+    __slots__ = ("end", "kids")
+
+    def __init__(self) -> None:
+        self.end: str | None = None
+        self.kids: dict[str, _Node] = {}
+
+
+def _trie_pattern(values: Iterable[str], tail: Callable[[str], str] = lambda _: "") -> str:
+    """A regex source matching any of `values` (non-empty), longest first, as a trie.
+
+    Values that share a prefix share the part of the pattern that matches it, so a scan tries
+    one branch per character, not one per value: a flat alternation retries every value that
+    begins like the text does, at every position. `tail(value)` is appended where a value
+    ends (a lookahead). A chain of single-child nodes is one literal; only a branch or an end
+    opens a group, so the nesting is as deep as the longest run of values that are each a
+    prefix of the next.
+    """
+    root = _Node()
+    for value in values:
+        node = root
+        for char in value:
+            node = node.kids.setdefault(char, _Node())
+        node.end = value
+
+    def render(node: _Node) -> str:
+        alternatives = []
+        for char, child in node.kids.items():
+            literal = char
+            while child.end is None and len(child.kids) == 1:
+                ((char, child),) = child.kids.items()
+                literal += char
+            alternatives.append(re.escape(literal) + render(child))
+        if node.end is not None:  # after the longer values: the longest wins
+            alternatives.append(tail(node.end))
+        if not node.kids:
+            return alternatives[0]
+        return "(?:" + "|".join(alternatives) + ")"
+
+    return render(root)
+
+
 def secrets_pattern(secrets: MaskWith) -> re.Pattern[str] | None:
     """One compiled pattern that finds any maskable value, longest first; None when there is none.
 
     For masking many strings with one set (`mask_secrets` sorts and replaces afresh on every
-    call). Grouped by first character so a scan over a long text tries the few values that
-    begin with the character it is at, not every one of them.
+    call). A trie (see `_trie_pattern`), so a scan over a long text does not try every value
+    at every position, whatever prefix the values share.
     """
-    by_first: dict[str, list[str]] = {}
-    for secret in sorted(_maskable(secrets), key=len, reverse=True):  # longest first
-        by_first.setdefault(secret[0], []).append(secret[1:])
-    if not by_first:
-        return None
-    return re.compile(
-        "|".join(
-            re.escape(first) + "(?:" + "|".join(re.escape(rest) for rest in rests) + ")"
-            for first, rests in by_first.items()
-        )
-    )
+    maskable = _maskable(secrets)
+    return re.compile(_trie_pattern(maskable)) if maskable else None
 
 
 def mask_secrets(text: str, secrets: MaskWith) -> str:
@@ -258,14 +293,25 @@ def mask_test_id(nodeid: str, secrets: MaskWith, case: str | None = None, count:
 
 
 def whole_pattern(secrets: AbstractSet[str]) -> re.Pattern[str] | None:
-    """The pattern `mask_whole` replaces with; None when no value is long enough to mask."""
-    words = [
-        (r"(?<!\w)" if re.match(r"\w", secret[0]) else "")
-        + re.escape(secret)
-        + (r"(?!\w)" if re.match(r"\w", secret[-1]) else "")
-        for secret in sorted(_maskable(secrets), key=len, reverse=True)
-    ]
-    return re.compile("|".join(words)) if words else None
+    """The pattern `mask_whole` replaces with; None when no value is long enough to mask.
+
+    A trie like `secrets_pattern`, with one `(?<!\\w)` for the values that begin with a word
+    character (a value that begins with another needs none) and a `(?!\\w)` where one ends in
+    a word character.
+    """
+    values = _maskable(secrets)
+    starts_word = [v for v in values if re.match(r"\w", v[0])]
+    others = [v for v in values if not re.match(r"\w", v[0])]
+
+    def tail(value: str) -> str:
+        return r"(?!\w)" if re.match(r"\w", value[-1]) else ""
+
+    parts = []
+    if starts_word:
+        parts.append(r"(?<!\w)" + _trie_pattern(starts_word, tail))
+    if others:
+        parts.append(_trie_pattern(others, tail))
+    return re.compile("|".join(parts)) if parts else None
 
 
 def mask_whole(text: str, secrets: AbstractSet[str]) -> str:
@@ -290,7 +336,7 @@ def _mask_params(encoded: str) -> str:
 
 
 # `user:password@` in an address `urlsplit` may reject (read from the text, not parsed).
-USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:@?#]*:([^/\s@?#]+)@")
+USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:@?#]*:([^/\s?#]+)@")
 
 
 def url_secrets(url: str) -> Secrets:

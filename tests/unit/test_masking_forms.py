@@ -143,6 +143,71 @@ def test_a_record_with_the_most_secrets_and_megabytes_of_text_is_masked_quickly(
     assert len(out) > 4_000_000
 
 
+def test_secrets_sharing_a_long_prefix_and_text_made_of_it_are_masked_quickly() -> None:
+    exchanges = credential_exchanges(MAX_SECRETS // 2, "c" * 30)  # `ccc...c-00000-value`
+    text = "c" * 2_000_000 + " " + "c" * 30 + "-00007-value"
+    result = make_result("failed", exchanges=exchanges, message=text, warnings=[text], curl=None)
+    started = time.perf_counter()
+    masked = mask_record(make_record("r", results=[result]))
+    assert time.perf_counter() - started < 5.0
+    assert (masked.results[0].message or "").endswith(REDACTED)
+
+
+def test_many_short_learned_values_and_prose_are_masked_quickly() -> None:
+    fields = {f"password{i}": f"pw{i:04d}" for i in range(MAX_SECRETS // 2)}  # 6 characters each
+    exchange = credential_exchanges(1)[0].model_copy(update={"request_body": json.dumps(fields)})
+    text = "the quick brown fox jumps over the lazy dog pw0007 \n" * 40_000
+    result = make_result("failed", exchanges=[exchange], message=text, curl=None)
+    started = time.perf_counter()
+    masked = mask_record(make_record("r", results=[result]))
+    assert time.perf_counter() - started < 5.0
+    assert "pw0007" not in (masked.results[0].message or "")
+
+
+def test_learning_many_values_from_many_short_strings_is_quick() -> None:
+    fields = {f"password{i}": f"learned-{i:05d}" for i in range(MAX_SECRETS // 2)}
+    strings = [f"s{i}" for i in range(100_000)]
+    bodies = [json.dumps(fields), json.dumps(strings)]
+    exchange = credential_exchanges(1)[0].model_copy(
+        update={"request_body": bodies[0], "response_body": bodies[1]}
+    )
+    result = make_result("failed", exchanges=[exchange], curl=None)
+    started = time.perf_counter()
+    mask_record(make_record("r", results=[result]))
+    assert time.perf_counter() - started < 5.0
+
+
+def test_a_body_that_learns_far_too_many_values_refuses_the_record_while_learning() -> None:
+    fields = {f"password{i}": f"learned-{i:05d}" for i in range(2 * MAX_SECRETS + 1)}
+    exchange = credential_exchanges(1)[0].model_copy(update={"request_body": json.dumps(fields)})
+    result = make_result("failed", exchanges=[exchange], curl=None)
+    with pytest.raises(Unmaskable):
+        mask_record(make_record("r", results=[result]))
+
+
+def chain_record(length: int) -> RunRecord:
+    """Credentials that are each a prefix of the next: the deepest a pattern can nest."""
+    values = ["abcdefgh" + "x" * n for n in range(length)]
+    exchanges = [
+        credential_exchanges(1)[0].model_copy(
+            update={"request_headers": {"Authorization": f"Bearer {v}"}}
+        )
+        for v in values
+    ]
+    result = make_result("failed", exchanges=exchanges, message=f"a {values[-1]} b", curl=None)
+    return make_record("r", results=[result])
+
+
+def test_a_chain_of_values_each_a_prefix_of_the_next_is_masked_longest_first() -> None:
+    masked = mask_record(chain_record(60))
+    assert (masked.results[0].message or "") == f"a {REDACTED} b"
+
+
+def test_a_chain_too_deep_for_a_pattern_refuses_the_record() -> None:
+    with pytest.raises(Unmaskable):
+        mask_record(chain_record(MAX_SECRETS // 2))
+
+
 def test_masking_replaces_the_longest_secret_first() -> None:
     exchanges = credential_exchanges(1, "abcdefgh")  # `abcdefgh-00000-value` and `Bearer abcd...`
     record = make_record(
