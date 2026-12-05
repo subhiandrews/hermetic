@@ -76,9 +76,17 @@ def _public_url(url: str | None) -> list[str]:
         return []
     try:
         parts = urlsplit(url)
-    except ValueError:  # such as an unclosed `[` in the host
+        parts.port  # noqa: B018 (reading it validates the port: it raises for a bad one)
+    except ValueError:  # such as an unclosed `[` in the host or a port that is not a number
         raise AccountSetupError("--public-url must be an http:// or https:// address") from None
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment:
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+    ):
         raise AccountSetupError("--public-url must be an http:// or https:// address")
     if parts.scheme == "http" and parts.hostname not in LOOPBACK_NAMES:
         return [

@@ -31,7 +31,8 @@ ABSOLUTE_LIMIT = timedelta(days=7)  # and after this long in any case
 VERIFY_LINK = timedelta(hours=24)
 RESET_LINK = timedelta(hours=1)
 RESEND_EVERY = 60.0  # seconds between links to one address
-PER_SOURCE = (10, 600.0)  # link-issuing requests (and setup-code tries) per source per 10 minutes
+# Per source per 10 minutes, for each of: register (setup-code tries), resend, reset.
+PER_SOURCE = (10, 600.0)
 CONFIRM_PER_SOURCE = (10, 600.0)  # password-reset confirmations per source per 10 minutes
 HASHING_SLOTS = 4  # argon2 hashes or checks at once (each holds 64 MiB): more are answered 503
 
@@ -221,7 +222,8 @@ class Accounts:
         and answer identically, for any other."""
         self.need_mail()
         # The source first: a refused source adds no address entry, and a source can add at most
-        # PER_SOURCE of them per window, so it cannot fill the address table by itself.
+        # PER_SOURCE of them per kind per window (up to 20 for resend plus reset), so it cannot
+        # fill the address table by itself.
         self._limit_source(kind, source_ip, PER_SOURCE)
         self._limit((kind, email), 1, RESEND_EVERY, table=self.addresses)
         user = await run_in_threadpool(self.store.user_by_email, email)

@@ -143,6 +143,10 @@ def test_the_public_url_must_be_http_or_https_and_plain_http_is_warned_about(
         "https://",
         "https://h/#frag",
         "https://h/?x=1",
+        "https://h:99999",  # a port out of range
+        "https://h:abc",
+        "https://user:pw@h",
+        "https://user@h",
     )
     for bad in (*bad_urls, "http://[::1"):  # the last one makes urlsplit itself raise
         with pytest.raises(AccountSetupError, match="--public-url"):
