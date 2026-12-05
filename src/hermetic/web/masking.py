@@ -105,8 +105,11 @@ _SCHEME_CREDENTIAL = re.compile(
     r"\b(Bearer|Basic)(\s+)" + _NOT_MASKED + r"(?=\S*[0-9.])[A-Za-z0-9._~+/=-]{8,}",
     re.IGNORECASE,
 )
-# The scheme is bounded: an unbounded one backtracks quadratically on `a.a.a.` repeated.
-_USER_INFO = re.compile(r"\b([a-z][a-z0-9+.-]{0,31}://)[^/\s:@?#]*:[^/\s@?#]*@", re.IGNORECASE)
+# The scheme is bounded: an unbounded one backtracks quadratically on `a.a.a.` repeated. The
+# password runs to the last `@` of the authority, as `redact.USER_PASSWORD` reads it (a password
+# may hold one), and the user part may hold `@` too (an email address): it ends at the first
+# colon, so the match stays linear in the authority.
+_USER_INFO = re.compile(r"\b([a-z][a-z0-9+.-]{0,31}://)[^/\s:?#]*:[^/\s?#]*@", re.IGNORECASE)
 _PAIR = re.compile(
     r"(?P<key>[A-Za-z][A-Za-z0-9_.-]{1,63})(?P<sep>[\"']?\s*[:=]\s*[\"']?)"
     + _NOT_MASKED

@@ -114,6 +114,44 @@ def test_a_user_info_after_a_long_scheme_is_still_masked() -> None:
     assert SECRET not in (mask_record(record).results[0].message or "")
 
 
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("db at postgres://admin:p@ss@db", "p@ss"),
+        ("see https://me@mail.example:pw@host/path", "pw"),
+        ("see https://me@mail.example:pw@host/path", "me@mail.example"),
+        ("proxy ftp://u:a@b@c@host:21/x", "a@b"),
+    ],
+)
+def test_prose_user_info_with_an_at_sign_in_the_user_or_the_password_is_masked(
+    text: str, secret: str
+) -> None:
+    """No credential is learned from the text (a message, not a header or a field): the
+    pattern for prose alone must read the whole user info, up to the last `@` of the address."""
+    record = make_record("r", results=[make_result("failed", message=text)])
+    masked = mask_record(record)
+    message = masked.results[0].message or ""
+    assert secret not in message
+    assert "@host" not in message and "@db" not in message  # the user info is gone, not cut
+    assert mask_record(masked).results[0].message == message  # idempotent
+    assert message.startswith(text.split("//")[0])
+
+
+def test_prose_user_info_keeps_a_host_with_a_port_and_an_at_sign_in_the_path() -> None:
+    text = "https://me@host:8080/ and https://host:8080/a@b and http://h/?e=a@b:c"
+    record = make_record("r", results=[make_result("failed", message=text)])
+    assert mask_record(record).results[0].message == text
+
+
+def test_user_info_like_text_without_an_at_sign_is_masked_in_linear_time() -> None:
+    for text in ("http://" + ":" * 300_000, "http://" + "a:" * 150_000, "http://a:b" * 40_000):
+        record = make_record("r", results=[make_result("failed", message=text)])
+        started = time.perf_counter()
+        masked = mask_record(record)
+        assert time.perf_counter() - started < 1.0
+        assert masked.results[0].message == text
+
+
 def credential_exchanges(count: int, prefix: str = "cred") -> list[Exchange]:
     return [
         Exchange(
