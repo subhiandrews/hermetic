@@ -1,5 +1,6 @@
-"""The API behind the web UI: the run history as JSON under /api and, when a token is configured,
-an endpoint that accepts runs from `hermetic run`. The UI is the separate `frontend/` app."""
+"""The API behind the web UI: the run history as JSON under /api and an endpoint that accepts runs
+from `hermetic run` (with a shared or personal API token). The UI is the separate `frontend/`
+app."""
 
 from __future__ import annotations
 
@@ -147,6 +148,13 @@ _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
     403: {
         "description": (
             "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet."
+        ),
+        "model": Problem,
+    },
+    409: {
+        "description": (
+            "A run with this id was recorded by someone else, and a personal token cannot "
+            "replace it. Send the run under a new id."
         ),
         "model": Problem,
     },

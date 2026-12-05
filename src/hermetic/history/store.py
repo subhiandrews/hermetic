@@ -62,7 +62,8 @@ class RunStore(Protocol):
     """Run history, grouped by service. A run id is unique within its service."""
 
     def save(self, record: RunRecord) -> None:
-        """Persist a run under `record.service`, replacing any earlier record with that id."""
+        """Persist a run under `record.service`, replacing any earlier record with that id (an
+        attributed save refuses to replace another person's run: see `AttributingRunStore`)."""
         ...
 
     def get(self, service: str, run_id: str) -> RunRecord:

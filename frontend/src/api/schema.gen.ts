@@ -3650,6 +3650,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A run with this id was recorded by someone else, and a personal token cannot replace it. Send the run under a new id. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The body is larger than 10 MiB. */
             413: {
                 headers: {

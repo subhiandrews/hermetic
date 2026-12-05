@@ -29,7 +29,7 @@ from hermetic.redact import REDACTED
 from hermetic.report.curl import build_curl
 from hermetic.web import create_app, masking
 from hermetic.web.auth.tokens import new_api_token
-from hermetic.web.masking import CURL_OMITTED, MAX_SECRETS, Unmaskable, mask_record
+from hermetic.web.masking import MAX_SECRETS, Unmaskable, mask_record
 from tests.accounts_support import Env, make_env
 from tests.factories import make_record, make_result
 
@@ -307,10 +307,10 @@ def test_a_curl_that_was_changed_keeps_its_placeholders_for_the_headers_it_left(
     assert mask_record(mask_record(record)) == mask_record(record)
 
 
-def test_a_curl_that_cannot_be_read_is_replaced_not_kept() -> None:
+def test_a_curl_that_cannot_be_read_refuses_the_record() -> None:
     record = make_record("r", results=[make_result("failed", curl="curl -H 'Authorization: x")])
-    assert mask_record(record).results[0].curl == CURL_OMITTED
-    assert mask_record(mask_record(record)) == mask_record(record)
+    with pytest.raises(Unmaskable):
+        mask_record(record)
 
 
 def test_a_curl_header_without_a_colon_is_masked_as_a_word() -> None:
@@ -523,6 +523,55 @@ def test_a_curl_option_that_carries_a_passphrase_is_masked(options: str) -> None
     text = masked.results[0].curl or ""
     assert secret not in text
     assert mask_record(masked) == masked  # idempotent
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        "--url-query 'api_key={m}'",
+        "--expand-header 'Authorization: Bearer {m}'",
+        "--expand-user a:{m}",
+        "--expand-data password={m}",
+        "--socks5 u:{m}@h:1080",
+        "--socks4a u:{m}@h:1080",
+        "-x u:{m}@proxy:3128",
+        "--proxy u:{m}@proxy:3128",
+        "-E 'pkcs11:token=t;pin-value={m}'",
+        "-E 'C:\\certs\\c.pem:{m}'",
+    ],
+)
+def test_a_curl_option_the_tables_once_missed_is_masked_and_refused_when_repeated(
+    options: str,
+) -> None:
+    secret = "zqcurlmiss9X7wLkP3mN"
+    curl = f"curl -sS {options.format(m=secret)} 'http://svc/a'"
+    record = make_record("r", results=[make_result("failed", curl=curl)])
+    assert secret not in (mask_record(record).results[0].curl or "")
+    repeated = make_record("r", results=[make_result("failed", curl=curl, message=f"x {secret}")])
+    assert secret not in (mask_record(repeated).results[0].message or "")
+
+
+@pytest.mark.parametrize("password", ["ab:{m}", "{m}:"])
+def test_a_cert_password_runs_to_the_end_after_the_first_colon(password: str) -> None:
+    secret = "zqcurlcert9X7wLkP3mN"
+    word = password.format(m=secret)
+    curl = f"curl -E cert.pem:{word} 'http://svc/a'"
+    record = make_record("r", results=[make_result("failed", curl=curl, message=f"x {word}")])
+    masked = mask_record(record).results[0]
+    assert secret not in (masked.curl or "") and secret not in (masked.message or "")
+
+
+def test_a_bare_url_with_user_info_in_a_curl_is_masked() -> None:
+    secret = "zqcurlbare9X7wLkP3mN"
+    record = make_record("r", results=[make_result("failed", curl=f"curl u:{secret}@host/p")])
+    assert secret not in (mask_record(record).results[0].curl or "")
+
+
+def test_a_windows_cert_path_is_kept_and_not_learned() -> None:
+    curl = "curl -E 'C:\\certs\\c.pem' 'http://svc/a'"
+    record = make_record("r", results=[make_result("failed", curl=curl, message="\\certs\\c.pem")])
+    masked = mask_record(record).results[0]
+    assert masked.curl == curl and masked.message == "\\certs\\c.pem"
 
 
 def test_a_cert_without_a_password_or_a_pkcs11_uri_is_kept() -> None:

@@ -29,6 +29,7 @@ than `MAX_SECRETS`, or anything unexpected) is refused with `Unmaskable`, never 
 
 from __future__ import annotations
 
+import logging
 import re
 import shlex
 from collections.abc import Iterator
@@ -70,7 +71,6 @@ _ISSUED_TOKEN = re.compile(r"hm_[A-Za-z0-9_-]{43}")  # a whole one, what the las
 MAX_SECRETS = (
     1000  # distinct credentials one record may hold: bounds the one pattern built from them
 )
-CURL_OMITTED = "<curl omitted: it could not be read to mask it>"
 
 # A value already masked (quoted or not) is left alone: that is idempotence.
 _NOT_MASKED = r"(?!['\"]?\[REDACTED\])"
@@ -92,7 +92,12 @@ _PAIR = re.compile(
 )
 _PLACEHOLDER = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")  # what a curl's masked header holds
 _HEADER_PLACEHOLDER = re.compile(r"([^:\s]+: )(\$[A-Za-z_][A-Za-z0-9_]*)")
+_logger = logging.getLogger(__name__)
 _URL = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+# `user:password@host` with no scheme: what curl accepts as a proxy or a URL.
+_BARE_USER_INFO = re.compile(r"[^/\s:@?#]+:[^/\s@?#]*@")
+_DRIVE = re.compile(r"[A-Za-z]:[\\/]")  # a Windows path, whose colon is not a separator
+_PIN = re.compile(r"(pin-value=)([^;&\s]*)", re.IGNORECASE)
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")  # what an environment variable is called
 # curl options whose value is a credential, a header or a body. A value follows as the next word
 # (`-u a:b`), or is attached: `--user=a:b` for a long option, `-ua:b` for a short one (and a
@@ -118,7 +123,19 @@ _LONG_OPTIONS = {
     ),
     **dict.fromkeys(("--cert", "--proxy-cert"), _CERT),
     **dict.fromkeys(("--header", "--proxy-header"), _HEADER),
-    **dict.fromkeys(("--url", "--proxy", "--preproxy"), _ADDRESS),
+    **dict.fromkeys(
+        (
+            "--url",
+            "--proxy",
+            "--preproxy",
+            "--socks4",
+            "--socks4a",
+            "--socks5",
+            "--socks5-hostname",
+        ),
+        _ADDRESS,
+    ),
+    "--url-query": _BODY,
     **dict.fromkeys(
         (
             "--data",
@@ -146,6 +163,8 @@ def _option(word: str) -> tuple[str, str, str | None] | None:
     if word.startswith("--"):
         name, equals, value = word.partition("=")
         kind = _LONG_OPTIONS.get(name)
+        if kind is None and name.startswith("--expand-"):  # curl 8.3: the same, with variables
+            kind = _LONG_OPTIONS.get("--" + name[len("--expand-") :])
         return None if kind is None else (kind, name + equals, value if equals else None)
     if word.startswith("-"):
         for i, letter in enumerate(word[1:], start=2):
@@ -161,8 +180,10 @@ def _curl_values(curl: str) -> Iterator[tuple[str, str]]:
     command cannot be read)."""
     try:
         words = shlex.split(curl)
-    except ValueError:
-        return
+    except ValueError:  # its credentials cannot be learned, so a repeat of one could not be found
+        raise Unmaskable(
+            "a curl command cannot be read, so its credentials cannot be learned"
+        ) from None
     waiting: str | None = None
     for word in words:
         if waiting is not None:
@@ -171,12 +192,27 @@ def _curl_values(curl: str) -> Iterator[tuple[str, str]]:
             continue
         option = _option(word)
         if option is None:
-            if _URL.match(word):  # a bare address
+            if _URL.match(word) or _BARE_USER_INFO.match(word):  # a bare address
                 yield _ADDRESS, word
         elif option[2] is None:
             waiting = option[0]
         else:
             yield option[0], option[2]
+
+
+def _split_cert(value: str) -> tuple[str, str, str]:
+    """A curl `--cert` value as `file`, the colon and the password: curl ends the file name at
+    the first colon that is not escaped (`\\:`) and does not follow a Windows drive letter."""
+    start = 2 if _DRIVE.match(value) else 0
+    i = start
+    while i < len(value):
+        if value[i] == "\\" and value[i + 1 : i + 2] == ":":
+            i += 2
+            continue
+        if value[i] == ":":
+            return value[:i], ":", value[i + 1 :]
+        i += 1
+    return value, "", ""
 
 
 class Unmaskable(Exception):
@@ -201,15 +237,18 @@ def _curl_secrets(kind: str, value: str) -> Secrets:
         if "=" in value:  # `-b 'sid=abc; theme=x'`: the value of each cookie
             found.update(secret_values({"Cookie": value}))
     elif kind == _CERT:
-        path, colon, password = value.rpartition(":")
-        if colon and password and path.lower() != "pkcs11":  # a PKCS#11 URI has no password
-            found.credentials.add(password)
+        if value.lower().startswith("pkcs11:"):  # a PKCS#11 URI: its PIN is an attribute
+            found.credentials.update(m.group(2) for m in _PIN.finditer(value) if m.group(2))
+        else:
+            _, colon, password = _split_cert(value)
+            if colon and password:
+                found.credentials.add(password)
     elif kind == _HEADER:
         name, colon, text = value.partition(":")
         if colon and not _PLACEHOLDER.fullmatch(text.strip()):
             found.update(secret_values({name.strip(): text.strip()}))
     else:  # an address
-        found.update(url_secrets(value))
+        found.update(url_secrets(value if _URL.match(value) else "//" + value))
     return found
 
 
@@ -362,10 +401,7 @@ class _Masker:
         was, so a command the CLI wrote (with its `"$NAME"` placeholders) is not rewritten."""
         if curl is None:
             return None
-        try:
-            words = shlex.split(curl)
-        except ValueError:  # an unbalanced quote
-            return CURL_OMITTED
+        words = shlex.split(curl)  # `_learn` has read it, or the record was refused
         masked: list[str] = []
         waiting: str | None = None  # the kind of option whose value is this word
         for word in words:
@@ -386,15 +422,21 @@ class _Masker:
         return " ".join(_quote(word) for word in masked)
 
     def _word(self, word: str) -> str:
-        return self.url(word) if _URL.match(word) else self.plain(word)
+        if _URL.match(word):
+            return self.url(word)
+        if _BARE_USER_INFO.match(word):  # no scheme: mask it as one, then drop the scheme again
+            return self.url("http://" + word)[len("http://") :]
+        return self.plain(word)
 
     def _value(self, kind: str, word: str) -> str:
         """The value of a curl option, whether it was a word of its own or attached."""
         if kind == _CREDENTIAL:
             return REDACTED
-        if kind == _CERT:  # the file name is kept, the password after the last colon is not
-            path, colon, password = word.rpartition(":")
-            if not colon or not password or password == REDACTED or path.lower() == "pkcs11":
+        if kind == _CERT:  # the file name is kept, the password after its colon is not
+            if word.lower().startswith("pkcs11:"):
+                return self.plain(_PIN.sub(lambda m: m.group(1) + REDACTED, word))
+            path, colon, password = _split_cert(word)
+            if not colon or not password or password == REDACTED:
                 return self.plain(word)
             return f"{self.plain(path)}:{REDACTED}"
         if kind == _ADDRESS:
@@ -611,8 +653,11 @@ def mask_record(record: RunRecord) -> RunRecord:
         return masked
     except Unmaskable:
         raise
-    except Exception:  # whatever the record held: it is refused, and the text names nothing of it
+    except (
+        Exception
+    ) as exc:  # whatever the record held: it is refused, and the text names nothing of it
+        _logger.warning("a run could not be masked (%s)", type(exc).__name__)  # the kind only
         raise Unmaskable("the record could not be masked") from None
 
 
-__all__ = ["CURL_OMITTED", "MAX_SECRETS", "TOKEN_PATTERN", "Unmaskable", "mask_record"]
+__all__ = ["MAX_SECRETS", "TOKEN_PATTERN", "Unmaskable", "mask_record"]

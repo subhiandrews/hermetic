@@ -4637,6 +4637,16 @@
             },
             "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A run with this id was recorded by someone else, and a personal token cannot replace it. Send the run under a new id."
+          },
           "413": {
             "content": {
               "application/json": {

@@ -84,7 +84,7 @@ def test_a_curl_keeps_what_is_not_a_credential_in_the_attached_forms() -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["curl -H", "curl -", "curl --user", "curl -s- http://s/", "curl -X=", "curl --bogus=1 'x"],
+    ["curl -H", "curl -", "curl --user", "curl -s- http://s/", "curl -X=", "curl --bogus=1"],
 )
 def test_an_odd_curl_never_raises(command: str) -> None:
     record = make_record("r", results=[make_result("failed", curl=command)])
@@ -449,6 +449,7 @@ def test_a_record_whose_curl_secret_is_not_learned_up_front_is_refused_not_store
     assert store.list() == []
 
 
-def test_a_curl_that_cannot_be_read_teaches_nothing_and_is_replaced() -> None:
+def test_a_curl_that_cannot_be_read_refuses_the_record() -> None:
     record = make_record("r", results=[make_result("failed", curl="curl -d 'unclosed")])
-    assert mask_record(record).results[0].curl == masking.CURL_OMITTED
+    with pytest.raises(Unmaskable):
+        mask_record(record)
