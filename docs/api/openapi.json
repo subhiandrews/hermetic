@@ -3044,7 +3044,7 @@
             "description": "A role that is too low, a CSRF failure, or the Owner rules."
           },
           "404": {
-            "description": "accounts are not configured on this server: they need a database history; or there is no such member or open invitation."
+            "description": "accounts are not configured on this server: they need a database history"
           },
           "409": {
             "description": "The change breaks a rule: the message says which."

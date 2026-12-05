@@ -42,7 +42,10 @@ VERIFY_LINK = timedelta(hours=24)
 RESET_LINK = timedelta(hours=1)
 INVITE_LINK = timedelta(days=7)
 RESEND_EVERY = 60.0  # seconds between links to one address
-INVITES_PER_PERSON = (100, 3600.0)  # addresses one Admin can invite per hour (a mail each)
+INVITES_PER_PERSON = (
+    100,
+    3600.0,
+)  # invitation mails (invites and resends) one Admin sends per hour
 ACCEPT_PER_SOURCE = (10, 600.0)  # invitation previews, and acceptances, per source per 10 minutes
 # Per source per 10 minutes, for each of: register (setup-code tries), resend, reset.
 PER_SOURCE = (10, 600.0)

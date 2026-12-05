@@ -2292,7 +2292,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description accounts are not configured on this server: they need a database history; or there is no such member or open invitation. */
+            /** @description accounts are not configured on this server: they need a database history */
             404: {
                 headers: {
                     [name: string]: unknown;

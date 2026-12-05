@@ -649,6 +649,7 @@ class SqlAccountStore:
                     )
                     session.add(row)
                 else:  # the open invitation takes the new role and link; the old link is dead
+                    row.invited_by = actor_user_id  # the link now stands on their right to grant
                     row.role = role.value
                     row.token_hash = token_hash
                     row.expires_at = expires_at
@@ -682,6 +683,7 @@ class SqlAccountStore:
         with _accounts("resend the invitation"), Session(self._engine) as session, session.begin():
             _admin(_lock(session, org_id, {actor_user_id}), actor_user_id)
             row = _open_invitation(session, org_id, invitation_id)
+            row.invited_by = actor_user_id  # the new link stands on their right to grant
             row.token_hash = token_hash
             row.expires_at = expires_at
             _audit(

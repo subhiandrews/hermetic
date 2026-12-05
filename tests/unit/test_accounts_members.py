@@ -977,7 +977,7 @@ def test_removing_an_admin_revokes_the_invitations_they_issued(env: Env, owner: 
     assert accept_status(env, kept) == 200  # an invitation from someone still entitled stays
 
 
-def test_demoting_an_admin_revokes_their_invitations_but_a_change_among_admins_does_not(
+def test_demoting_an_admin_revokes_their_invitations_but_setting_the_same_role_does_not(
     env: Env, owner: Person
 ) -> None:
     admin = join(env, owner, "admin@example.test", "admin")
@@ -1004,3 +1004,14 @@ def test_resends_count_against_the_admins_hourly_cap(
         env.clock.advance(seconds=61)
     capped = owner.call("POST", f"/api/invitations/{pending['id']}/resend")
     assert capped.status_code == 429 and "retry-after" in capped.headers
+
+
+def test_an_invitation_sent_again_belongs_to_whoever_sent_it_last(env: Env, owner: Person) -> None:
+    first = join(env, owner, "first@example.test", "admin")
+    second = join(env, owner, "second@example.test", "admin")
+    invite(env, first, "friend@example.test", "viewer")
+    token = invite(env, second, "friend@example.test", "admin")  # the same row, a new link
+    assert owner.call("DELETE", f"/api/members/{user_id(env, first.email)}").status_code == 200
+    assert open_invitations(env) == 1  # the first Admin's removal leaves the second one's link
+    assert owner.call("DELETE", f"/api/members/{user_id(env, second.email)}").status_code == 200
+    assert accept_status(env, token) == 400

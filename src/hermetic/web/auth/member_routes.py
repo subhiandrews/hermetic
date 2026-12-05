@@ -186,7 +186,7 @@ def add_member_routes(router: FastAPI) -> None:
         tags=[TAG],
         summary="Invite people by email",
         operation_id="inviteMembers",
-        responses=SESSION_RESPONSES | _RULES | _BODY | NO_MAIL_RESPONSES | _NOT_FOUND,
+        responses=SESSION_RESPONSES | _RULES | _BODY | NO_MAIL_RESPONSES | NO_ACCOUNTS_RESPONSE,
         **declare(require(Role.admin), extra=body_schema(InviteRequest)),
     )
     async def invite(request: Request, context: Signed, background: BackgroundTasks) -> InvitedOut:
