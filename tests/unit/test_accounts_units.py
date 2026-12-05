@@ -15,6 +15,7 @@ from hermetic.web.auth.passwords import Passwords
 from hermetic.web.auth.throttle import (
     ACCOUNT_FREE,
     ACCOUNT_MAX_DELAY,
+    KNOWN_PER_ACCOUNT,
     ORIGIN_FREE,
     SOURCE_PAUSES,
     RateLimiter,
@@ -72,6 +73,45 @@ def test_many_sources_slow_the_account_down_up_to_a_minute_and_never_lock_it() -
     assert throttle.wait("a", "fresh-ip") == ACCOUNT_MAX_DELAY  # the cap: a minute, not a lock
     clock.now += ACCOUNT_MAX_DELAY
     assert throttle.wait("a", "fresh-ip") == 0
+
+
+def test_a_known_source_is_not_held_by_the_account_delay_but_by_its_own_pause() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock)
+    throttle.succeeded("owner", "home")  # a right password from home, once
+    for i in range(ACCOUNT_FREE + 20):  # attackers keep the account delayed
+        throttle.attempt("owner", f"bot{i}")
+    assert throttle.wait("owner", "bot-new") == ACCOUNT_MAX_DELAY
+    assert throttle.wait("owner", "home") == 0  # the Owner at home signs in at once
+    assert throttle.wait("owner", "new-cafe") == ACCOUNT_MAX_DELAY  # a new source waits
+    assert throttle.wait("other-account", "home") == 0
+    for _ in range(5):  # the known source's own failures still pause it
+        throttle.attempt("owner", "home")
+    assert throttle.wait("owner", "home") > 800
+    clock.now += 900
+    for _ in range(ORIGIN_FREE + 5):  # and so does the per-source counter
+        throttle.attempt("someone", "home")
+    assert throttle.wait("owner", "home") > 0
+
+
+def test_failures_never_make_a_source_known() -> None:
+    throttle = SignInThrottle(Time())
+    for _ in range(ACCOUNT_FREE + 5):
+        throttle.attempt("owner", "guesser")
+    assert throttle._known == {}
+
+
+def test_known_sources_are_bounded_per_account_and_overall() -> None:
+    throttle = SignInThrottle(Time(), max_entries=2)
+    for i in range(KNOWN_PER_ACCOUNT + 2):
+        throttle.succeeded("a", f"s{i}")
+    assert list(throttle._known["a"]) == [f"s{i}" for i in range(2, KNOWN_PER_ACCOUNT + 2)]
+    throttle.succeeded("a", "s2")  # signing in again keeps it
+    throttle.succeeded("a", "extra")
+    assert "s2" in throttle._known["a"] and "s3" not in throttle._known["a"]
+    throttle.succeeded("b", "s")
+    throttle.succeeded("c", "s")  # the least recently seen account is dropped
+    assert list(throttle._known) == ["b", "c"]
 
 
 def test_a_success_forgets_the_failures_and_quiet_counts_are_forgotten() -> None:
