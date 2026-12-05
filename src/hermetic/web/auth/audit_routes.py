@@ -196,6 +196,11 @@ def add_audit_routes(router: FastAPI) -> None:
         responses=_FILTER_ERRORS
         | NO_ACCOUNTS_RESPONSE
         | {
+            403: {
+                "description": "The role is too low, or a browser says the request comes from "
+                "another site or another origin of the same site (`Sec-Fetch-Site`): no event "
+                "is written."
+            },
             200: {
                 "description": "Every event that matches, newest first.",
                 "content": {
@@ -207,7 +212,7 @@ def add_audit_routes(router: FastAPI) -> None:
                         }
                     },
                 },
-            }
+            },
         },
         **declare(require(Role.admin)),
     )

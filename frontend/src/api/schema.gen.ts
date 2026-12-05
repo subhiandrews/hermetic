@@ -2054,7 +2054,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A role that is too low: only an Admin or the Owner reads the trail. */
+            /** @description The role is too low, or a browser says the request comes from another site or another origin of the same site (`Sec-Fetch-Site`): no event is written. */
             403: {
                 headers: {
                     [name: string]: unknown;

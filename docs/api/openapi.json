@@ -3104,7 +3104,7 @@
             "description": "No valid session: sign in."
           },
           "403": {
-            "description": "A role that is too low: only an Admin or the Owner reads the trail."
+            "description": "The role is too low, or a browser says the request comes from another site or another origin of the same site (`Sec-Fetch-Site`): no event is written."
           },
           "404": {
             "description": "accounts are not configured on this server: they need a database history"
