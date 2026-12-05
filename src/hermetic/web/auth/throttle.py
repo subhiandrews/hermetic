@@ -7,14 +7,13 @@ different address cannot lock the Owner out by failing on purpose; but anyone be
 source address as the Owner (a shared NAT, or every visitor when the proxy chain is not configured
 to pass the client's address on: see `--proxy-hops`) can pause the Owner's sign-in from that source
 with five wrong passwords, again and again. An Owner on another source is unaffected. A second
-counter per account, across every source, only adds a delay (at most a minute), so guessing from
-many addresses is slowed without a hard lock, and it never holds an Owner who is signing in from a
-source they have signed in from before: that delay is skipped for a "known source", a (account,
-source) pair that has had a right password (so only someone who had the password can become one).
-The memory of known sources is small (eight per account, the least recently signed-in one goes)
-and per process, so it is empty after a restart. The cost: during a distributed guessing attack
-the Owner's first sign-in from a new source can wait up to a minute (the cap above). A known
-source is still held by its own per-(account, source) pause and by the per-source counter below.
+counter per account, across every source, adds a delay (at most a minute), but only to a source
+that has already failed on that account (an entry for that (account, source) with failures). A
+source with no failures on the account, including the Owner's fresh one (a new device, a new
+network, a restart), is never held by it, so attackers rotating sources cannot keep the delay
+renewing against the Owner and cannot lock the Owner out. The accepted residual risk: guessing
+across many fresh sources is bounded only by the per-source limits, the 12-character password
+minimum and the decoy cost, since each fresh source gets its first attempts unslowed.
 A third counter per source, across every address, delays a source that tries many addresses (the
 same bound, so cycling through made-up addresses does not dodge the per-account limits). Unknown
 addresses are counted exactly like known ones, so the reply tells nothing about who has an
@@ -45,7 +44,6 @@ SOURCE_PAUSES = (0.0, 1.0, 2.0, 4.0, 900.0)  # seconds after the 1st, 2nd, ... 5
 ACCOUNT_FREE = 10  # attempts across all sources before the per-account delay starts
 ORIGIN_FREE = 30  # attempts from one source, across all addresses, before its delay starts
 ACCOUNT_MAX_DELAY = 60.0
-KNOWN_PER_ACCOUNT = 8  # sources remembered per account as having signed in
 SOURCE_FORGET = 24 * 3600.0  # a quiet source is forgotten after a day
 ACCOUNT_FORGET = 3600.0  # the account and per-source counters after an hour of no attempts
 MAX_ENTRIES = 10_000
@@ -99,17 +97,16 @@ class SignInThrottle:
         self._sources: OrderedDict[Hashable, _Count] = OrderedDict()  # (account, source)
         self._accounts: OrderedDict[Hashable, _Count] = OrderedDict()
         self._origins: OrderedDict[Hashable, _Count] = OrderedDict()  # source, any address
-        # account -> sources that had a right password, least recently signed in first. Only
-        # `succeeded` adds to it, so a guesser cannot enter without the password.
-        self._known: OrderedDict[str, OrderedDict[str, None]] = OrderedDict()
 
     def wait(self, account: str, source: str) -> float:
         """Seconds to wait before this (account, source) may try again; 0 when it may. The
-        account-wide delay does not apply to a source that has signed in on this account."""
+        account-wide delay applies only to a source that has failures of its own on this account
+        (and not a day old: `attempt` forgets those too)."""
         now = self._clock()
-        pair = (account, source)
-        everyone = None if source in self._known.get(account, ()) else self._accounts.get(account)
-        found = (self._sources.get(pair), everyone, self._origins.get(source))
+        mine = self._sources.get((account, source))
+        failed = mine is not None and mine.failures > 0 and now - mine.last <= SOURCE_FORGET
+        everyone = self._accounts.get(account) if failed else None
+        found = (mine, everyone, self._origins.get(source))
         paused = max((c.until for c in found if c is not None), default=0.0) - now
         return max(paused, 0.0)
 
@@ -149,18 +146,7 @@ class SignInThrottle:
 
     def succeeded(self, account: str, source: str) -> None:
         """The password was right: forget this pair and the account's count, and take back the
-        attempt from the source's count (other addresses it tried stay counted). The source is
-        remembered as known for this account."""
-        sources = self._known.get(account)
-        if sources is None:
-            if len(self._known) >= self._max:
-                self._known.popitem(last=False)
-            sources = self._known[account] = OrderedDict()
-        self._known.move_to_end(account)
-        sources[source] = None
-        sources.move_to_end(source)
-        if len(sources) > KNOWN_PER_ACCOUNT:
-            sources.popitem(last=False)
+        attempt from the source's count (other addresses it tried stay counted)."""
         self._sources.pop((account, source), None)
         self._accounts.pop(account, None)
         origin = self._origins.get(source)

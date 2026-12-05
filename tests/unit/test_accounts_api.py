@@ -433,7 +433,7 @@ def test_an_unknown_address_is_throttled_with_the_same_reply_and_no_email_is_rec
     assert ghost not in repr(env.audit())
 
 
-def test_failures_from_many_sources_slow_an_account_down_but_never_lock_it(
+def test_failures_from_many_sources_delay_only_sources_that_failed_and_never_lock_the_owner(
     tmp_path: Path,
 ) -> None:
     env = make_env(tmp_path, trusted_proxy=True)
@@ -445,18 +445,12 @@ def test_failures_from_many_sources_slow_an_account_down_but_never_lock_it(
     env.clock.advance(seconds=-5)
     assert fail(env, ip="10.1.0.99").status_code == 401
     env.clock.advance(seconds=-5)
-    slowed = env.post(
-        "/api/auth/sign-in",
-        {"email": OWNER, "password": PASSWORD},
-        headers={"x-forwarded-for": "10.1.0.100"},
-    )
+    sign_in = {"email": OWNER, "password": PASSWORD}
+    # A source that already failed on the account is delayed ...
+    slowed = env.post("/api/auth/sign-in", sign_in, headers={"x-forwarded-for": "10.1.0.99"})
     assert slowed.status_code == 429 and int(slowed.headers["retry-after"]) <= 60
-    env.clock.advance(seconds=61)
-    ok = env.post(
-        "/api/auth/sign-in",
-        {"email": OWNER, "password": PASSWORD},
-        headers={"x-forwarded-for": "10.1.0.100"},
-    )
+    # ... a source that has not (the Owner on a new network) signs in at once.
+    ok = env.post("/api/auth/sign-in", sign_in, headers={"x-forwarded-for": "10.1.0.100"})
     assert ok.status_code == 200
     assert any(
         row[0] == "auth.sign_in_throttled" and row[3] == {"limit": "account"} for row in env.audit()

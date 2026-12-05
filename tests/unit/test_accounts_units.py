@@ -15,7 +15,6 @@ from hermetic.web.auth.passwords import Passwords
 from hermetic.web.auth.throttle import (
     ACCOUNT_FREE,
     ACCOUNT_MAX_DELAY,
-    KNOWN_PER_ACCOUNT,
     ORIGIN_FREE,
     SOURCE_PAUSES,
     RateLimiter,
@@ -62,56 +61,57 @@ def test_an_early_failure_pauses_briefly() -> None:
     assert 0 < throttle.wait("a", "ip") <= SOURCE_PAUSES[1]
 
 
-def test_many_sources_slow_the_account_down_up_to_a_minute_and_never_lock_it() -> None:
+def test_a_source_that_failed_is_delayed_by_the_account_wide_delay_up_to_a_minute() -> None:
     clock = Time()
     throttle = SignInThrottle(clock)
     results = [throttle.attempt("a", f"ip{i}") for i in range(ACCOUNT_FREE + 1)]
     assert results[:-1] == [None] * ACCOUNT_FREE and results[-1] == "account"
-    assert 0 < throttle.wait("a", "fresh-ip") <= 1
+    assert 0 < throttle.wait("a", "ip0") <= 1  # it has failed on this account
     for i in range(30):
         throttle.attempt("a", f"more{i}")
-    assert throttle.wait("a", "fresh-ip") == ACCOUNT_MAX_DELAY  # the cap: a minute, not a lock
+    assert throttle.wait("a", "ip0") == ACCOUNT_MAX_DELAY  # the cap: a minute, not a lock
+    assert throttle.wait("b", "ip0") == 0  # another account is not affected
     clock.now += ACCOUNT_MAX_DELAY
-    assert throttle.wait("a", "fresh-ip") == 0
+    assert throttle.wait("a", "ip0") == 0
 
 
-def test_a_known_source_is_not_held_by_the_account_delay_but_by_its_own_pause() -> None:
+def test_attackers_never_delay_a_fresh_source_not_even_after_a_restart() -> None:
     clock = Time()
     throttle = SignInThrottle(clock)
-    throttle.succeeded("owner", "home")  # a right password from home, once
-    for i in range(ACCOUNT_FREE + 20):  # attackers keep the account delayed
+    for round_ in range(5):  # sources rotate and keep the account delayed for hours
+        for i in range(ACCOUNT_FREE + 20):
+            throttle.attempt("owner", f"bot{round_}-{i}")
+        assert throttle.wait("owner", "bot0-0") > 0
+        assert throttle.wait("owner", "new-cafe") == 0  # the Owner on a new IP signs in at once
+        clock.now += 30
+    assert SignInThrottle(clock).wait("owner", "home") == 0  # and from a fresh process
+    throttle.attempt("owner", "new-cafe")  # a typo there counts, and then the delay applies
+    assert throttle.wait("owner", "new-cafe") > 0
+    throttle.succeeded("owner", "new-cafe")
+    assert throttle.wait("owner", "new-cafe") == 0  # a right password clears it
+
+
+def test_a_day_old_failure_no_longer_brings_the_account_delay() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock)
+    throttle.attempt("owner", "old")
+    clock.now += 25 * 3600
+    for i in range(ACCOUNT_FREE + 20):
         throttle.attempt("owner", f"bot{i}")
-    assert throttle.wait("owner", "bot-new") == ACCOUNT_MAX_DELAY
-    assert throttle.wait("owner", "home") == 0  # the Owner at home signs in at once
-    assert throttle.wait("owner", "new-cafe") == ACCOUNT_MAX_DELAY  # a new source waits
-    assert throttle.wait("other-account", "home") == 0
-    for _ in range(5):  # the known source's own failures still pause it
-        throttle.attempt("owner", "home")
-    assert throttle.wait("owner", "home") > 800
-    clock.now += 900
-    for _ in range(ORIGIN_FREE + 5):  # and so does the per-source counter
-        throttle.attempt("someone", "home")
-    assert throttle.wait("owner", "home") > 0
+    assert throttle.wait("owner", "bot0") > 0
+    assert throttle.wait("owner", "old") == 0
 
 
-def test_failures_never_make_a_source_known() -> None:
-    throttle = SignInThrottle(Time())
-    for _ in range(ACCOUNT_FREE + 5):
-        throttle.attempt("owner", "guesser")
-    assert throttle._known == {}
-
-
-def test_known_sources_are_bounded_per_account_and_overall() -> None:
-    throttle = SignInThrottle(Time(), max_entries=2)
-    for i in range(KNOWN_PER_ACCOUNT + 2):
-        throttle.succeeded("a", f"s{i}")
-    assert list(throttle._known["a"]) == [f"s{i}" for i in range(2, KNOWN_PER_ACCOUNT + 2)]
-    throttle.succeeded("a", "s2")  # signing in again keeps it
-    throttle.succeeded("a", "extra")
-    assert "s2" in throttle._known["a"] and "s3" not in throttle._known["a"]
-    throttle.succeeded("b", "s")
-    throttle.succeeded("c", "s")  # the least recently seen account is dropped
-    assert list(throttle._known) == ["b", "c"]
+def test_the_per_source_and_per_account_source_limits_still_hold_for_a_fresh_source() -> None:
+    clock = Time()
+    throttle = SignInThrottle(clock)
+    for _ in range(5):
+        throttle.attempt("owner", "ip")
+    assert throttle.wait("owner", "ip") > 800  # its own pause
+    for _ in range(ORIGIN_FREE + 5):  # the per-source counter holds a source with no history here
+        throttle.attempt("someone", "busy")
+    assert throttle.wait("owner", "busy") > 0
+    assert throttle.wait("owner", "other") == 0
 
 
 def test_a_success_forgets_the_failures_and_quiet_counts_are_forgotten() -> None:
@@ -219,7 +219,7 @@ def test_two_thousand_failures_never_overflow() -> None:
     throttle = SignInThrottle(clock)
     for i in range(2000):  # 2.0 ** 1999 does not fit a float
         throttle.attempt("a", f"ip{i}")
-    assert throttle.wait("a", "fresh") == ACCOUNT_MAX_DELAY
+    assert throttle.wait("a", "ip0") == ACCOUNT_MAX_DELAY
 
 
 def test_the_rate_limiter_allows_so_many_a_window_and_says_when_to_come_back() -> None:

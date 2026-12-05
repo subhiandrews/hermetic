@@ -216,8 +216,8 @@ def add_account_routes(router: FastAPI) -> None:
         """Starts a session: sets the HttpOnly session cookie and a fresh CSRF cookie (send its
         value as `X-CSRF-Token` on every state-changing request). The session id is always new.
         Failures are throttled per (account, source IP) with growing delays, five from one
-        source pause that source for 15 minutes, and a per-account delay across all sources
-        never locks the account."""
+        source pause that source for 15 minutes, and a per-account delay across all sources applies
+        only to a source that already failed on the account, so it never locks the account."""
         accounts = _accounts(request)
         body = await parse_json(request, SignInRequest)
         cookie, context = await accounts.sign_in(
