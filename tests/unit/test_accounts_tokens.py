@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from hermetic.history import FileRunStore, HttpRunStore, RunStoreError
 from hermetic.history.accounts import MAX_TOKENS, MemberRuleError
-from hermetic.history.sql_models import ApiTokenRow, AuditRow, RunRow, UserRow
+from hermetic.history.sql_models import ApiTokenRow, AuditRow, MembershipRow, RunRow, UserRow
 from hermetic.history.sql_store import make_engine
 from hermetic.web import create_app
 from hermetic.web.auth.tokens import hash_token
@@ -326,6 +326,18 @@ def test_a_token_stops_working_when_its_owner_is_demoted_to_viewer(
     assert send(env, made["secret"], "c").status_code == 401
     assert [d["reason"] for _, _, d in events(env, "token.revoked")] == ["owner demoted"]
     assert send(env, make_token(dev, "again")["secret"], "d").status_code == 201  # a new one works
+
+
+def test_a_token_is_refused_for_an_owner_below_developer_even_if_nothing_revoked_it(
+    env: Env, dev: Person
+) -> None:
+    """Defence in depth: a role changed by any other means than the route (a repair by hand)."""
+    made = make_token(dev)
+    with Session(make_engine(env.location)) as session, session.begin():
+        for member in session.scalars(select(MembershipRow)):
+            if member.user_id == user_id(env, "dev@example.test"):
+                member.role = "viewer"
+    assert send(env, made["secret"], "a").status_code == 401
 
 
 def test_a_move_between_roles_that_make_tokens_revokes_nothing(
