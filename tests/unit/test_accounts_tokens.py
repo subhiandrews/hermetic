@@ -192,12 +192,13 @@ def test_the_token_routes_need_a_session_and_the_csrf_token(env: Env, dev: Perso
     assert no_csrf.status_code == 403
 
 
-def test_creating_and_revoking_are_rate_limited_per_person(env: Env, dev: Person) -> None:
+def test_creating_is_rate_limited_per_person_and_revoking_is_not(env: Env, dev: Person) -> None:
     made = [dev.call("POST", "/api/tokens", {"name": f"t{i}"}) for i in range(30)]
     assert {r.status_code for r in made} == {201}
     slowed = dev.call("POST", "/api/tokens", {"name": "one more"})
     assert slowed.status_code == 429 and "Retry-After" in slowed.headers
-    assert dev.call("DELETE", f"/api/tokens/{made[0].json()['id']}").status_code == 429
+    # Revoking is the emergency action: the cap on creating does not lock a person out of it.
+    assert dev.call("DELETE", f"/api/tokens/{made[0].json()['id']}").status_code == 200
 
 
 def test_a_person_holds_at_most_fifty_open_tokens(env: Env, owner: Person, dev: Person) -> None:
@@ -579,3 +580,50 @@ def test_the_http_run_store_the_cli_uses_records_with_a_personal_token_and_needs
         HttpRunStore(
             "http://localhost", token="hm_" + "a" * 43, client=cast(httpx.Client, client)
         ).save(make_record("refused"))
+
+
+def test_a_request_with_no_bearer_value_never_matches_an_empty_shared_token(
+    tmp_path: Path,
+) -> None:
+    env = make_env(tmp_path, ingest_token="")
+    env.register_and_verify()
+    anonymous = TestClient(env.app, base_url="http://localhost")
+    body = make_record("r1").model_dump_json()
+    for headers in ({}, {"authorization": "Bearer "}, {"authorization": "Basic x"}):
+        assert anonymous.post(RUNS, content=body, headers=headers).status_code == 401
+    assert rows(env, RunRow) == []
+
+
+def test_a_person_cannot_replace_a_run_someone_else_recorded(
+    env: Env, owner: Person, dev: Person
+) -> None:
+    mine = make_token(dev)
+    other = join(env, owner, "other@example.test", "developer")
+    theirs = make_token(other)
+    assert send(env, mine["secret"]).status_code == 201
+    refused = send(env, theirs["secret"])
+    assert refused.status_code == 409
+    (run,) = rows(env, RunRow)
+    assert run.recorded_by == user_id(env, "dev@example.test")
+    assert len(events(env, "run.recorded")) == 1
+
+
+def test_a_person_replaces_their_own_run_and_the_event_says_so(env: Env, dev: Person) -> None:
+    made = make_token(dev)
+    assert send(env, made["secret"]).status_code == 201
+    assert send(env, made["secret"]).status_code == 201
+    first, second = (detail for _, _, detail in events(env, "run.recorded"))
+    assert "replaced" not in first
+    assert second["replaced"] is True
+    assert second["previous_recorded_by"] == user_id(env, "dev@example.test")
+
+
+def test_the_shared_token_still_replaces_any_run(env: Env, dev: Person) -> None:
+    made = make_token(dev)
+    assert send(env, made["secret"]).status_code == 201
+    assert send(env, LEGACY).status_code == 201
+    (run,) = rows(env, RunRow)
+    assert run.recorded_by is None
+    assert events(env, "run.recorded")[-1][2]["previous_recorded_by"] == user_id(
+        env, "dev@example.test"
+    )

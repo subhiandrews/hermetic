@@ -502,3 +502,46 @@ def test_the_ingest_route_stores_the_masked_record_and_refuses_what_it_cannot_ma
     assert refused.status_code == 422 and "too many" in refused.json()["detail"]
     assert "leaked-credential" not in refused.text
     assert [s.run_id for s in env.runs.list()] == ["r-1"]  # the refused run is not stored
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        "--pass {m}",
+        "--proxy-pass {m}",
+        "--tlspassword={m}",
+        "--proxy-tlspassword {m}",
+        "-E cert.pem:{m}",
+        "--cert cert.pem:{m}",
+        "--proxy-cert=cert.pem:{m}",
+    ],
+)
+def test_a_curl_option_that_carries_a_passphrase_is_masked(options: str) -> None:
+    secret = mark("curluser")
+    curl = f"curl -sS {options.format(m=secret)} 'http://svc/a'"
+    masked = mask_record(make_record("r", results=[make_result("failed", curl=curl)]))
+    text = masked.results[0].curl or ""
+    assert secret not in text
+    assert mask_record(masked) == masked  # idempotent
+
+
+def test_a_cert_without_a_password_or_a_pkcs11_uri_is_kept() -> None:
+    curl = "curl -E cert.pem --cert 'pkcs11:token=t;object=o' 'http://svc/a'"
+    record = make_record("r", results=[make_result("failed", curl=curl)])
+    assert mask_record(record).results[0].curl == curl
+
+
+def test_a_credential_only_a_curl_shows_is_masked_wherever_else_it_appears() -> None:
+    user, header, cookie, url = (mark(n) for n in ("curluser", "curlhdr", "curlkey", "curlurl"))
+    curl = (
+        f"curl -u 'bob:{user}' -H 'Authorization: Bearer {header}' -b 'sid={cookie}' "
+        f"-H 'X-Plain: $PLACEHOLDER' 'http://x:{url}@svc/a'"
+    )
+    secrets = (user, header, cookie, url)
+    message = "failed with " + " and ".join(f"id {s}" for s in secrets)
+    record = make_record("r", results=[make_result("failed", curl=curl, message=message)])
+    masked = mask_record(record).results[0]
+    for secret in secrets:
+        assert secret not in (masked.message or "")
+        assert secret not in (masked.curl or "")
+    assert "$PLACEHOLDER" in (masked.curl or "")

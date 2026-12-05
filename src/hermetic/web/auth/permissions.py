@@ -45,7 +45,7 @@ class Kind(StrEnum):
     authenticated = "authenticated"
     role = "role"
     read = "read"
-    shared_token = "api-token"
+    api_token = "api-token"
 
 
 @dataclass(frozen=True)
@@ -61,12 +61,12 @@ class Permission:
     async def __call__(self, request: Request) -> SessionContext | None:
         accounts: Accounts | None = request.app.state.accounts
         if accounts is None:  # no accounts on this server: reads as before, account routes absent
-            if self.kind in (Kind.public, Kind.read, Kind.shared_token):
+            if self.kind in (Kind.public, Kind.read, Kind.api_token):
                 return None
             raise HTTPException(404, NO_ACCOUNTS)
-        if request.method not in SAFE_METHODS and self.kind is not Kind.shared_token:
+        if request.method not in SAFE_METHODS and self.kind is not Kind.api_token:
             _check_csrf(request)
-        if self.kind in (Kind.public, Kind.shared_token):
+        if self.kind in (Kind.public, Kind.api_token):
             return None
         if self.kind is Kind.read and not await accounts.has_workspace():
             return None  # setup mode: nobody can sign in yet
@@ -88,7 +88,7 @@ def _check_csrf(request: Request) -> None:
 PUBLIC = Permission(Kind.public)
 AUTHENTICATED = Permission(Kind.authenticated)
 DASHBOARD_READ = Permission(Kind.read, Role.viewer)
-INGEST = Permission(Kind.shared_token)
+INGEST = Permission(Kind.api_token)
 
 
 def require(role: Role) -> Permission:

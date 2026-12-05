@@ -20,8 +20,9 @@ into a record:
 A last check reads the masked record whole and refuses it if an issued token or a credential the
 record showed is still there.
 
-Ids (service, run, test and operation ids, trace ids, times, statuses) are never changed: other
-parts of the record refer to them. The masking is idempotent (a masked record masks to itself,
+Ids (service, run, test and operation ids, trace ids) keep their values, except where a
+credential or an issued token appears in one, and so do times and statuses: other parts of the
+record refer to them. The masking is idempotent (a masked record masks to itself,
 which is what a record from the CLI is) and a record it cannot mask (more distinct credentials
 than `MAX_SECRETS`, or anything unexpected) is refused with `Unmaskable`, never stored.
 """
@@ -66,7 +67,9 @@ from hermetic.redact import (
 # than that is matched too, so a token cut short by a log line is still masked.
 TOKEN_PATTERN = re.compile(r"hm_[A-Za-z0-9_-]{20,}")
 _ISSUED_TOKEN = re.compile(r"hm_[A-Za-z0-9_-]{43}")  # a whole one, what the last check looks for
-MAX_SECRETS = 1000  # distinct credentials one record may hold: each is a pass over its text
+MAX_SECRETS = (
+    1000  # distinct credentials one record may hold: bounds the one pattern built from them
+)
 CURL_OMITTED = "<curl omitted: it could not be read to mask it>"
 
 # A value already masked (quoted or not) is left alone: that is idempotence.
@@ -98,8 +101,22 @@ _CREDENTIAL = "credential"
 _HEADER = "header"
 _BODY = "body"
 _ADDRESS = "address"  # a URL, which may carry user info
+_CERT = "cert"  # `file:password`
 _LONG_OPTIONS = {
-    **dict.fromkeys(("--user", "--proxy-user", "--cookie", "--oauth2-bearer"), _CREDENTIAL),
+    **dict.fromkeys(
+        (
+            "--user",
+            "--proxy-user",
+            "--cookie",
+            "--oauth2-bearer",
+            "--pass",
+            "--proxy-pass",
+            "--tlspassword",
+            "--proxy-tlspassword",
+        ),
+        _CREDENTIAL,
+    ),
+    **dict.fromkeys(("--cert", "--proxy-cert"), _CERT),
     **dict.fromkeys(("--header", "--proxy-header"), _HEADER),
     **dict.fromkeys(("--url", "--proxy", "--preproxy"), _ADDRESS),
     **dict.fromkeys(
@@ -117,10 +134,10 @@ _LONG_OPTIONS = {
     ),
 }
 _SHORT_OPTIONS = {"u": _CREDENTIAL, "U": _CREDENTIAL, "b": _CREDENTIAL, "H": _HEADER}
-_SHORT_OPTIONS |= {"d": _BODY, "F": _BODY, "x": _ADDRESS}
+_SHORT_OPTIONS |= {"d": _BODY, "F": _BODY, "x": _ADDRESS, "E": _CERT}
 # The other short options of curl that take a value. In a cluster the first of them ends the
 # scan: what follows is its value (`-XPUT`, `-oFILE`), not more flags.
-_OTHER_VALUE_OPTIONS = frozenset("AcCDeEKmoPQrtTwXyYz")
+_OTHER_VALUE_OPTIONS = frozenset("AcCDeKmoPQrtTwXyYz")
 
 
 def _option(word: str) -> tuple[str, str, str | None] | None:
@@ -154,8 +171,9 @@ def _curl_values(curl: str) -> Iterator[tuple[str, str]]:
             continue
         option = _option(word)
         if option is None:
-            continue
-        if option[2] is None:
+            if _URL.match(word):  # a bare address
+                yield _ADDRESS, word
+        elif option[2] is None:
             waiting = option[0]
         else:
             yield option[0], option[2]
@@ -172,6 +190,29 @@ def _exchanges(record: RunRecord) -> Iterator[Exchange]:
         yield outage.request
 
 
+def _curl_secrets(kind: str, value: str) -> Secrets:
+    """What a curl option's value holds that must not appear anywhere else in the record."""
+    found = Secrets()
+    if kind == _CREDENTIAL:
+        found.credentials.add(value)
+        _, colon, password = value.partition(":")  # `user:password`
+        if colon and password:
+            found.credentials.add(password)
+        if "=" in value:  # `-b 'sid=abc; theme=x'`: the value of each cookie
+            found.update(secret_values({"Cookie": value}))
+    elif kind == _CERT:
+        path, colon, password = value.rpartition(":")
+        if colon and password and path.lower() != "pkcs11":  # a PKCS#11 URI has no password
+            found.credentials.add(password)
+    elif kind == _HEADER:
+        name, colon, text = value.partition(":")
+        if colon and not _PLACEHOLDER.fullmatch(text.strip()):
+            found.update(secret_values({name.strip(): text.strip()}))
+    else:  # an address
+        found.update(url_secrets(value))
+    return found
+
+
 def _learn(record: RunRecord) -> Secrets:
     """Every credential the record shows itself: values of credential headers and cookies,
     passwords in URLs, and the values of secret-looking fields of bodies."""
@@ -183,6 +224,8 @@ def _learn(record: RunRecord) -> Secrets:
         for kind, value in _curl_values(curl) if curl else ():
             if kind == _BODY:
                 capture_body(value.encode("utf-8", "surrogatepass"), secrets, limit=None)
+            else:  # a credential only the command shows is still one wherever else it appears
+                secrets.update(_curl_secrets(kind, value))
     for exchange in _exchanges(record):
         secrets.update(secret_values(exchange.request_headers))
         secrets.update(secret_values(exchange.response_headers))
@@ -349,6 +392,11 @@ class _Masker:
         """The value of a curl option, whether it was a word of its own or attached."""
         if kind == _CREDENTIAL:
             return REDACTED
+        if kind == _CERT:  # the file name is kept, the password after the last colon is not
+            path, colon, password = word.rpartition(":")
+            if not colon or not password or password == REDACTED or path.lower() == "pkcs11":
+                return self.plain(word)
+            return f"{self.plain(path)}:{REDACTED}"
         if kind == _ADDRESS:
             return self._word(word)
         if kind == _BODY:

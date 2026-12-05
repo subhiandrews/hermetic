@@ -34,6 +34,7 @@ from hermetic.history import (
     ResultNotFoundError,
     ResultsPage,
     RunCanary,
+    RunConflictError,
     RunNotFoundError,
     RunRecord,
     RunStore,
@@ -259,9 +260,10 @@ def create_app(
 ) -> FastAPI:
     """The app over `store`. `allowed_hosts` are the host names it answers to; "*" allows any.
 
-    Runs are accepted only with `ingest_token` as a bearer token; without one, ingest is off.
-    With `accounts` the server keeps accounts (see "Accounts" in docs/architecture.md); without
-    them it behaves as it did before they existed and the account routes answer 404.
+    Without accounts, runs are accepted only with `ingest_token` as a bearer token; without one,
+    ingest is off. With `accounts` (see "Accounts" in docs/architecture.md) a personal API token
+    is accepted too, and `ingest_token` only while the Owner leaves it on; without accounts the
+    server behaves as it did before they existed and the account routes answer 404.
     """
     if accounts is not None:
         if not hasattr(store, "save_attributed"):
@@ -353,6 +355,12 @@ def create_app(
         # A file store reads its index, then writes it: two saves at once would drop an entry.
         with save_lock:
             store.save(record)
+
+    def save_attributed(store: AttributingRunStore, record: RunRecord, who: Attribution) -> None:
+        # The same lock: the store deletes a run with this id and then writes it, so two at once
+        # would collide on the key.
+        with save_lock:
+            store.save_attributed(record, who)
 
     async def authorize(request: Request) -> IngestActor | None:
         """Who may send a run. Without accounts: the shared token, as it always was. With
@@ -449,7 +457,8 @@ def create_app(
         """Store a run record under `service`. Needs `Authorization: Bearer <token>`. The
         record's `service` must equal the address and its `run_id` must be valid. Answers with
         the run's summary."""
-        # Before the body is read, so an unauthenticated client costs nothing.
+        # Before the body is read, so an unauthenticated client never costs a body (with accounts it
+        # still costs the token lookup).
         actor = await authorize(request)
         body = await read_limited(request, MAX_INGEST_BYTES, "the run")
         try:
@@ -489,7 +498,11 @@ def create_app(
                     now=accounts.clock(),
                 )
                 attributing = cast(AttributingRunStore, store)
-                await run_in_threadpool(attributing.save_attributed, record, who)
+                await run_in_threadpool(save_attributed, attributing, record, who)
+        except RunConflictError:
+            raise HTTPException(
+                409, "a run with this id was recorded by someone else; send it under a new id"
+            ) from None
         except RunStoreError as exc:  # the message can quote stored data: log only the kind
             _logger.warning("run could not be saved (%s)", type(exc).__name__)
             raise HTTPException(500, "the run could not be saved") from exc

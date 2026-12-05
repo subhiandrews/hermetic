@@ -27,6 +27,7 @@ from hermetic.history.http_store import HttpRunStore
 from hermetic.history.location import is_database_url
 from hermetic.history.store import (
     ResultNotFoundError,
+    RunConflictError,
     RunNotFoundError,
     RunStore,
     RunStoreError,
@@ -72,6 +73,7 @@ __all__ = [
     "ResultSummary",
     "ResultsPage",
     "RunCanary",
+    "RunConflictError",
     "RunNotFoundError",
     "RunRecord",
     "RunStore",

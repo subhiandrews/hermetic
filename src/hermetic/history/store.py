@@ -42,6 +42,10 @@ class RunStoreError(Exception):
     record: RunRecord | None = None
 
 
+class RunConflictError(RunStoreError):
+    """A run with this id exists and was recorded by someone else, so it is not replaced."""
+
+
 class RunNotFoundError(RunStoreError):
     """No run with that id exists."""
 

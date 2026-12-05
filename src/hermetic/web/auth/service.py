@@ -61,7 +61,7 @@ ACCEPT_PER_SOURCE = (10, 600.0)  # invitation previews, and acceptances, per sou
 # Per source per 10 minutes, for each of: register (setup-code tries), resend, reset.
 PER_SOURCE = (10, 600.0)
 CONFIRM_PER_SOURCE = (10, 600.0)  # password-reset confirmations per source per 10 minutes
-TOKEN_CHANGES = (30, 3600.0)  # personal tokens one person creates or revokes per hour
+TOKEN_CHANGES = (30, 3600.0)  # personal tokens one person creates per hour
 AUDIT_PAGE = 1000  # events read at a time while an export streams
 DEFAULT_AUDIT_RETENTION_DAYS = 400
 HASHING_SLOTS = 4  # argon2 hashes or checks at once (each holds 64 MiB): more are answered 503
@@ -664,7 +664,7 @@ class Accounts:
     async def revoke_token(
         self, context: SessionContext, token_id: int, source_ip: str | None
     ) -> None:
-        self._limit(("token", context.user.id), *TOKEN_CHANGES, table=self.invites)
+        # Not rate limited: revoking is the emergency action, and it is audited.
         await self._rules(
             lambda: self.store.revoke_token(
                 org_id=context.org_id,
@@ -687,7 +687,8 @@ class Accounts:
             )
         )
         allowed = await run_in_threadpool(self.store.legacy_token_enabled)
-        shared = legacy is not None and same(legacy, presented)
+        # An unset (or empty) shared token matches nothing, not even a request with no bearer value.
+        shared = bool(legacy and presented) and same(legacy or "", presented)
         if found is not None:
             return IngestActor(found.user_id, found.token_id)
         if shared and allowed:
