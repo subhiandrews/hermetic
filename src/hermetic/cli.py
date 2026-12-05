@@ -1117,10 +1117,11 @@ def serve(
         typer.Option(
             "--trusted-proxy",
             envvar="HERMETIC_TRUSTED_PROXY",
-            help="A reverse proxy in front of this server sets X-Forwarded-For (its last entry "
-            "is the client): use it for the source IP of sign-in throttling and the audit trail. "
-            "Without it the socket peer is used, so only turn it on behind a proxy that appends "
-            "the header and that clients cannot bypass.",
+            help="Exactly one reverse proxy hop in front of this server appends the client to "
+            "X-Forwarded-For (its last entry is the client): use it for the source IP of "
+            "sign-in throttling and the audit trail. Without it the socket peer is used, so "
+            "only turn it on behind one proxy that appends the header and that clients cannot "
+            "bypass; with two appending hops the last entry is the first proxy, not the client.",
         ),
     ] = False,
     smtp_host: Annotated[

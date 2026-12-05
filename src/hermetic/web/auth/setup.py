@@ -72,7 +72,10 @@ def _public_url(url: str | None) -> list[str]:
     """Notes about the public URL; refuses one the links could not use."""
     if url is None:
         return []
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # such as an unclosed `[` in the host
+        raise AccountSetupError("--public-url must be an http:// or https:// address") from None
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.fragment:
         raise AccountSetupError("--public-url must be an http:// or https:// address")
     if parts.scheme == "http" and parts.hostname not in LOOPBACK_NAMES:
@@ -100,17 +103,11 @@ def plan_accounts(location: str, options: AccountOptions) -> AccountsPlan:
     except (MigrationError, RunStoreError) as exc:
         raise AccountSetupError(str(exc)) from None
     if found != expected:
-        if options.asked_for:
-            raise AccountSetupError(
-                f"the database is at revision {found}, accounts need {expected}: "
-                "run `hermetic db upgrade`"
-            )
-        return AccountsPlan(
-            None,
-            [
-                f"note: accounts are off: the database is at revision {found}, they need "
-                f"{expected} (`hermetic db upgrade`)"
-            ],
+        # Whatever flags were given: the run store itself reads and writes `org_id` (0005), so a
+        # database behind head fails on ingest and on every read, not only on accounts.
+        raise AccountSetupError(
+            f"the database is at revision {found or 'none (no tables yet)'}, this version needs "
+            f"{expected}: run `hermetic db upgrade`"
         )
     notes = _public_url(options.public_url)
     store = SqlAccountStore(location)
@@ -154,6 +151,11 @@ def smtp_settings(
         raise AccountSetupError("--smtp-host needs --smtp-from, the address mail is sent from")
     if security not in SECURITY_CHOICES:
         raise AccountSetupError("--smtp-security must be starttls, ssl or none")
+    if username and security == "none":
+        raise AccountSetupError(
+            "--smtp-user with --smtp-security none would send the SMTP password unencrypted: "
+            "use starttls or ssl, or drop --smtp-user for a trusted local relay"
+        )
     return SmtpSettings(
         host=host,
         sender=sender,

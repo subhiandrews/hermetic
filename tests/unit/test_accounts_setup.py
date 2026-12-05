@@ -60,19 +60,36 @@ def test_an_unreadable_database_is_a_setup_error_that_hides_the_url(tmp_path: Pa
         assert "hunter2" not in str(raised.value)
 
 
-def test_a_database_behind_the_accounts_migration_runs_without_accounts_and_says_so(
-    tmp_path: Path,
-) -> None:
+def test_a_database_behind_head_is_refused_whatever_flags_are_given(tmp_path: Path) -> None:
     url = database(tmp_path, migrate=False)
     command.upgrade(_config(url), "0004")
-    plan = plan_accounts(url, AccountOptions())
-    assert plan.accounts is None
-    assert plan.notes == [
-        "note: accounts are off: the database is at revision 0004, they need 0005 "
-        "(`hermetic db upgrade`)"
-    ]
-    with pytest.raises(AccountSetupError, match="run `hermetic db upgrade`"):
-        plan_accounts(url, AccountOptions(log_mail_links=True, public_url="http://localhost:8080"))
+    for options in (
+        AccountOptions(),
+        AccountOptions(log_mail_links=True, public_url="http://localhost:8080"),
+    ):
+        with pytest.raises(AccountSetupError, match="revision 0004, this version needs 0005") as e:
+            plan_accounts(url, options)
+        assert "run `hermetic db upgrade`" in str(e.value)
+
+
+def test_an_uninitialised_database_is_refused_with_the_upgrade_hint(tmp_path: Path) -> None:
+    with pytest.raises(
+        AccountSetupError, match=r"none \(no tables yet\).*run `hermetic db upgrade`"
+    ):
+        plan_accounts(database(tmp_path, migrate=False), AccountOptions())
+
+
+def test_serve_refuses_a_database_behind_head_and_never_listens(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The run store needs migration 0005 too, so ingest and reads would fail on 0004."""
+    calls = fake_uvicorn(monkeypatch)
+    url = database(tmp_path, migrate=False)
+    command.upgrade(_config(url), "0004")
+    result = runner.invoke(app, ["serve", "--history-dir", url])
+    assert result.exit_code == 2 and calls == []
+    assert "error: the database is at revision 0004" in result.output
+    assert "hermetic db upgrade" in result.output
 
 
 def test_a_database_at_head_without_a_workspace_is_in_setup_mode_with_a_code(
@@ -120,7 +137,8 @@ def test_the_public_url_must_be_http_or_https_and_plain_http_is_warned_about(
     tmp_path: Path,
 ) -> None:
     url = database(tmp_path)
-    for bad in ("hermetic.example.test", "ftp://h.example.test", "https://", "https://h/#frag"):
+    bad_urls = ("hermetic.example.test", "ftp://h.example.test", "https://", "https://h/#frag")
+    for bad in (*bad_urls, "http://[::1"):  # the last one makes urlsplit itself raise
         with pytest.raises(AccountSetupError, match="--public-url"):
             plan_accounts(url, AccountOptions(public_url=bad))
     remote = plan_accounts(url, AccountOptions(public_url="http://h.example.test"))
@@ -168,6 +186,8 @@ def test_smtp_settings_need_a_sender_and_a_known_security_and_read_the_password_
     monkeypatch.setenv("HERMETIC_SMTP_PASSWORD", "s3cret")
     found = smtp_settings("m", "a@b.test", port=465, username="u", security="ssl")
     assert found == SmtpSettings("m", "a@b.test", 465, "u", "s3cret", "ssl")
+    with pytest.raises(AccountSetupError, match="unencrypted"):
+        smtp_settings("m", "a@b.test", port=25, username="u", security="none")
     monkeypatch.delenv("HERMETIC_SMTP_PASSWORD")
     again = smtp_settings("m", "a@b.test", port=587, username=None, security="none")
     assert again is not None and again.password is None
@@ -239,7 +259,7 @@ def test_serve_reads_the_smtp_flags_and_the_password_from_the_environment(
             *("--history-dir", url),
             *("--smtp-host", "mail.example.test", "--smtp-port", "2525"),
             *("--smtp-from", "hermetic@example.test", "--smtp-user", "u"),
-            *("--smtp-security", "none"),
+            *("--smtp-security", "ssl"),
             *("--public-url", "https://hermetic.example.test"),
         ],
     )
@@ -248,7 +268,7 @@ def test_serve_reads_the_smtp_flags_and_the_password_from_the_environment(
     mailer = calls[0].state.accounts.mailer
     assert isinstance(mailer, SmtpMailer)
     assert mailer._settings == SmtpSettings(
-        "mail.example.test", "hermetic@example.test", 2525, "u", "s3cret", "none"
+        "mail.example.test", "hermetic@example.test", 2525, "u", "s3cret", "ssl"
     )
 
 
