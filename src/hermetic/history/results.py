@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from hermetic.history.models import (
+from hermetic.contract.record import (
     MAX_CURL_CHARS,
     MAX_CURLS,
     Cause,

@@ -18,7 +18,8 @@ from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from hermetic.coverage.models import RunCoverage
+from hermetic.contract.coverage import RunCoverage
+from hermetic.contract.record import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT
 from hermetic.history import (
     Cause,
     Exchange,
@@ -39,7 +40,6 @@ from hermetic.history import (
     is_valid_run_id,
     summarize,
 )
-from hermetic.history.models import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT
 from hermetic.net import LOOPBACK_NAMES
 
 LOOPBACK_HOSTS = tuple(f"[{n}]" if ":" in n else n for n in LOOPBACK_NAMES)  # as in a Host header

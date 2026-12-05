@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from hermetic.contract.record import SuiteChange
 from hermetic.diffing import SuitePlan, plan_changes
 from hermetic.diffing.docs import DocsIndex
 from hermetic.diffing.manifest import (
@@ -33,7 +34,6 @@ from hermetic.generate.author import (
     UnreadableReply,
 )
 from hermetic.generate.validate import MAX_SOURCE_BYTES, SourceRejected, validate_source
-from hermetic.history.models import SuiteChange
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
 from hermetic.security import SecurityTestError

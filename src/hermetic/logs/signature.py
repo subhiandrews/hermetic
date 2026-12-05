@@ -24,7 +24,7 @@ import json
 import re
 from collections.abc import Iterable
 
-from hermetic.history.models import LogExcerpt
+from hermetic.contract.record import LogExcerpt
 from hermetic.text import printable
 
 MAX_SIGNATURE_CHARS = 120

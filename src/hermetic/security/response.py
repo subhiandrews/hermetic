@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
 
-from hermetic.history.models import RESPONSE_CHECK_PREFIX, TestResult, TestStatus
+from hermetic.contract.record import RESPONSE_CHECK_PREFIX, TestResult, TestStatus
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
 from hermetic.routes import Routes, declared_response

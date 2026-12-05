@@ -12,7 +12,7 @@ from collections.abc import Callable
 from importlib.metadata import entry_points
 from typing import Protocol
 
-from hermetic.coverage.models import (
+from hermetic.contract.coverage import (
     MAX_ERROR_CHARS,
     MAX_FILE_NAME_CHARS,
     MAX_FILES,

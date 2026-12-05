@@ -6,8 +6,8 @@ import re
 
 import typer
 
-from hermetic.coverage.models import Axis, CodeCoverage, SpecCoverage, lines_percent, percent
-from hermetic.history.models import (
+from hermetic.contract.coverage import Axis, CodeCoverage, SpecCoverage, lines_percent, percent
+from hermetic.contract.record import (
     CanaryProbeReport,
     CanaryReport,
     Cause,

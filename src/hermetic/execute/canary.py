@@ -38,13 +38,13 @@ from urllib.parse import quote
 
 import httpx
 
-from hermetic.execute.auth import NO_PROXY, Auth, AuthError
-from hermetic.history.models import (
+from hermetic.contract.record import (
     MAX_CANARY_BREAKS,
     MAX_CANARY_TEXT,
     CanaryBreak,
     CanaryProbeReport,
 )
+from hermetic.execute.auth import NO_PROXY, Auth, AuthError
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation, Parameter
 from hermetic.net import is_header_token, origin_of

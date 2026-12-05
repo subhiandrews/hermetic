@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from hermetic.history.models import RunRecord
+from hermetic.contract.record import RunRecord
 from hermetic.report.sinks import SinkContext
 
 

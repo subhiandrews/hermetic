@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from hermetic.history.models import LineMark, LogExcerpt
+from hermetic.contract.record import LineMark, LogExcerpt
 from hermetic.logs.signature import (
     MAX_LINE_CHARS,
     MAX_SIGNATURE_CHARS,

@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import app
-from hermetic.coverage.models import CodeCoverage, FileCoverage
+from hermetic.contract.coverage import CodeCoverage, FileCoverage
 from hermetic.coverage.reports import BUILTIN_COVERAGE_SOURCES
 from hermetic.execute.auth import Auth, Login
 from hermetic.history import FileRunStore, RunRecord

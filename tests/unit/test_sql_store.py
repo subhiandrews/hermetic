@@ -12,6 +12,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import func, select, text
 
+from hermetic.contract.record import CanaryBreak, CanaryProbeReport, CanaryReport
 from hermetic.history import RunRecord, RunStoreError, open_store
 from hermetic.history.location import is_database_url
 from hermetic.history.migrate import (
@@ -21,7 +22,6 @@ from hermetic.history.migrate import (
     head_revision,
     upgrade,
 )
-from hermetic.history.models import CanaryBreak, CanaryProbeReport, CanaryReport
 from hermetic.history.sql_models import Base, PayloadRow, RunRow, ServiceRow, TestResultRow
 from hermetic.history.sql_store import SqlRunStore, make_engine, sqlalchemy_url
 from tests.factories import make_record, make_result

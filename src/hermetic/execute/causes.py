@@ -43,8 +43,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
-from hermetic.execute.conforms import body_violation
-from hermetic.history.models import (
+from hermetic.contract.record import (
     FIRST_CAUSE,
     RESPONSE_CHECK_PREFIX,
     Cause,
@@ -52,6 +51,7 @@ from hermetic.history.models import (
     Exchange,
     TestResult,
 )
+from hermetic.execute.conforms import body_violation
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation, SecurityScheme
 from hermetic.logs.signature import error_signature

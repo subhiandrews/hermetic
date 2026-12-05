@@ -16,6 +16,13 @@ import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import _broke, app
+from hermetic.contract.record import (
+    MAX_CANARY_BREAKS,
+    MAX_CANARY_TEXT,
+    CanaryBreak,
+    CanaryProbeReport,
+    CanaryReport,
+)
 from hermetic.execute import execute_suite
 from hermetic.execute.auth import Auth, AuthError
 from hermetic.execute.canary import (
@@ -40,13 +47,6 @@ from hermetic.execute.canary import (
 )
 from hermetic.execute.plugin import HermeticPlugin
 from hermetic.history import FileRunStore
-from hermetic.history.models import (
-    MAX_CANARY_BREAKS,
-    MAX_CANARY_TEXT,
-    CanaryBreak,
-    CanaryProbeReport,
-    CanaryReport,
-)
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.ingest.models import Operation, Parameter, Response
 from hermetic.report.html_sink import render_html

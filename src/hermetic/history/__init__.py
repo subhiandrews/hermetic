@@ -3,11 +3,7 @@
 import os
 from pathlib import Path
 
-from hermetic.history.extras import needs_dashboard_extra
-from hermetic.history.file_store import FileRunStore
-from hermetic.history.http_store import HttpRunStore
-from hermetic.history.location import is_database_url
-from hermetic.history.models import (
+from hermetic.contract.record import (
     AuthUse,
     Cause,
     Exchange,
@@ -25,6 +21,10 @@ from hermetic.history.models import (
     TestStatus,
     summarize,
 )
+from hermetic.history.extras import needs_dashboard_extra
+from hermetic.history.file_store import FileRunStore
+from hermetic.history.http_store import HttpRunStore
+from hermetic.history.location import is_database_url
 from hermetic.history.store import (
     ResultNotFoundError,
     RunNotFoundError,

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from hermetic.coverage.models import MAX_UNCOVERED, Axis, percent
+from hermetic.contract.coverage import MAX_UNCOVERED, Axis, percent
 from hermetic.coverage.spec import _properties, spec_coverage
 from hermetic.history import Exchange, TestResult
 from hermetic.ingest import ServiceModel, ingest

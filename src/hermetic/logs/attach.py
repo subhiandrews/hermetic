@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from hermetic.history.models import LogExcerpt, TestResult
+from hermetic.contract.record import LogExcerpt, TestResult
 from hermetic.logs.sources import MAX_ERROR_CHARS, LogSource
 from hermetic.redact import MaskWith, mask_prose
 from hermetic.text import printable

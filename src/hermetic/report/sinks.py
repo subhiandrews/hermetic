@@ -8,7 +8,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Protocol
 
-from hermetic.history.models import RunRecord
+from hermetic.contract.record import RunRecord
 
 ENTRY_POINT_GROUP = "hermetic.sinks"
 

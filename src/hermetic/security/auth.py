@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
+from hermetic.contract.record import SuiteChange
 from hermetic.diffing.manifest import file_name_for
-from hermetic.history.models import SuiteChange
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation, SecurityScheme
 from hermetic.provision.compose import ProvisionError

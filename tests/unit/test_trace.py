@@ -11,9 +11,9 @@ from typing import Any
 import httpx
 import pytest
 
+from hermetic.contract.record import LineMark, LogExcerpt, Outage, RunRecord, TestResult
 from hermetic.execute import execute_suite
 from hermetic.execute.outage import attach_outage_logs, find_outages
-from hermetic.history.models import LineMark, LogExcerpt, Outage, RunRecord, TestResult
 from hermetic.logs import LogLine, LogRead, attach_logs
 from hermetic.logs.attach import LogBudget
 from hermetic.report.html_sink import render_html

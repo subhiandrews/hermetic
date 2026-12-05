@@ -10,12 +10,12 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from hermetic.contract.record import CanaryProbeReport, Outage, TestResult
 from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation
 from hermetic.execute.mocks import MockError, check_mock, reset_all
 from hermetic.execute.outage import attach_outage_logs, find_outages
 from hermetic.execute.plugin import HermeticPlugin, OriginError
-from hermetic.history.models import CanaryProbeReport, Outage, TestResult
 from hermetic.logs import LogSource, attach_logs
 from hermetic.logs.attach import LogBudget
 from hermetic.redact import redact_url

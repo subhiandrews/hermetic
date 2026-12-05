@@ -15,8 +15,8 @@ from http.cookies import CookieError, SimpleCookie
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from hermetic.coverage.models import MAX_UNCOVERED, Axis, SpecCoverage
-from hermetic.history.models import Exchange, TestResult
+from hermetic.contract.coverage import MAX_UNCOVERED, Axis, SpecCoverage
+from hermetic.contract.record import Exchange, TestResult
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
 from hermetic.routes import Routes, declared_response

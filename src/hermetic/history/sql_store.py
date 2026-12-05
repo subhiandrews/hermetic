@@ -16,8 +16,8 @@ from sqlalchemy.exc import ArgumentError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.pool import StaticPool
 
-from hermetic.coverage.models import RunCoverage
-from hermetic.history.models import (
+from hermetic.contract.coverage import RunCoverage
+from hermetic.contract.record import (
     MAX_CURLS,
     RECENT_RUNS,
     Cause,

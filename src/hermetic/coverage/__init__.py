@@ -5,7 +5,7 @@ Only the pieces a coverage source plugin needs are imported here. `spec.py` read
 which reads `models.py`, so it is left out to keep this package free of an import cycle.
 """
 
-from hermetic.coverage.models import CodeCoverage, FileCoverage
+from hermetic.contract.coverage import CodeCoverage, FileCoverage
 from hermetic.coverage.sources import (
     CoverageSource,
     CoverageSourceError,

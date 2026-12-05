@@ -12,7 +12,8 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
-from hermetic.coverage.models import RunCoverage
+from hermetic.contract.coverage import RunCoverage
+from hermetic.contract.record import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT, RECENT_RUNS
 from hermetic.history import (
     Cause,
     FailedCurls,
@@ -30,7 +31,6 @@ from hermetic.history import (
     TestStatus,
     summarize,
 )
-from hermetic.history.models import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT, RECENT_RUNS
 from hermetic.history.results import failed_curls, find_result, results_page
 from hermetic.web import LOOPBACK_HOSTS, create_app
 from hermetic.web.app import (

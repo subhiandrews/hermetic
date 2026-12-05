@@ -10,7 +10,7 @@ sink that fails never loses a run.
 ## The interface
 
 ```python
-from hermetic.history.models import RunRecord
+from hermetic.contract.record import RunRecord
 from hermetic.report import SinkContext  # also: ReportSink, SinkFactory
 
 
@@ -38,7 +38,7 @@ A sink that writes one line per failed test to `failures.txt`:
 
 ```python
 # my_sink/__init__.py
-from hermetic.history.models import RunRecord
+from hermetic.contract.record import RunRecord
 from hermetic.report import SinkContext
 
 

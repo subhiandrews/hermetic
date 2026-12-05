@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from hermetic.contract.record import LogExcerpt, NoResponse
 from hermetic.execute.causes import (
     MAX_GROUP_TESTS,
     MAX_GROUPS,
@@ -17,7 +18,6 @@ from hermetic.execute.causes import (
     requires_carried_credential,
 )
 from hermetic.history import Exchange, FileRunStore, TestResult
-from hermetic.history.models import LogExcerpt, NoResponse
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.report.html_sink import render_html
 from hermetic.report.markdown import CAUSE_SHORT, render_markdown
