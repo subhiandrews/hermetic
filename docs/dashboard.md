@@ -103,9 +103,28 @@ Set these in `docker/.env` (or the environment).
 | `HERMETIC_BIND` | `127.0.0.1` | The address the page is published on |
 | `HERMETIC_PORT` | `8080` | The port it is published on |
 
-Reads are not authenticated yet, and a run record can hold request and response bodies, so keep the port on loopback or a private network.
+A run record can hold request and response bodies. Until you create the first account (below) reads are open, so keep the port on loopback or a private network until then; afterwards every read needs a sign-in.
+
+Account settings (all optional, environment variables of the `backend` service; see "Accounts and the first sign-in"):
+
+| Variable | Meaning |
+|---|---|
+| `HERMETIC_PUBLIC_URL` | The address people open the dashboard at, such as `https://hermetic.example.com`; account mail links point to it |
+| `HERMETIC_SMTP_HOST`, `HERMETIC_SMTP_PORT` (587), `HERMETIC_SMTP_USER`, `HERMETIC_SMTP_PASSWORD`, `HERMETIC_SMTP_FROM`, `HERMETIC_SMTP_SECURITY` (`starttls`, `ssl` or `none`) | The SMTP server that sends the links in account mail |
+| `HERMETIC_LOG_MAIL_LINKS` | `true` prints mail, links included, to the server log instead of sending it. Development only |
+| `HERMETIC_TRUSTED_PROXY` | `true` (the default in this compose file) because the bundled nginx appends `X-Forwarded-For`; if another proxy sits in front of nginx, make nginx see the real client address (nginx `real_ip`), or every visitor shares one address in the throttle and the audit trail |
 
 A host name other than `localhost` is refused with a `421` until you allow it: add `--allowed-host <name>` to the backend's `command` in the compose file.
+
+## Accounts and the first sign-in
+
+A server on a database (the compose stack) keeps accounts; a server on a directory of files does not and works as before. A fresh or upgraded install starts in **setup mode**: reads are open, as they have always been, and the page is told (`GET /api/auth/status` says `setup: true`) to show a banner asking someone to create the Owner. Nothing else changes until they do.
+
+1. **Set up mail.** Registration sends a verification link, so the server needs to send email. Set `HERMETIC_PUBLIC_URL` (the address you open the dashboard at) and an SMTP server (`HERMETIC_SMTP_HOST`, `HERMETIC_SMTP_FROM`, and `HERMETIC_SMTP_USER` with `HERMETIC_SMTP_PASSWORD` if it needs a login; port 587 with STARTTLS by default, `HERMETIC_SMTP_SECURITY=ssl` for port 465). Without them registration, resend and password reset are refused with a message saying so. To try it on your own machine, `HERMETIC_LOG_MAIL_LINKS=true` prints the links to the server log instead; anyone who can read that log can use the links, so never leave it on.
+2. **Read the setup code.** At startup the backend prints a one-time setup code to its log (`docker compose -f docker/docker-compose.dashboard.yml logs backend`, look for `setup mode`). It proves you control the server. It is not `HERMETIC_API_TOKEN`, which CI jobs and developers who record runs also hold. A new code is made at every start, and it is only needed while there is no account.
+3. **Register.** `POST /api/auth/register` with your email, a password of 12 or more characters, a workspace name and the setup code (the dashboard's screens for this come in a later release; until then use the API: see `docs/api/openapi.json`). Open the link in the email (valid 24 hours, one use); that creates the workspace with you as its Owner. Then sign in at `POST /api/auth/sign-in`. From then on every read needs a session; the shared `HERMETIC_API_TOKEN` keeps working for `hermetic run --history-dir`.
+
+Sessions end after 12 hours idle and after 7 days in any case. Five wrong passwords from one address pause that address for 15 minutes without affecting anyone else. Put the dashboard behind TLS: cookies are marked Secure and a browser will not send them over plain http except to `localhost`.
 
 ## Use your own PostgreSQL
 

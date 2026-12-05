@@ -63,6 +63,20 @@ services:
       # Optional: with it set (32 or more characters), `hermetic run --history-dir <url>` can
       # post runs to /api. Without it the API is read-only.
       HERMETIC_API_TOKEN: ${HERMETIC_API_TOKEN:-}
+      # Accounts (docs/dashboard.md, "Accounts and the first sign-in"). All optional: with no mail
+      # settings, registration is refused until you set them. Empty values count as unset.
+      HERMETIC_PUBLIC_URL: ${HERMETIC_PUBLIC_URL:-}
+      HERMETIC_SMTP_HOST: ${HERMETIC_SMTP_HOST:-}
+      HERMETIC_SMTP_PORT: ${HERMETIC_SMTP_PORT:-587}
+      HERMETIC_SMTP_USER: ${HERMETIC_SMTP_USER:-}
+      HERMETIC_SMTP_PASSWORD: ${HERMETIC_SMTP_PASSWORD:-}
+      HERMETIC_SMTP_FROM: ${HERMETIC_SMTP_FROM:-}
+      HERMETIC_SMTP_SECURITY: ${HERMETIC_SMTP_SECURITY:-starttls}
+      HERMETIC_LOG_MAIL_LINKS: ${HERMETIC_LOG_MAIL_LINKS:-}
+      # The backend is reached only through the frontend's nginx, which appends the client's
+      # address to X-Forwarded-For: that is the source IP sign-in throttling and the audit trail
+      # use. Behind another proxy in front of nginx, make nginx see the real client address.
+      HERMETIC_TRUSTED_PROXY: ${HERMETIC_TRUSTED_PROXY:-true}
     depends_on:
       migrate:
         condition: service_completed_successfully

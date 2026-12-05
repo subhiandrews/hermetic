@@ -75,7 +75,7 @@ That builds the images from the clone. On a server, `docs/dashboard.md` shows ho
 
 Product requirements are in [`docs/prd-dashboard.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/prd-dashboard.md), the UI design in [`docs/design/dashboard-frontend.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/design/dashboard-frontend.md), and the API specification (OpenAPI) in [`docs/api/`](https://github.com/subhiandrews/hermetic/tree/main/docs/api).
 
-The port is published on loopback only and reads are not authenticated yet, so keep it off a shared network. How it is built is in [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Database, Dashboard, Central history).
+The port is published on loopback only and reads are open until you create the first account (see `docs/dashboard.md`), so keep it off a shared network until then. How it is built is in [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md) (Database, Dashboard, Central history).
 
 `hermetic serve` and `hermetic run` read where history lives from `--history-dir`, else `HERMETIC_HISTORY`, else `HERMETIC_DATABASE_URL` (the variable `hermetic db` reads), else `.hermetic/runs`, so a database password never has to be on a command line.
 
