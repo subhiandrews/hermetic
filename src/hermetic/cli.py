@@ -1117,13 +1117,24 @@ def serve(
         typer.Option(
             "--trusted-proxy",
             envvar="HERMETIC_TRUSTED_PROXY",
-            help="Exactly one reverse proxy hop in front of this server appends the client to "
-            "X-Forwarded-For (its last entry is the client): use it for the source IP of "
-            "sign-in throttling and the audit trail. Without it the socket peer is used, so "
-            "only turn it on behind one proxy that appends the header and that clients cannot "
-            "bypass; with two appending hops the last entry is the first proxy, not the client.",
+            help="Reverse proxies in front of this server append the client to X-Forwarded-For: "
+            "use it for the source IP of sign-in throttling and the audit trail (the client is "
+            "the --proxy-hops-th entry from the right; 1 by default). Without it the socket "
+            "peer is used, so only turn it on behind proxies that append the header and that "
+            "clients cannot bypass. Everyone behind one source address shares one throttle.",
         ),
     ] = False,
+    proxy_hops: Annotated[
+        int,
+        typer.Option(
+            "--proxy-hops",
+            envvar="HERMETIC_PROXY_HOPS",
+            min=1,
+            help="With --trusted-proxy: how many proxies append to X-Forwarded-For, so the "
+            "client is this many entries from the right (1: one proxy; 2: a TLS proxy on the "
+            "host in front of the bundled nginx).",
+        ),
+    ] = 1,
     smtp_host: Annotated[
         str | None,
         typer.Option(
@@ -1239,6 +1250,7 @@ def serve(
                 log_mail_links=log_mail_links,
                 public_url=public_url,
                 trusted_proxy=trusted_proxy,
+                proxy_hops=proxy_hops,
             ),
         )
     except AccountSetupError as exc:

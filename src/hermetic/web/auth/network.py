@@ -20,21 +20,29 @@ COOKIE_MAX_AGE = 7 * 24 * 3600  # the server enforces the real limits; this only
 _LOOPBACK = frozenset(LOOPBACK_NAMES)
 
 
-def client_ip(request: Request, trusted_proxy: bool) -> str | None:
+def client_ip(request: Request, trusted_proxy: bool, proxy_hops: int = 1) -> str | None:
     """The address the request came from.
 
-    `X-Forwarded-For` is read only when the server was told a trusted proxy sets it
-    (`--trusted-proxy`); then the last entry is used, the one the proxy itself appended, which a
-    client cannot forge. That assumes exactly one proxy that appends: with two appending hops
-    the last entry is the first proxy's address, not the client's. Otherwise it is the socket
-    peer, so a client cannot choose its own source to dodge the sign-in throttle.
+    `X-Forwarded-For` is read only when the server was told trusted proxies set it
+    (`--trusted-proxy`). Every header line is joined into one list and the client is the
+    `proxy_hops`-th entry from the right: 1 is exactly one appending proxy (the last entry, which
+    it appended and a client cannot forge), 2 is a proxy in front of that one, and so on. Entries
+    left of the ones the proxies appended are whatever the client sent and are never used. A list
+    shorter than `proxy_hops`, or an entry that is not an address, falls back to the socket peer,
+    which is also the answer without `--trusted-proxy`, so a client cannot choose its own source
+    to dodge the sign-in throttle.
     """
     if trusted_proxy:
-        last = request.headers.get("x-forwarded-for", "").rsplit(",", 1)[-1].strip()
-        try:
-            return str(ipaddress.ip_address(last))
-        except ValueError:
-            pass  # absent or not an address: fall back to the peer
+        entries = [
+            entry.strip()
+            for line in request.headers.getlist("x-forwarded-for")
+            for entry in line.split(",")
+        ]
+        if len(entries) >= proxy_hops:
+            try:
+                return str(ipaddress.ip_address(entries[-proxy_hops]))
+            except ValueError:
+                pass  # not an address: fall back to the peer
     return request.client.host[:64] if request.client else None
 
 

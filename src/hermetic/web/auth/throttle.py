@@ -1,9 +1,14 @@
 """Throttling that never locks a person out.
 
 Sign-in failures are counted per (account, source IP): the pauses grow, and the fifth failure from
-one source pauses that source for 15 minutes. Another source is unaffected, so a stranger cannot
-lock the Owner out by failing on purpose. A second counter per account, across every source, only
-adds a delay (at most a minute), so guessing from many addresses is slowed without a hard lock.
+one source pauses that source for 15 minutes. A source is one address (an IPv6 /64 network counts
+as one), as the proxy settings report it. Another source is unaffected, so a stranger on a
+different address cannot lock the Owner out by failing on purpose; but anyone behind the same
+source address as the Owner (a shared NAT, or every visitor when the proxy chain is not configured
+to pass the client's address on: see `--proxy-hops`) can pause the Owner's sign-in from that source
+with five wrong passwords, again and again. An Owner on another source is unaffected. A second
+counter per account, across every source, only adds a delay (at most a minute), so guessing from
+many addresses is slowed without a hard lock.
 A third counter per source, across every address, delays a source that tries many addresses (the
 same bound, so cycling through made-up addresses does not dodge the per-account limits). Unknown
 addresses are counted exactly like known ones, so the reply tells nothing about who has an

@@ -61,6 +61,7 @@ class Accounts:
         mailer: Mailer | None = None,
         public_url: str | None = None,
         trusted_proxy: bool = False,
+        proxy_hops: int = 1,
         setup_code: str | None = None,
         provider: AuthProvider | None = None,
         passwords: Passwords | None = None,
@@ -71,6 +72,7 @@ class Accounts:
         self.mailer = mailer
         self.public_url = public_url.rstrip("/") if public_url else None
         self.trusted_proxy = trusted_proxy
+        self.proxy_hops = proxy_hops
         # Printed to the server log at startup: whoever can read it controls the server. It is
         # not HERMETIC_API_TOKEN, which CI jobs and developers who record runs also hold.
         self.setup_code = setup_code or secrets.token_urlsafe(16)

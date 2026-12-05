@@ -249,7 +249,7 @@ def test_serve_over_a_database_starts_in_setup_mode_and_prints_the_setup_code(
     assert result.exit_code == 0, result.output
     accounts = calls[0].state.accounts
     assert f"setup code to do it (printed here only): {accounts.setup_code}" in result.output
-    assert accounts.trusted_proxy is True
+    assert accounts.trusted_proxy is True and accounts.proxy_hops == 1
     assert status(calls[0]) == {
         "accounts": True,
         "setup": True,
@@ -349,3 +349,34 @@ def test_empty_account_variables_from_the_compose_file_count_as_unset(
         env={**empty, "HERMETIC_TRUSTED_PROXY": "true"},
     )
     assert calls[1].state.accounts.trusted_proxy is True
+    assert calls[1].state.accounts.proxy_hops == 1  # an empty HERMETIC_PROXY_HOPS is unset
+    result = runner.invoke(
+        app,
+        ["serve", "--history-dir", database(tmp_path)],
+        env={**empty, "HERMETIC_PROXY_HOPS": ""},
+    )
+    assert result.exit_code == 0, result.output
+    assert calls[2].state.accounts.proxy_hops == 1
+
+
+def test_proxy_hops_come_from_the_flag_or_the_environment_and_must_be_positive(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls = fake_uvicorn(monkeypatch)
+    url = database(tmp_path)
+    result = runner.invoke(
+        app, ["serve", "--history-dir", url, "--trusted-proxy", "--proxy-hops", "2"]
+    )
+    assert result.exit_code == 0, result.output
+    assert calls[0].state.accounts.proxy_hops == 2
+    result = runner.invoke(
+        app,
+        ["serve", "--history-dir", url, "--trusted-proxy"],
+        env={"HERMETIC_PROXY_HOPS": "3"},
+    )
+    assert calls[1].state.accounts.proxy_hops == 3
+    for bad in ("0", "-1", "two"):
+        result = runner.invoke(
+            app, ["serve", "--history-dir", url, "--trusted-proxy", "--proxy-hops", bad]
+        )
+        assert result.exit_code == 2 and len(calls) == 2

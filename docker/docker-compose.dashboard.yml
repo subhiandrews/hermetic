@@ -75,8 +75,10 @@ services:
       HERMETIC_LOG_MAIL_LINKS: ${HERMETIC_LOG_MAIL_LINKS:-}
       # The backend is reached only through the frontend's nginx, which appends the client's
       # address to X-Forwarded-For: that is the source IP sign-in throttling and the audit trail
-      # use. Behind another proxy in front of nginx, make nginx see the real client address.
+      # use. With a TLS proxy on the host in front of nginx (which appends its own entry), set
+      # HERMETIC_PROXY_HOPS=2 so the client is the second entry from the right. Empty means 1.
       HERMETIC_TRUSTED_PROXY: ${HERMETIC_TRUSTED_PROXY:-true}
+      HERMETIC_PROXY_HOPS: ${HERMETIC_PROXY_HOPS:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

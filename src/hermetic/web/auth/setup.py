@@ -38,6 +38,7 @@ class AccountOptions:
     log_mail_links: bool = False
     public_url: str | None = None
     trusted_proxy: bool = False
+    proxy_hops: int = 1  # with trusted_proxy: the client is this many entries from the right
 
     @property
     def asked_for(self) -> bool:
@@ -117,6 +118,7 @@ def plan_accounts(location: str, options: AccountOptions) -> AccountsPlan:
         mailer=_mailer(options),
         public_url=options.public_url,
         trusted_proxy=options.trusted_proxy,
+        proxy_hops=options.proxy_hops,
     )
     try:
         setup = not store.has_workspace()

@@ -153,7 +153,7 @@ def add_account_routes(router: FastAPI) -> None:
             password=body.password,
             workspace=body.workspace,
             setup_code=body.setup_code,
-            source_ip=client_ip(request, accounts.trusted_proxy),
+            source_ip=client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
             background=background,
         )
         return Message(detail="check your email for a link to confirm this address")
@@ -171,7 +171,9 @@ def add_account_routes(router: FastAPI) -> None:
         one creates the workspace and makes the person its Owner. They then sign in."""
         accounts = _accounts(request)
         body = await parse_json(request, TokenRequest)
-        await accounts.verify_email(body.token, client_ip(request, accounts.trusted_proxy))
+        await accounts.verify_email(
+            body.token, client_ip(request, accounts.trusted_proxy, accounts.proxy_hops)
+        )
         return Message(detail="email confirmed: you can sign in")
 
     @router.post(
@@ -189,7 +191,7 @@ def add_account_routes(router: FastAPI) -> None:
         accounts = _accounts(request)
         body = await parse_json(request, EmailRequest)
         await accounts.resend_verification(
-            body.email, client_ip(request, accounts.trusted_proxy), background
+            body.email, client_ip(request, accounts.trusted_proxy, accounts.proxy_hops), background
         )
         return Message(detail=LINK_SENT)
 
@@ -221,7 +223,7 @@ def add_account_routes(router: FastAPI) -> None:
         cookie, context = await accounts.sign_in(
             email=body.email,
             password=body.password,
-            source_ip=client_ip(request, accounts.trusted_proxy),
+            source_ip=client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
             old_cookie=request.cookies.get(SESSION_COOKIE),
         )
         _start_session(response, request, accounts, cookie)
@@ -239,7 +241,8 @@ def add_account_routes(router: FastAPI) -> None:
         """Ends the session the request came with, if any. Always succeeds."""
         accounts = _accounts(request)
         await accounts.sign_out(
-            request.cookies.get(SESSION_COOKIE), client_ip(request, accounts.trusted_proxy)
+            request.cookies.get(SESSION_COOKIE),
+            client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
         )
         clear_cookie(response, request, accounts, SESSION_COOKIE)
         return Message(detail="signed out")
@@ -270,7 +273,7 @@ def add_account_routes(router: FastAPI) -> None:
         accounts = _accounts(request)
         body = await parse_json(request, EmailRequest)
         await accounts.request_reset(
-            body.email, client_ip(request, accounts.trusted_proxy), background
+            body.email, client_ip(request, accounts.trusted_proxy, accounts.proxy_hops), background
         )
         return Message(detail=LINK_SENT)
 
@@ -287,7 +290,9 @@ def add_account_routes(router: FastAPI) -> None:
         accounts = _accounts(request)
         body = await parse_json(request, ResetConfirmRequest)
         await accounts.confirm_reset(
-            body.token, body.password, client_ip(request, accounts.trusted_proxy)
+            body.token,
+            body.password,
+            client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
         )
         return Message(detail="password changed: sign in with the new one")
 
@@ -310,6 +315,6 @@ def add_account_routes(router: FastAPI) -> None:
             context,
             body.current_password,
             body.new_password,
-            client_ip(request, accounts.trusted_proxy),
+            client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
         )
         return Message(detail="password changed; your other sessions were signed out")

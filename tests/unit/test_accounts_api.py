@@ -493,6 +493,19 @@ def test_a_trusted_proxy_header_that_is_not_an_address_falls_back_to_the_peer(
     assert [r[2] for r in env.audit() if r[0] == "auth.sign_in_throttled"] == ["testclient"]
 
 
+def test_proxy_hops_pick_the_client_behind_a_host_proxy(tmp_path: Path) -> None:
+    env = make_env(tmp_path, trusted_proxy=True, proxy_hops=2)
+    env.register_and_verify()
+    env.client.get("/api/auth/status")
+    # nginx appended the host proxy to the client's address: the host proxy is entry 1.
+    for _ in range(5):
+        fail(env, ip="198.51.100.2, 10.9.9.9")
+    assert fail(env, ip="198.51.100.2, 10.9.9.9").status_code == 429
+    assert fail(env, ip="198.51.100.3, 10.9.9.9").status_code == 401  # another client, same proxy
+    audit = [r[2] for r in env.audit() if r[0] == "auth.sign_in_throttled"]
+    assert audit == ["198.51.100.2"]
+
+
 # --- password reset ---
 
 

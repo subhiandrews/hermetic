@@ -375,3 +375,39 @@ def test_the_source_is_the_peer_and_a_forwarded_header_counts_only_when_trusted(
     assert client_ip(request({"x-forwarded-for": "junk"}, ("10.0.0.5", 1)), True) == "10.0.0.5"
     assert client_ip(request({}, ("10.0.0.5", 1)), trusted_proxy=True) == "10.0.0.5"
     assert client_ip(request({}, None), trusted_proxy=False) is None
+
+
+def request_lines(lines: list[str], client: tuple[str, int] | None = ("10.0.0.5", 1)) -> Request:
+    """A request whose X-Forwarded-For arrives as separate header lines."""
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "query_string": b"",
+            "headers": [(b"x-forwarded-for", line.encode()) for line in lines],
+            "client": client,
+        }
+    )
+
+
+def test_every_forwarded_header_line_counts_and_the_last_entry_wins() -> None:
+    # A proxy that adds its own line (HAProxy's forwardfor) after the client's own line.
+    two_lines = request_lines(["6.6.6.6", "203.0.113.9"])
+    assert client_ip(two_lines, trusted_proxy=True) == "203.0.113.9"
+    # The client's lines cannot take the last place, whatever they hold.
+    assert client_ip(request_lines(["6.6.6.6, 7.7.7.7", "203.0.113.9"]), True) == "203.0.113.9"
+    assert client_ip(request_lines(["203.0.113.9", "junk"]), True) == "10.0.0.5"
+
+
+def test_the_client_is_the_nth_entry_from_the_right() -> None:
+    chain = request_lines(["6.6.6.6, 203.0.113.9", "192.0.2.7"])  # client, host proxy appended
+    assert client_ip(chain, True, 1) == "192.0.2.7"
+    assert client_ip(chain, True, 2) == "203.0.113.9"
+    assert client_ip(chain, True, 3) == "6.6.6.6"
+    assert client_ip(chain, True, 4) == "10.0.0.5"  # a list shorter than the hops: the peer
+    assert client_ip(request_lines([]), True, 2) == "10.0.0.5"
+    assert client_ip(chain, True, 3) != client_ip(chain, True)
+    assert client_ip(request_lines(["6.6.6.6, junk"]), True, 1) == "10.0.0.5"
+    assert client_ip(request_lines(["junk, 6.6.6.6"]), True, 2) == "10.0.0.5"
+    assert client_ip(chain, False, 2) == "10.0.0.5"  # untrusted: hops do not matter
