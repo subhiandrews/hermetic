@@ -7,7 +7,7 @@ The design was made in Claude Design and approved before any build (private arti
 ## Principles added for accounts
 
 1. **Absent, not greyed out.** A control a role can never use is not drawn. A control the role normally has but cannot use now (for example changing the Owner's role) is disabled, with the reason written beside it.
-2. **Nothing destructive happens on one click.** Changing a role, removing a person, revoking an invitation or token, and transferring ownership each open a confirmation. Removing a person needs their email typed; Cancel has focus on open so Enter cannot confirm.
+2. **Nothing destructive happens on one click.** Changing a role, removing a person, revoking an invitation or token, and transferring ownership each open a confirmation. Removing a person asks for their email to be typed (proposed, see the PRD); Cancel has focus on open so Enter cannot confirm.
 3. **Status is a word.** Roles and states are badges with text (Owner, Admin, Developer, Viewer; Active, Invited, Expired), never colour alone.
 4. **No hint about who exists.** Sign-in, reset and resend pages give the same answer for every address.
 5. **Reserve, don't build.** The "Continue with SSO" slot on sign-in and the Owner-only Billing entry are drawn now (disabled, "Not available yet") so later work does not move the layout.
@@ -37,6 +37,16 @@ A hexagon holds a white H: the sealed vessel is the "hermetic" idea (a test runs
 ## Accessibility
 
 Every control is a real `button`, `a` or `input` with a visible `label`; icon-only controls carry an `aria-label`; dialogs use `role="dialog"` or `alertdialog` and return focus to the control that opened them; targets are at least 44 px (36 px for dense table actions); text meets 4.5:1 in both themes.
+
+## Where the boards differ from the PRD
+
+The PRD wins where they differ; the board sources are not edited for these:
+
+- The Owner role is granted only by transfer, and there is no "last Admin" rule: the board copy about a last Admin (Dialogs, Roles, Members, Flows) applies to the Owner instead ("The Owner cannot be changed or removed; transfer ownership first").
+- "Create an account" on the sign-in page appears only while the install has no accounts, and the first registration also asks for a setup code.
+- Sign-in throttling is per (account, source IP) and gives the same reply for unknown addresses; the "Too many attempts" board shows that reply.
+- The Audit board shows source IPs and emails; failed sign-ins for unknown addresses store the IP only, and the PRD lists what is kept and for how long.
+- With no mailer, links are refused unless the log-printing flag is on.
 
 ## Later changes
 

@@ -38,24 +38,26 @@ A person has exactly one role in a workspace.
 
 Rules that always hold:
 
-- A workspace has exactly one Owner. The Owner is whoever registered it, until they transfer it to an Admin (they become an Admin).
-- An Admin cannot change or remove the Owner.
-- A role change or removal that would leave no Admin or Owner is refused, with the reason shown.
+- A workspace has exactly one Owner. The Owner is whoever registered it, until they transfer it to an Admin (they become an Admin). The Owner role is granted only by that transfer: the role menu offers Admin, Developer and Viewer, never Owner.
+- The Owner cannot be demoted, removed or leave; they must transfer ownership first. An Admin cannot change or remove the Owner, and cannot grant Owner.
+- Because one Owner always exists, the workspace always has someone who can manage it, so there is no separate "last Admin" rule; a request that breaks any rule above is refused with the reason shown.
 - A control a role can never use is absent; a control the role normally has but cannot use now is disabled, with the reason beside it.
 
 ## User stories and acceptance criteria
 
-**Register.** As a new user I create a workspace.
+**Register.** As the first user of an install I create the workspace.
+- Self-registration is available only while the install has no accounts. After that, people join only by invitation, and the sign-in page does not offer "Create an account".
+- To complete the first registration I enter a setup code, which proves I control the server: the value of `HERMETIC_API_TOKEN` when it is set, otherwise a one-time code printed to the server log at startup.
 - Email, password (12 or more characters) and workspace name; nothing else.
 - I cannot sign in until I open the verification link (valid 24 hours, single use); opening it creates the workspace with me as Owner.
 - Resending is limited to once a minute; an expired or used link offers a new one; the reply never says whether an address is registered.
 
 **Sign in.**
 - Email and password. A wrong email and a wrong password give the same message.
-- Five failed attempts lock sign-in for 15 minutes and write an audit event.
+- Failed sign-ins are throttled per (account, source IP) with growing delays; five failures from one source pause that source for 15 minutes. Another source can still sign in, so a stranger cannot lock the Owner out by repeating failures. The throttled reply is the same for an address that has no account, so it does not reveal who is registered.
 - An unverified account is told to verify, with a resend button.
 - Password reset sends a link valid 1 hour, single use; resetting ends every session.
-- A session ends after 12 hours idle, on sign out and on password change elsewhere.
+- A session ends after 12 hours idle, after 7 days in any case, on sign out and on password change elsewhere.
 
 **Invite.** As an Owner or Admin I invite people.
 - One or more emails and a role (default Viewer); each gets a link valid 7 days, single use.
@@ -82,8 +84,9 @@ Rules that always hold:
 
 **Audit trail.** As an Owner or Admin I review what happened.
 - Events: account created, sign-in locked, invite sent, accepted, revoked, role changed, member removed, ownership transferred, token created and revoked, run recorded, export performed.
-- Filter by person, action and date; export CSV and JSON of everything matching the filters (the export is itself an event).
-- Entries cannot be edited or deleted; kept 400 days by default. They hold names, roles and ids, never passwords, tokens or response bodies.
+- Filter by person, action and date; export CSV and JSON of everything matching the filters (the export is itself an event). In the CSV, any cell that starts with `=`, `+`, `-`, `@`, tab or carriage return is prefixed with a single quote, so a name chosen by a user cannot run as a spreadsheet formula.
+- No user can edit or delete an entry; only the retention job removes them, after 400 days by default (configurable). They hold names, roles, ids, the email an invitation went to, and the source IP of the request; never passwords, tokens or response bodies. A failed sign-in for an address with no account stores the source IP and no email. IP addresses and emails are personal data: the retention applies to them, and removing a person does not delete their past entries (it is the audit trail).
+- A run recorded with the legacy shared token has no person or token: its `run.recorded` event names the actor as "legacy shared token" and leaves `recorded_by` and `via_token` empty. There is one small event per run (no bodies); if volume becomes a problem, run events can get a shorter retention than account events.
 
 ## Security requirements
 
@@ -94,7 +97,7 @@ Rules that always hold:
 - Role checks and the "one Owner, at least one Admin" rules are enforced on the server; the UI only mirrors them.
 - Audit events are written in the same transaction as the change they record.
 - The server also masks credentials in ingested run records (today only the CLI does), so one client's leak does not become the workspace's.
-- Email is sent by a pluggable mailer (SMTP first). With no mailer configured, a development mode prints links to the server log and says so loudly; a production install without SMTP refuses to start registration.
+- Email is sent by a pluggable mailer (SMTP first). Printing links to the server log is an explicit opt-in flag, off by default, because a link is a bearer credential and anyone who can read the log could use it. With no mailer configured and the flag off, every flow that issues a link (registration, reset, invitation) is refused with a message saying how to configure SMTP.
 
 ## Single sign-on readiness
 
@@ -112,7 +115,7 @@ New routes under `/api` for registration, verification, sign-in and out, passwor
 
 ## Upgrading an existing install
 
-- On upgrade with no accounts yet, the dashboard stays in an open "setup" mode with a banner asking someone to register the Owner; nothing else changes until they do.
+- On upgrade with no accounts yet, the dashboard stays in an open "setup" mode with a banner asking someone to register the Owner; nothing else changes until they do. Registering needs the setup code (see Register), so a stranger who reaches the server first cannot take ownership and the run history.
 - After the Owner registers, reads need sign-in. The legacy `HERMETIC_API_TOKEN` keeps working for ingest, shown to admins as deprecated, until an Owner turns it off. Existing runs are kept and attributed to the workspace, with no author.
 
 ## Phasing
@@ -140,9 +143,11 @@ Proposed in the design and not yet confirmed; the first two are the likeliest to
 3. One workspace per install now, with `org_id` in the schema.
 4. SMTP as the first mailer.
 5. Typed-email confirmation for removing a person (a plain confirm would also work).
+6. The setup code for the first registration, and per-(account, source IP) throttling instead of a hard per-account lock.
 
 ## Risks
 
 - The run history holds other people's API traffic; the server-side masking and the "reads need sign-in" rule are the main protection, and a leak is a security incident.
 - Hosted use needs email deliverability, abuse limits and a security review that this spec does not cover.
+- Until the Owner registers, an upgraded server's read API stays open (setup mode), as it is today; the setup code only stops a stranger from taking ownership. Register soon after upgrading.
 - The shared token and open reads are a breaking change for existing installs; the setup mode and the deprecation window are the mitigation.
