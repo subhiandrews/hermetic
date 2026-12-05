@@ -561,6 +561,15 @@ def test_a_cert_password_runs_to_the_end_after_the_first_colon(password: str) ->
     assert secret not in (masked.curl or "") and secret not in (masked.message or "")
 
 
+def test_an_escaped_colon_in_a_cert_file_name_is_not_the_separator() -> None:
+    secret = "zqcurlesc9X7wLkP3mN"
+    curl = f"curl -E 'my\\:cert.pem:{secret}' 'http://svc/a'"
+    record = make_record("r", results=[make_result("failed", curl=curl, message=f"x {secret}")])
+    masked = mask_record(record).results[0]
+    assert "my\\:cert.pem" in (masked.curl or "") and secret not in (masked.curl or "")
+    assert secret not in (masked.message or "")
+
+
 def test_a_bare_url_with_user_info_in_a_curl_is_masked() -> None:
     secret = "zqcurlbare9X7wLkP3mN"
     record = make_record("r", results=[make_result("failed", curl=f"curl u:{secret}@host/p")])
