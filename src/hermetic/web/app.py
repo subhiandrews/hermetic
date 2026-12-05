@@ -45,6 +45,7 @@ from hermetic.history import (
 )
 from hermetic.history.accounts import AccountError
 from hermetic.net import LOOPBACK_NAMES
+from hermetic.web.auth.member_routes import add_member_routes
 from hermetic.web.auth.models import REQUEST_MODELS
 from hermetic.web.auth.network import SESSION_COOKIE
 from hermetic.web.auth.permissions import DASHBOARD_READ, INGEST, declare
@@ -257,6 +258,7 @@ def create_app(
     )
     app.state.accounts = accounts
     add_account_routes(app)
+    add_member_routes(app)
     _document_accounts(app)
 
     @app.middleware("http")

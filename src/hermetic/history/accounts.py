@@ -11,6 +11,7 @@ Times are passed in (`now`) so the caller owns the clock.
 from __future__ import annotations
 
 import hmac
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -40,6 +41,24 @@ class AccountError(Exception):
     """The account store could not complete the operation. Its text never quotes data."""
 
 
+MemberRule = Literal[
+    "not_found",  # no such member or invitation in this workspace
+    "forbidden",  # the person asking may not do this
+    "owner_protected",  # the Owner cannot be changed or removed, and Owner is never granted
+    "already_member",  # the address belongs to a member
+    "not_an_admin",  # ownership goes to an Admin only
+]
+
+
+class MemberRuleError(Exception):
+    """A request the Owner rules or the roles refuse. `rule` says which kind; the text is the
+    reason shown to the person (an admin, who may see an address they typed)."""
+
+    def __init__(self, rule: MemberRule, reason: str) -> None:
+        super().__init__(reason)
+        self.rule = rule
+
+
 @dataclass(frozen=True)
 class UserRecord:
     id: int
@@ -61,8 +80,38 @@ class SessionContext:
 
 
 @dataclass(frozen=True)
+class MemberRecord:
+    user_id: int
+    email: str
+    name: str | None
+    role: Role
+    joined_at: datetime
+    last_active_at: datetime | None
+
+
+@dataclass(frozen=True)
+class InvitationRecord:
+    id: int
+    email: str
+    role: Role
+    invited_by: int
+    created_at: datetime
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class InvitationPreview:
+    """What the person opening an invitation link is shown."""
+
+    org_name: str
+    email: str
+    role: Role
+
+
+@dataclass(frozen=True)
 class AuditEntry:
-    """One audit event. `detail` must hold no secret, password or email."""
+    """One audit event. `detail` must hold no secret or password, and no email except on the
+    `invite.*` events (the address an invitation went to)."""
 
     action: str
     actor_user_id: int | None = None
@@ -164,6 +213,127 @@ class AccountStore(Protocol):
     ) -> None:
         """Set the password, end every session of the user except `keep_token_hash`, and void the
         user's unused reset links (a link asked for before the change must not outlive it)."""
+        ...
+
+    def is_member(self, user_id: int) -> bool:
+        """Whether the user belongs to the workspace (a removed person does not)."""
+        ...
+
+    def list_members(
+        self, *, org_id: int
+    ) -> tuple[Sequence[MemberRecord], Sequence[InvitationRecord]]:
+        """The workspace's members (oldest membership first) and its open invitations: not
+        accepted, not revoked, expired or not (the caller tells them apart by `expires_at`)."""
+        ...
+
+    def invite(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        token_hashes: Mapping[str, str],
+        role: Role,
+        now: datetime,
+        expires_at: datetime,
+        source_ip: str | None,
+    ) -> Sequence[InvitationRecord]:
+        """Invite each address (the keys of `token_hashes`, whose values are the link hashes)
+        as `role`, all or none: an address that is already a member refuses the whole request
+        (`already_member`). An address with an open invitation keeps that invitation, with the
+        new role, link and expiry (the earlier link stops working). Writes `invite.sent`, or
+        `invite.resent` for those. `forbidden` unless the actor is an Admin or Owner."""
+        ...
+
+    def resend_invitation(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        invitation_id: int,
+        token_hash: str,
+        now: datetime,
+        expires_at: datetime,
+        source_ip: str | None,
+    ) -> InvitationRecord:
+        """Replace the link of an open invitation (`not_found` for one that is accepted,
+        revoked or unknown). Writes `invite.resent`."""
+        ...
+
+    def revoke_invitation(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        invitation_id: int,
+        now: datetime,
+        source_ip: str | None,
+    ) -> None:
+        """End an open invitation. Writes `invite.revoked`."""
+        ...
+
+    def invitation_preview(self, *, token_hash: str, now: datetime) -> InvitationPreview | None:
+        """The workspace, address and role of an open, unexpired invitation, else None (the same
+        for unknown, expired, revoked and used links)."""
+        ...
+
+    def accept_invitation(
+        self,
+        *,
+        token_hash: str,
+        name: str,
+        password_hash: str,
+        session_token_hash: str,
+        now: datetime,
+        session_expires_at: datetime,
+        source_ip: str | None,
+    ) -> UserRecord | None:
+        """Use an invitation: create the user (verified: the link proves the address) and their
+        membership with the invited role, and open a session for them, all in one transaction.
+        A person who was removed earlier gets the same account back with the new password. None
+        for a link that is unknown, expired, revoked or used. Writes `invite.accepted`."""
+        ...
+
+    def change_role(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        user_id: int,
+        role: Role,
+        now: datetime,
+        source_ip: str | None,
+    ) -> MemberRecord:
+        """Set a member's role. Never to Owner and never for the Owner (`owner_protected`); the
+        actor must be an Admin or Owner and may change their own role. Writes
+        `member.role_changed` (nothing when the role is already that)."""
+        ...
+
+    def remove_member(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        user_id: int,
+        now: datetime,
+        source_ip: str | None,
+    ) -> None:
+        """Remove a member (never the Owner): end all their sessions and delete their
+        membership. Their audit events and the runs they recorded stay. Writes
+        `member.removed`."""
+        ...
+
+    def transfer_ownership(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        user_id: int,
+        now: datetime,
+        source_ip: str | None,
+    ) -> None:
+        """Make an Admin the Owner and the Owner an Admin in one transaction (`forbidden`
+        unless the actor is the Owner, `not_an_admin` unless the target is an Admin). Writes
+        `ownership.transferred`."""
         ...
 
     def record(self, entry: AuditEntry, now: datetime) -> None:

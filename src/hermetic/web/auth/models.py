@@ -3,7 +3,8 @@ fields they do not declare."""
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
@@ -41,6 +42,11 @@ Token = Annotated[str, StringConstraints(min_length=1, max_length=256), Clean]
 WorkspaceName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), Clean
 ]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), Clean]
+MAX_INVITES = 20  # addresses in one invitation request
+BIGGEST_ID = 2**63 - 1  # what a database integer holds: a larger id is a 422, not an overflow
+# What a role menu offers: never Owner, which is granted only by a transfer.
+GrantableRole = Literal["admin", "developer", "viewer"]
 
 
 class Request(BaseModel):
@@ -79,6 +85,36 @@ class ChangePasswordRequest(Request):
     new_password: NewPassword
 
 
+class InviteRequest(Request):
+    emails: list[Email] = Field(
+        min_length=1,
+        max_length=MAX_INVITES,
+        description=f"One to {MAX_INVITES} addresses; repeats are sent once.",
+    )
+    role: GrantableRole = Field(default="viewer", description="Never Owner.")
+
+
+class PreviewInvitationRequest(Request):
+    token: Token = Field(description="The token from the invitation link.")
+
+
+class AcceptInvitationRequest(Request):
+    """The invitee sets only a name and a password: the address comes from the invitation."""
+
+    token: Token = Field(description="The token from the invitation link.")
+    name: Name
+    password: NewPassword
+
+
+class ChangeRoleRequest(Request):
+    role: GrantableRole = Field(description="Never Owner: that is granted only by a transfer.")
+
+
+class TransferOwnershipRequest(Request):
+    user_id: int = Field(ge=1, le=BIGGEST_ID, description="The Admin who becomes the Owner.")
+    password: AnyPassword = Field(description="The Owner's own, current password.")
+
+
 REQUEST_MODELS: tuple[type[Request], ...] = (
     RegisterRequest,
     TokenRequest,
@@ -86,6 +122,11 @@ REQUEST_MODELS: tuple[type[Request], ...] = (
     SignInRequest,
     ResetConfirmRequest,
     ChangePasswordRequest,
+    InviteRequest,
+    PreviewInvitationRequest,
+    AcceptInvitationRequest,
+    ChangeRoleRequest,
+    TransferOwnershipRequest,
 )
 
 
@@ -127,3 +168,40 @@ class Me(BaseModel):
     user: UserOut
     workspace: WorkspaceOut
     role: Role
+
+
+class MemberOut(BaseModel):
+    user_id: int
+    email: str
+    name: str | None
+    role: Role
+    status: Literal["active"] = "active"
+    joined_at: datetime
+    last_active_at: datetime | None = Field(description="Null until they have signed in.")
+
+
+class InvitationOut(BaseModel):
+    id: int
+    email: str
+    role: GrantableRole
+    status: Literal["invited", "expired"] = Field(
+        description="`expired` after 7 days: it can still be resent or revoked."
+    )
+    invited_by: int = Field(description="The user id of the person who invited them.")
+    created_at: datetime
+    expires_at: datetime
+
+
+class MembersOut(BaseModel):
+    members: list[MemberOut]
+    invitations: list[InvitationOut] = Field(description="Open invitations, oldest first.")
+
+
+class InvitedOut(BaseModel):
+    invitations: list[InvitationOut]
+
+
+class InvitationPreviewOut(BaseModel):
+    workspace: str
+    email: str
+    role: GrantableRole

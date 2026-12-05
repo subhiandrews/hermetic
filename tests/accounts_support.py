@@ -169,3 +169,47 @@ def make_env(
 def all_users(env: Env) -> Iterator[UserRow]:
     with Session(make_engine(env.location)) as session:
         yield from session.scalars(select(UserRow))
+
+
+class Person:
+    """A signed-in person with a browser of their own: a client that sends the CSRF header."""
+
+    def __init__(self, env: Env, email: str, password: str = PASSWORD) -> None:
+        self.env = env
+        self.email = email
+        self.client = TestClient(env.app, base_url="http://localhost")
+        self.client.get("/api/auth/status")
+        signed = self.call("POST", "/api/auth/sign-in", {"email": email, "password": password})
+        assert signed.status_code == 200, signed.text
+
+    def call(self, method: str, path: str, body: Any = None) -> Any:
+        headers = {"x-csrf-token": self.client.cookies.get("hermetic_csrf") or ""}
+        return self.client.request(method, path, json=body, headers=headers)
+
+
+def invite(env: Env, by: Person, email: str, role: str = "viewer") -> str:
+    """Invite one address and return the token of the link that was mailed."""
+    sent = len(env.mailer.sent)
+    reply = by.call("POST", "/api/invitations", {"emails": [email], "role": role})
+    assert reply.status_code == 202, reply.text
+    assert len(env.mailer.sent) == sent + 1  # the mail goes out after the reply, before it ends
+    return env.mailer.token()
+
+
+def accept(env: Env, token: str, name: str = "New Person", password: str = PASSWORD) -> Person:
+    """Open an invitation link in a fresh browser; the person is then signed in."""
+    browser = TestClient(env.app, base_url="http://localhost")
+    browser.get("/api/auth/status")
+    reply = browser.post(
+        "/api/invitations/accept",
+        json={"token": token, "name": name, "password": password},
+        headers={"x-csrf-token": browser.cookies.get("hermetic_csrf") or ""},
+    )
+    assert reply.status_code == 200, reply.text
+    person = Person.__new__(Person)
+    person.env, person.email, person.client = env, reply.json()["user"]["email"], browser
+    return person
+
+
+def join(env: Env, by: Person, email: str, role: str = "viewer") -> Person:
+    return accept(env, invite(env, by, email, role))

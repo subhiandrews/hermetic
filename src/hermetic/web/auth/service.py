@@ -9,14 +9,24 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from fastapi import BackgroundTasks, HTTPException
 from starlette.concurrency import run_in_threadpool
 
-from hermetic.history.accounts import AccountStore, AuditEntry, SessionContext, TokenKind
+from hermetic.history.accounts import (
+    AccountStore,
+    AuditEntry,
+    InvitationPreview,
+    InvitationRecord,
+    MemberRecord,
+    MemberRuleError,
+    Role,
+    SessionContext,
+    TokenKind,
+)
 from hermetic.web.auth.mail import MAIL_HELP, Mailer, MailMessage
 from hermetic.web.auth.network import throttle_key
 from hermetic.web.auth.passwords import Passwords
@@ -30,7 +40,13 @@ IDLE_LIMIT = timedelta(hours=12)  # a session ends after this long unused
 ABSOLUTE_LIMIT = timedelta(days=7)  # and after this long in any case
 VERIFY_LINK = timedelta(hours=24)
 RESET_LINK = timedelta(hours=1)
+INVITE_LINK = timedelta(days=7)
 RESEND_EVERY = 60.0  # seconds between links to one address
+INVITES_PER_PERSON = (
+    100,
+    3600.0,
+)  # invitation mails (invites and resends) one Admin sends per hour
+ACCEPT_PER_SOURCE = (10, 600.0)  # invitation previews, and acceptances, per source per 10 minutes
 # Per source per 10 minutes, for each of: register (setup-code tries), resend, reset.
 PER_SOURCE = (10, 600.0)
 CONFIRM_PER_SOURCE = (10, 600.0)  # password-reset confirmations per source per 10 minutes
@@ -41,6 +57,17 @@ SLOW_DOWN = "too many attempts: wait before trying again"
 BUSY = "the server is busy checking passwords: try again in a moment"
 LINK_SENT = "if that address can use it, a link was sent"
 BAD_LINK = "this link is not valid, has expired or was already used: ask for a new one"
+# One reply for an unknown, expired, revoked and used invitation, so a link says nothing more.
+BAD_INVITATION = "this invitation is not valid, has expired or was already used: ask an admin"
+REMOVED = "this account is no longer a member of the workspace: ask an admin"
+WRONG_CURRENT = "the current password is wrong"
+RULE_STATUS = {
+    "not_found": 404,
+    "forbidden": 403,
+    "owner_protected": 403,
+    "already_member": 409,
+    "not_an_admin": 409,
+}
 
 
 def utcnow() -> datetime:
@@ -84,6 +111,9 @@ class Accounts:
         # Two tables, so addresses a source makes up cannot crowd out the per-source entries.
         self.limits = RateLimiter(lambda: clock().timestamp())  # per source
         self.addresses = RateLimiter(lambda: clock().timestamp())  # per address
+        # Signed-in Admins' invitation keys, apart from the public routes' tables above, so
+        # neither side can fill the other's table.
+        self.invites = RateLimiter(lambda: clock().timestamp())
         self._workspace = False  # once true it stays true: accounts are never removed
         self._hashing_slots = hashing_slots
         self._hashing_now = 0
@@ -140,10 +170,31 @@ class Accounts:
             lead = "Open this link to choose a new password (valid for 1 hour, one use):"
             link = f"{self.public_url}/reset-password#token={token}"
         body = f"{lead}\n\n{link}\n\nIf you did not ask for this, ignore this message.\n"
+        self._send_later(background, mailer, MailMessage(to, subject, body))
 
+    def _queue_invitation(
+        self,
+        background: BackgroundTasks,
+        mailer: Mailer,
+        record: InvitationRecord,
+        token: str,
+        workspace: str,
+    ) -> None:
+        link = f"{self.public_url}/accept-invitation#token={token}"
+        body = (
+            f"You were invited to join the workspace {workspace} on Hermetic as "
+            f"{record.role.value}.\n\nOpen this link to choose your name and password "
+            f"(valid for 7 days, one use):\n\n{link}\n\n"
+            "If you did not expect this, ignore this message.\n"
+        )
+        message = MailMessage(record.email, "You are invited to Hermetic", body)
+        self._send_later(background, mailer, message)
+
+    @staticmethod
+    def _send_later(background: BackgroundTasks, mailer: Mailer, message: MailMessage) -> None:
         async def deliver() -> None:
             try:
-                await run_in_threadpool(mailer.send, MailMessage(to, subject, body))
+                await run_in_threadpool(mailer.send, message)
             except Exception as exc:  # the reply is the same whatever happened: log the kind only
                 _logger.error("could not send a mail (%s)", type(exc).__name__)
 
@@ -291,6 +342,8 @@ class Accounts:
             raise HTTPException(
                 403, "verify your email first: open the link we sent, or ask for a new one"
             )
+        if not await run_in_threadpool(self.store.is_member, user.id):
+            raise HTTPException(403, REMOVED)  # removed from the workspace: no session to open
         cookie = new_token()
         now = self.clock()
         await run_in_threadpool(
@@ -332,11 +385,12 @@ class Accounts:
                 )
             )
 
-    async def change_password(
-        self, context: SessionContext, current: str, new: str, source_ip: str | None
+    async def _confirm_password(
+        self, context: SessionContext, password: str, source_ip: str | None
     ) -> None:
-        """Set a new password and end every other session. A wrong current password is counted
-        like a failed sign-in, so a stolen session cannot be used to guess it."""
+        """Check the signed-in person's own password for a sensitive action. A wrong one is
+        counted like a failed sign-in (the same throttle, pause and audit event), so a stolen
+        session cannot be used to guess it."""
         account = context.user.email
         source = throttle_key(source_ip)
         wait = self.throttle.wait(account, source)
@@ -345,12 +399,19 @@ class Accounts:
         with self._hashing():
             paused = self.throttle.attempt(account, source)  # counted first, as in sign-in
             right = await run_in_threadpool(
-                self.passwords.verify, context.user.password_hash, current
+                self.passwords.verify, context.user.password_hash, password
             )
         if not right:
             await self._paused(account, paused, source_ip)
-            raise HTTPException(403, "the current password is wrong")
+            raise HTTPException(403, WRONG_CURRENT)
         self.throttle.succeeded(account, source)
+
+    async def change_password(
+        self, context: SessionContext, current: str, new: str, source_ip: str | None
+    ) -> None:
+        """Set a new password and end every other session. A wrong current password is counted
+        like a failed sign-in, so a stolen session cannot be used to guess it."""
+        await self._confirm_password(context, current, source_ip)
         with self._hashing():
             password_hash = await run_in_threadpool(self.passwords.hash, new)
         await run_in_threadpool(
@@ -358,6 +419,183 @@ class Accounts:
                 user_id=context.user.id,
                 password_hash=password_hash,
                 keep_token_hash=context.token_hash,
+                now=self.clock(),
+                source_ip=source_ip,
+            )
+        )
+
+    # --- members and invitations ---
+
+    @staticmethod
+    async def _rules[T](call: Callable[[], T]) -> T:
+        """Run a store call that can refuse for a rule of the roles, as the HTTP answer."""
+        try:
+            return await run_in_threadpool(call)
+        except MemberRuleError as exc:
+            raise HTTPException(RULE_STATUS[exc.rule], str(exc)) from None
+
+    async def members(
+        self, context: SessionContext
+    ) -> tuple[Sequence[MemberRecord], Sequence[InvitationRecord]]:
+        return await run_in_threadpool(lambda: self.store.list_members(org_id=context.org_id))
+
+    async def invite(
+        self,
+        context: SessionContext,
+        emails: Sequence[str],
+        role: Role,
+        source_ip: str | None,
+        background: BackgroundTasks,
+    ) -> Sequence[InvitationRecord]:
+        """Invite each address (once) and mail it a link valid 7 days. All or none: an address
+        that is already a member refuses the request before anything is sent."""
+        mailer = self.need_mail()
+        tokens = {email: new_token() for email in dict.fromkeys(emails)}
+        for _ in tokens:  # a mail each: one person cannot make the server a mail cannon
+            self._limit(("invite", context.user.id), *INVITES_PER_PERSON, table=self.invites)
+        now = self.clock()
+        records = await self._rules(
+            lambda: self.store.invite(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                token_hashes={email: hash_token(token) for email, token in tokens.items()},
+                role=role,
+                now=now,
+                expires_at=now + INVITE_LINK,
+                source_ip=source_ip,
+            )
+        )
+        for record in records:
+            token = tokens[record.email]
+            self._queue_invitation(background, mailer, record, token, context.org_name)
+        return records
+
+    async def resend_invitation(
+        self,
+        context: SessionContext,
+        invitation_id: int,
+        source_ip: str | None,
+        background: BackgroundTasks,
+    ) -> InvitationRecord:
+        """A new link (valid 7 days) replaces the earlier one, which stops working."""
+        mailer = self.need_mail()
+        # The person's cap first (a resend is a mail too), then the one-a-minute key: a made-up
+        # id adds a key only after the person has passed their own limit.
+        self._limit(("invite", context.user.id), *INVITES_PER_PERSON, table=self.invites)
+        self._limit(("resend-invitation", invitation_id), 1, RESEND_EVERY, table=self.invites)
+        token = new_token()
+        now = self.clock()
+        record = await self._rules(
+            lambda: self.store.resend_invitation(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                invitation_id=invitation_id,
+                token_hash=hash_token(token),
+                now=now,
+                expires_at=now + INVITE_LINK,
+                source_ip=source_ip,
+            )
+        )
+        self._queue_invitation(background, mailer, record, token, context.org_name)
+        return record
+
+    async def revoke_invitation(
+        self, context: SessionContext, invitation_id: int, source_ip: str | None
+    ) -> None:
+        await self._rules(
+            lambda: self.store.revoke_invitation(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                invitation_id=invitation_id,
+                now=self.clock(),
+                source_ip=source_ip,
+            )
+        )
+
+    async def preview_invitation(self, token: str, source_ip: str | None) -> InvitationPreview:
+        """What the invitation page shows. Unknown, expired, revoked and used links get one
+        reply."""
+        self._limit_source("preview", source_ip, ACCEPT_PER_SOURCE)
+        preview = await run_in_threadpool(
+            lambda: self.store.invitation_preview(token_hash=hash_token(token), now=self.clock())
+        )
+        if preview is None:
+            raise HTTPException(400, BAD_INVITATION)
+        return preview
+
+    async def accept_invitation(
+        self, token: str, name: str, password: str, source_ip: str | None
+    ) -> tuple[str, SessionContext]:
+        """Join the workspace: create the account with the invited role (the invitation counts
+        as verifying the address) and sign the person in. Returns the session cookie and who it
+        belongs to. A link that is not usable costs a lookup, not an argon2 hash."""
+        self._limit_source("accept", source_ip, ACCEPT_PER_SOURCE)
+        token_hash = hash_token(token)
+        usable = await run_in_threadpool(
+            lambda: self.store.invitation_preview(token_hash=token_hash, now=self.clock())
+        )
+        if usable is None:
+            raise HTTPException(400, BAD_INVITATION)
+        with self._hashing():
+            password_hash = await run_in_threadpool(self.passwords.hash, password)
+        cookie = new_token()
+        now = self.clock()
+        user = await run_in_threadpool(
+            lambda: self.store.accept_invitation(
+                token_hash=token_hash,
+                name=name,
+                password_hash=password_hash,
+                session_token_hash=hash_token(cookie),
+                now=now,
+                session_expires_at=now + ABSOLUTE_LIMIT,
+                source_ip=source_ip,
+            )
+        )
+        if user is None:  # used or revoked between the lookup and now
+            raise HTTPException(400, BAD_INVITATION)
+        context = await self.session(cookie)
+        assert context is not None  # the session was just opened
+        return cookie, context
+
+    async def change_role(
+        self, context: SessionContext, user_id: int, role: Role, source_ip: str | None
+    ) -> MemberRecord:
+        """Takes effect on the person's next request: sessions are looked up every time."""
+        return await self._rules(
+            lambda: self.store.change_role(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                user_id=user_id,
+                role=role,
+                now=self.clock(),
+                source_ip=source_ip,
+            )
+        )
+
+    async def remove_member(
+        self, context: SessionContext, user_id: int, source_ip: str | None
+    ) -> None:
+        await self._rules(
+            lambda: self.store.remove_member(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                user_id=user_id,
+                now=self.clock(),
+                source_ip=source_ip,
+            )
+        )
+
+    async def transfer_ownership(
+        self, context: SessionContext, user_id: int, password: str, source_ip: str | None
+    ) -> None:
+        """The Owner's own password first (a wrong one is a failed sign-in), then the swap. The
+        route needs the Owner role and the store checks it again inside the transaction."""
+        await self._confirm_password(context, password, source_ip)
+        await self._rules(
+            lambda: self.store.transfer_ownership(
+                org_id=context.org_id,
+                actor_user_id=context.user.id,
+                user_id=user_id,
                 now=self.clock(),
                 source_ip=source_ip,
             )

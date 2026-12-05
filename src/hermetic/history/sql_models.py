@@ -207,6 +207,9 @@ class MembershipRow(Base):
     org_id: Mapped[int] = mapped_column(BigId, ForeignKey("orgs.id"))
     role: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    # Added by migration 0006: when the person last used a session (written with its last-seen
+    # time, so at most once a minute); null until they have.
+    last_active_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
 
 class EmailTokenRow(Base):
@@ -251,6 +254,37 @@ class AuditRow(Base):
     actor_user_id: Mapped[int | None] = mapped_column(BigId)
     action: Mapped[str] = mapped_column(String(64))
     target: Mapped[str | None] = mapped_column(String(255))
-    detail: Mapped[object] = mapped_column(Json)  # never a secret, a password or an email
+    detail: Mapped[object] = mapped_column(Json)  # no secret or password; an email only on invite.*
     source_ip: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+
+
+class InvitationRow(Base):
+    """An invitation to a workspace (migration 0006). One open row per (workspace, address); a
+    resend replaces `token_hash`, so the earlier link stops working."""
+
+    __tablename__ = "invitations"
+    __table_args__ = (
+        Index("ix_invitations_org", "org_id"),
+        Index(
+            "uq_invitations_open",
+            "org_id",
+            "email",
+            unique=True,
+            sqlite_where=text("accepted_at IS NULL AND revoked_at IS NULL"),
+            postgresql_where=text("accepted_at IS NULL AND revoked_at IS NULL"),
+        ),
+        # Never the Owner: that role is granted only by a transfer.
+        CheckConstraint("role IN ('admin', 'developer', 'viewer')", name="ck_invitation_role"),
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    org_id: Mapped[int] = mapped_column(BigId, ForeignKey("orgs.id"))
+    email: Mapped[str] = mapped_column(String(254))  # lower case
+    role: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256 hex; never the token
+    invited_by: Mapped[int] = mapped_column(BigId, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    accepted_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(UtcDateTime())

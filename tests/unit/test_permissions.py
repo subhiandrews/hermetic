@@ -303,3 +303,88 @@ def test_the_openapi_document_is_built_once_and_served_again(env: Env) -> None:
     first = env.app.openapi()
     assert env.app.openapi() is first
     assert env.client.get("/api/openapi.json").json()["info"]["title"].startswith("Hermetic")
+
+
+# --- the matrix for the members and invitations routes: every role against every route ---
+
+# (method, path, body, the least role that is not refused for its role).
+MEMBER_ROUTES: list[tuple[str, str, Any, Role | None]] = [
+    ("GET", "/api/members", None, Role.admin),
+    ("PATCH", "/api/members/999999", {"role": "viewer"}, Role.admin),
+    ("DELETE", "/api/members/999999", None, Role.admin),
+    (
+        "POST",
+        "/api/members/transfer-ownership",
+        {"user_id": 999999, "password": PASSWORD},
+        Role.owner,
+    ),
+    ("POST", "/api/invitations", {"emails": ["nobody@example.test"]}, Role.admin),
+    ("POST", "/api/invitations/999999/resend", None, Role.admin),
+    ("DELETE", "/api/invitations/999999", None, Role.admin),
+    ("POST", "/api/invitations/preview", {"token": "nope"}, None),  # public
+    (
+        "POST",
+        "/api/invitations/accept",
+        {"token": "nope", "name": "N", "password": PASSWORD},
+        None,
+    ),
+]
+
+
+def test_the_matrix_lists_every_members_and_invitations_route(env: Env) -> None:
+    declared = {
+        (method, route.path)
+        for route in env.app.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith(("/api/members", "/api/invitations"))
+        for method in route.methods or ()
+        if method not in {"HEAD", "OPTIONS"}
+    }
+    listed = {
+        (method, path.replace("999999", "{user_id}" if "members" in path else "{invitation_id}"))
+        for method, path, _, _ in MEMBER_ROUTES
+    }
+    assert declared == listed
+
+
+@pytest.mark.parametrize("person", list(Role))
+@pytest.mark.parametrize("route", MEMBER_ROUTES, ids=lambda r: f"{r[0]} {r[1]}")
+def test_each_role_gets_403_below_the_least_role_of_a_members_route_and_never_above(
+    env: Env, person: Role, route: tuple[str, str, Any, Role | None]
+) -> None:
+    method, path, body, least = route
+    email = f"{person.value}@example.test"
+    if person is Role.owner:
+        email = "owner@example.test"
+    else:
+        env.add_member(email, person.value)
+    client = client_for(env, email)
+    headers = {"x-csrf-token": client.cookies.get("hermetic_csrf") or ""}
+    reply = client.request(method, path, json=body, headers=headers)
+    if least is not None and not person.at_least(least):
+        assert reply.status_code == 403, reply.text
+        assert least.value in reply.json()["detail"]
+    else:  # past the permission check: whatever the route says, it is not a role refusal
+        assert reply.status_code != 401, reply.text
+        assert "role or higher" not in reply.text
+
+
+@pytest.mark.parametrize("route", MEMBER_ROUTES, ids=lambda r: f"{r[0]} {r[1]}")
+def test_a_stranger_gets_401_from_every_members_route_that_is_not_public(
+    env: Env, route: tuple[str, str, Any, Role | None]
+) -> None:
+    method, path, body, least = route
+    stranger = TestClient(env.app, base_url="http://localhost")
+    stranger.get("/api/auth/status")
+    headers = {"x-csrf-token": stranger.cookies.get("hermetic_csrf") or ""}
+    reply = stranger.request(method, path, json=body, headers=headers)
+    assert reply.status_code == (401 if least else 400), reply.text
+
+
+def test_the_documented_access_of_the_members_routes(env: Env) -> None:
+    spec = env.app.openapi()["paths"]
+    assert spec["/api/members"]["get"]["x-access"] == "admin"
+    assert spec["/api/members/transfer-ownership"]["post"]["x-access"] == "owner"
+    assert spec["/api/invitations/accept"]["post"]["x-access"] == "public"
+    assert spec["/api/invitations/preview"]["post"]["x-access"] == "public"
+    assert spec["/api/invitations/{invitation_id}"]["delete"]["x-access"] == "admin"
