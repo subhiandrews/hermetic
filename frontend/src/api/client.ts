@@ -105,7 +105,13 @@ const SIGN_IN_PATH = "/api/auth/sign-in";
 export function csrfToken(): string | null {
   for (const part of document.cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
-    if (name === CSRF_COOKIE && value.length > 0) return decodeURIComponent(value.join("="));
+    if (name === CSRF_COOKIE && value.length > 0) {
+      try {
+        return decodeURIComponent(value.join("="));
+      } catch {
+        return null; // a malformed value (not one the server set): send no token rather than throw
+      }
+    }
   }
   return null;
 }

@@ -19,6 +19,7 @@ function initials(name: string): string {
 function AccountMenu() {
   const { me, signOut } = useSession();
   const [open, setOpen] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
 
@@ -75,13 +76,19 @@ function AccountMenu() {
             type="button"
             className="btn"
             onClick={() => {
-              // This page stops acting as the person whatever the server answers; the session guard
-              // then sends it to sign-in.
-              signOut().catch(() => undefined);
+              // On success the session guard sends this page to sign-in; on failure the person is still
+              // signed in, and is told so.
+              setSignOutFailed(false);
+              signOut().catch(() => setSignOutFailed(true));
             }}
           >
             Sign out
           </button>
+          {signOutFailed ? (
+            <p role="alert" className="small">
+              Could not sign out. You are still signed in; try again.
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -98,15 +98,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    try {
-      await auth.signOut();
-    } finally {
-      // Whatever the server said, this page no longer acts as the person.
-      setEnded(false);
-      queryClient.setQueryData<AuthStatus>(STATUS_KEY, (old) => (old ? { ...old, signed_in: false } : old));
-      queryClient.removeQueries({ queryKey: SESSION_KEY });
-      forgetData();
-    }
+    // Only when the server confirmed does this page stop acting as the person: a failed request leaves
+    // the cookie valid, so the next status read would sign them straight back in.
+    await auth.signOut();
+    setEnded(false);
+    queryClient.setQueryData<AuthStatus>(STATUS_KEY, (old) => (old ? { ...old, signed_in: false } : old));
+    queryClient.removeQueries({ queryKey: SESSION_KEY });
+    forgetData();
   }, [queryClient, forgetData]);
 
   const refresh = useCallback(() => {

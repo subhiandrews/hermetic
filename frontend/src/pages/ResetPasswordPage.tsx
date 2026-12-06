@@ -107,13 +107,16 @@ function Choose({ token, onExpired }: { token: string; onExpired: () => void }) 
       const state: SignInState = { notice: "reset" };
       navigate("/sign-in", { replace: true, state });
     } catch (failure) {
-      setPassword("");
-      if (failure instanceof ApiError && failure.code === "bad_link") return onExpired();
+      if (failure instanceof ApiError && failure.code === "bad_link") {
+        setPassword("");
+        return onExpired();
+      }
       const fromServer = serverFieldErrors(failure).password;
       if (fromServer) {
+        setPassword("");
         setError(fromServer);
         setAttempt((count) => count + 1);
-      } else setProblem(failureText(failure));
+      } else setProblem(failureText(failure)); // throttled or unreachable: keep what they typed
     } finally {
       setBusy(false);
     }

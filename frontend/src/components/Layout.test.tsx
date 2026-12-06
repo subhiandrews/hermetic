@@ -79,23 +79,20 @@ describe("the header, by role", () => {
     expect(out).toMatchObject({ method: "POST", headers: { "x-csrf-token": "tok" } });
   });
 
-  it("signs out on this page even when the server cannot be reached", async () => {
+  it("stays signed in and says so when the server cannot end the session", async () => {
     setCsrfCookie("tok");
-    let open = true;
     stubApi({
       ...authRoutes("owner"),
-      "/api/auth/status$": () => ({ accounts: true, setup: false, registration_open: false, email: true, signed_in: open }),
       ...services,
-      "/api/auth/sign-out$": () => {
-        open = false;
-        return refused(500, "internal server error");
-      },
+      "/api/auth/sign-out$": () => refused(500, "internal server error"),
     });
     renderApp("/");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /Account menu/ }));
     await user.click(screen.getByRole("button", { name: "Sign out" }));
-    expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not sign out. You are still signed in");
+    expect(screen.queryByRole("heading", { name: "Welcome back" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Account menu/ })).toBeInTheDocument();
   });
 });
 

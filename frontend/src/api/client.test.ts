@@ -75,6 +75,11 @@ describe("requests", () => {
     expect(calls.sent[0]?.body).toEqual({ email: "a@b.example", password: "s3cret-passphrase" });
   });
 
+  it("send no CSRF token, and do not throw, when the cookie holds a malformed value", async () => {
+    setCsrfCookie("%E0%A4%A"); // not valid percent-encoding: the server never writes this
+    expect(csrfToken()).toBeNull();
+  });
+
   it("never put a password or a token in a URL", async () => {
     setCsrfCookie("tok");
     const calls = stubApi({ "/api/auth": () => ({}) });

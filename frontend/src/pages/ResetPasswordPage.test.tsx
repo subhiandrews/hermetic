@@ -137,4 +137,14 @@ describe("Reset password: choosing a new one from the link", () => {
     await user.click(screen.getByRole("button", { name: "Change password" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Try again in 10 seconds");
   });
+
+  it("keeps what was typed when the failure is not about the password itself", async () => {
+    stubReset(undefined, () => refused(429, "too many attempts", { "Retry-After": "10" }));
+    renderApp(LINK);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), NEW_PASSWORD);
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("New password")).toHaveValue(NEW_PASSWORD);
+  });
 });
