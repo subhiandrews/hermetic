@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -98,13 +99,34 @@ def test_an_odd_curl_never_raises(command: str) -> None:
     assert mask_record(record).results[0].curl is not None
 
 
+def best_of_three(make: Callable[[int], str], size: int) -> float:
+    record = make_record("r", results=[make_result("failed", message=make(size))])
+    best = float("inf")
+    for _ in range(3):
+        started = time.perf_counter()
+        mask_record(record)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def assert_scales_linearly(make: Callable[[int], str], size: int) -> None:
+    """The text of `size` units and of four times as many, each timed three times (the best
+    is the run the machine disturbed least). A linear path takes about 4 times as long, a
+    quadratic one 16: a ratio under 12 tells them apart whatever the speed of the machine or
+    how loaded it is, which a wall-clock bound cannot (a fixed ceiling loose enough for a slow
+    runner lets a 20-fold slowdown through). The one absolute ceiling is only for a path that
+    does not finish."""
+    small = best_of_three(make, size)
+    large = best_of_three(make, 4 * size)
+    assert large / small < 12, f"{small:.3f}s for {size}, {large:.3f}s for {4 * size}"
+    assert large < 20.0
+
+
 def test_a_scheme_like_text_of_any_length_is_masked_in_linear_time() -> None:
-    text = "a." * 500_000  # 1 MB that a scheme part of any length would backtrack over
-    record = make_record("r", results=[make_result("failed", message=text)])
-    started = time.perf_counter()
-    masked = mask_record(record)
-    assert time.perf_counter() - started < 20.0
-    assert masked.results[0].message == text
+    # A scheme part of any length would backtrack over it (`a.a.a.`).
+    assert_scales_linearly(lambda n: "a." * n, 250_000)  # 500 KB, then 2 MB
+    record = make_record("r", results=[make_result("failed", message="a." * 1000)])
+    assert mask_record(record).results[0].message == "a." * 1000
 
 
 def test_a_user_info_after_a_long_scheme_is_still_masked() -> None:
@@ -161,13 +183,22 @@ def test_a_password_in_a_link_nested_in_a_stored_url_is_masked_and_what_follows_
     assert mask_record(masked) == masked  # idempotent
 
 
-def test_user_info_like_text_without_an_at_sign_is_masked_in_linear_time() -> None:
-    for text in ("http://" + ":" * 300_000, "http://" + "a:" * 150_000, "http://a:b" * 40_000):
-        record = make_record("r", results=[make_result("failed", message=text)])
-        started = time.perf_counter()
-        masked = mask_record(record)
-        assert time.perf_counter() - started < 20.0
-        assert masked.results[0].message == text
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda n: "http://" + ":" * n,
+        lambda n: "http://" + "a:" * (n // 2),
+        lambda n: "http://a:b" * (n // 8),
+    ],
+    ids=["colons", "pairs", "repeats"],
+)
+def test_user_info_like_text_without_an_at_sign_is_masked_in_linear_time(
+    make: Callable[[int], str],
+) -> None:
+    assert_scales_linearly(make, 600_000)
+    text = make(1000)
+    record = make_record("r", results=[make_result("failed", message=text)])
+    assert mask_record(record).results[0].message == text
 
 
 def credential_exchanges(count: int, prefix: str = "cred") -> list[Exchange]:
