@@ -100,7 +100,8 @@ export function axisPercent(axis: { covered: number; total: number }): string | 
   if (axis.total <= 0) return null;
   // Halves round to even like the server's `percent()`. The two can still differ on a share that
   // is not exact in binary, so the page is the run's own figure and the history headline the server's.
-  const scaled = (1000 * axis.covered) / axis.total;
+  // A stored axis can be out of range (the server only refuses one it receives): clamp to 0..100.
+  const scaled = Math.min(1000, Math.max(0, (1000 * axis.covered) / axis.total));
   const floor = Math.floor(scaled);
   const rounded = scaled - floor === 0.5 ? floor + (floor % 2) : Math.round(scaled);
   const value = rounded / 10;

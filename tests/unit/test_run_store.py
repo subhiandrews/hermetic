@@ -127,6 +127,28 @@ def test_spec_coverage_and_its_headline_survive_every_store(store: RunStore) -> 
     assert (by_id["without"].operations_percent, by_id["without"].responses_percent) == (None, None)
 
 
+def test_a_run_stored_with_an_out_of_range_axis_still_reads_with_a_clamped_share(
+    store: RunStore,
+) -> None:
+    covered = {
+        "operations": {"covered": 5, "total": 2},
+        "responses": {"covered": -1, "total": 4},
+        "parameters": {"covered": 0, "total": 0},
+        "body_fields": {"covered": 0, "total": 0},
+        "security": {"covered": 0, "total": 0},
+    }
+    record = make_record("odd", spec_coverage=covered)
+    if isinstance(store, HttpRunStore):  # the server refuses it on the way in
+        with pytest.raises(RunStoreError, match="HTTP 422"):
+            store.save(record)
+        return
+    store.save(record)
+    assert store.get("default", "odd") == record
+    (summary,) = store.list()
+    assert (summary.operations_percent, summary.responses_percent) == (100.0, 0.0)
+    assert store.coverage("default", "odd").spec == record.spec_coverage
+
+
 def test_coverage_of_a_run_is_its_spec_coverage_in_every_store(store: RunStore) -> None:
     covered = {
         "operations": {"covered": 1, "total": 4, "uncovered": ["GET /a"], "uncovered_omitted": 2},
