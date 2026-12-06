@@ -10,14 +10,13 @@ import { authRoutes, refused, run, service, stubApi } from "../test/helpers";
 import { RequireRole, RequireSession } from "./guards";
 import { SessionProvider } from "./session";
 
-// Two pages the next phase will add, to prove the mechanism now: one for admins, one for the Owner.
+// Members (admin) is in the real nav now; a page only the Owner may use is added here, to prove the mechanism.
 vi.mock("../lib/nav", async (original) => {
   const real = await original<typeof import("../lib/nav")>();
   return {
     ...real,
     NAV_ITEMS: [
       ...real.NAV_ITEMS,
-      { to: "/members", label: "Members", least: "admin" },
       { to: "/billing", label: "Billing", least: "owner" },
     ],
   };

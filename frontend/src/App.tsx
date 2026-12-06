@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Routes } from "react-router-dom";
 import { ApiError } from "./api/client";
-import { RequireSession } from "./auth/guards";
+import { RequireRole, RequireSession } from "./auth/guards";
 import { SessionProvider } from "./auth/session";
 import { Layout } from "./components/Layout";
+import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
 import { HistoryPage } from "./pages/HistoryPage";
+import { MembersPage } from "./pages/MembersPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { RunPage } from "./pages/RunPage";
@@ -44,6 +46,7 @@ export function App({ client }: { client: QueryClient }) {
           <Route path="verify-email" element={<VerifyEmailPage />} />
           <Route path="sign-in" element={<SignInPage />} />
           <Route path="reset-password" element={<ResetPasswordPage />} />
+          <Route path="accept-invitation" element={<AcceptInvitationPage />} />
           {/* The dashboard: for whoever may read it (signed in, or the install is open). A page that
               needs a role goes inside <Route element={<RequireRole least="admin" />}>, and its link
               goes in NAV_ITEMS (src/lib/nav.ts). */}
@@ -53,6 +56,9 @@ export function App({ client }: { client: QueryClient }) {
               <Route path="services/:service" element={<HistoryPage />} />
               <Route path="services/:service/runs/:runId" element={<RunPage />} />
               <Route path="services/:service/runs/:runId/test" element={<TestPage />} />
+              <Route element={<RequireRole least="admin" />}>
+                <Route path="members" element={<MembersPage />} />
+              </Route>
             </Route>
             {/* Outside the session guard: an address that is no page reveals nothing. */}
             <Route path="*" element={<NotFound />} />

@@ -47,7 +47,7 @@ export interface Session {
   /** Record a session that sign-in just opened. */
   started: (me: Me) => void;
   signOut: () => Promise<void>;
-  /** Ask the server again whether it is in setup mode and who is signed in. */
+  /** Ask the server again whether it is in setup mode and who is signed in, and with which role. */
   refresh: () => void;
 }
 
@@ -111,6 +111,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: STATUS_KEY });
+    void queryClient.invalidateQueries({ queryKey: SESSION_KEY }); // the role may have changed
   }, [queryClient]);
 
   const retry = useCallback(() => {

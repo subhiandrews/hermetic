@@ -25,3 +25,16 @@ export function rank(role: Role): number {
 export function atLeast(role: Role, least: Role): boolean {
   return rank(role) >= rank(least);
 }
+
+/** What each role can do, in one line, for the places that offer a choice. */
+export const ROLE_ABILITY: Record<Role, string> = {
+  viewer: "Can see the dashboard. Nothing else.",
+  developer: "Everything a viewer can do, plus record runs.",
+  admin: "Everything a developer can do, plus invite people and change roles.",
+  owner: "Everything an admin can do, plus transfer ownership.",
+};
+
+/** The roles an invitation or a role change may carry, highest first. Owner is never among them:
+ * only a transfer of ownership grants it, whoever asks. (An Admin and the Owner are offered the
+ * same three: the server checks the rest.) */
+export const GRANTABLE_ROLES = ["admin", "developer", "viewer"] as const satisfies readonly Role[];

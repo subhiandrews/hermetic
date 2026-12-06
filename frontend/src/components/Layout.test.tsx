@@ -12,8 +12,9 @@ describe("the header, by role", () => {
     renderApp("/");
     await screen.findByRole("link", { name: "petclinic" });
     const nav = screen.getByRole("navigation", { name: "Main" });
-    // Members and Audit log are not built yet: no role sees them.
-    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["Services"]);
+    // Members is for an Admin and the Owner; the Audit log is not built yet.
+    const members = role === "admin" || role === "owner";
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(members ? ["Services", "Members"] : ["Services"]);
     expect(within(nav).getByRole("link", { name: "Services" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Hermetic home" })).toHaveTextContent("hermetic");
     const who = screen.getByRole("button", { name: "Account menu for Dana Reyes" });
