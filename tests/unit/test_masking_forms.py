@@ -99,32 +99,31 @@ def test_an_odd_curl_never_raises(command: str) -> None:
     assert mask_record(record).results[0].curl is not None
 
 
-def best_of_three(make: Callable[[int], str], size: int) -> float:
+def best_of_five(make: Callable[[int], str], size: int) -> float:
+    """CPU time (not the clock, which a busy runner stretches) of the fastest of five runs."""
     record = make_record("r", results=[make_result("failed", message=make(size))])
     best = float("inf")
-    for _ in range(3):
-        started = time.perf_counter()
+    for _ in range(5):
+        started = time.process_time()
         mask_record(record)
-        best = min(best, time.perf_counter() - started)
+        best = min(best, time.process_time() - started)
     return best
 
 
 def assert_scales_linearly(make: Callable[[int], str], size: int) -> None:
-    """The text of `size` units and of four times as many, each timed three times (the best
-    is the run the machine disturbed least). A linear path takes about 4 times as long, a
-    quadratic one 16: a ratio under 12 tells them apart whatever the speed of the machine or
-    how loaded it is, which a wall-clock bound cannot (a fixed ceiling loose enough for a slow
-    runner lets a 20-fold slowdown through). The one absolute ceiling is only for a path that
-    does not finish."""
-    small = best_of_three(make, size)
-    large = best_of_three(make, 4 * size)
-    assert large / small < 12, f"{small:.3f}s for {size}, {large:.3f}s for {4 * size}"
-    assert large < 20.0
+    """The text of `size` units and of four times as many. A linear path takes about 4 times as
+    long and a quadratic one about 16: the limit of 12 leaves a linear path a threefold margin
+    for noise and fails a quadratic one, whatever the speed of the machine, which a wall-clock
+    ceiling cannot (one loose enough for a slow runner lets a 20-fold slowdown through). The
+    sizes are small enough that a quadratic path fails in seconds instead of hanging."""
+    small = best_of_five(make, size)
+    large = best_of_five(make, 4 * size)
+    assert large / max(small, 1e-6) < 12, f"{small:.3f}s for {size}, {large:.3f}s for {4 * size}"
 
 
 def test_a_scheme_like_text_of_any_length_is_masked_in_linear_time() -> None:
     # A scheme part of any length would backtrack over it (`a.a.a.`).
-    assert_scales_linearly(lambda n: "a." * n, 250_000)  # 500 KB, then 2 MB
+    assert_scales_linearly(lambda n: "a." * n, 40_000)  # 80 KB, then 320 KB
     record = make_record("r", results=[make_result("failed", message="a." * 1000)])
     assert mask_record(record).results[0].message == "a." * 1000
 
@@ -279,7 +278,7 @@ def test_a_url_a_cli_masked_is_returned_equal_but_for_the_placeholder_in_its_que
 def test_user_info_like_text_without_an_at_sign_is_masked_in_linear_time(
     make: Callable[[int], str],
 ) -> None:
-    assert_scales_linearly(make, 600_000)
+    assert_scales_linearly(make, 100_000)
     text = make(1000)
     record = make_record("r", results=[make_result("failed", message=text)])
     assert mask_record(record).results[0].message == text
