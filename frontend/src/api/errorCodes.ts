@@ -3,36 +3,35 @@ import type { components } from "./schema.gen";
 /** The server's `code` on every error answer: a closed set, from the OpenAPI document. */
 export type ApiErrorCode = components["schemas"]["ErrorCode"];
 
-/** How the dashboard treats each code the server can send. `handled`: some page or text table says
- * something specific for it. `generic`: nothing special, the page's general failure text applies.
- * Written as a record over the schema's enum, so a code added to the server fails the type check
- * here until it is listed (and `errorCodes.test.ts` compares the list with the OpenAPI document). */
-export const ERROR_CODES: Record<ApiErrorCode, "handled" | "generic"> = {
-  unauthenticated: "generic", // the session layer reacts to the 401 status itself
-  forbidden: "handled",
-  not_found: "handled",
-  conflict: "handled",
-  too_large: "generic",
-  validation: "handled",
-  throttled: "handled",
-  unavailable: "generic",
-  error: "generic",
-  wrong_credentials: "handled",
-  csrf: "handled",
-  unverified: "handled",
-  removed: "handled",
-  setup_code: "handled",
-  registration_closed: "handled",
-  ingest_off: "generic", // only the run upload meets it, never the dashboard
-  no_accounts: "handled",
-  bad_link: "handled",
-  busy: "handled",
-  no_mail: "handled",
-  wrong_password: "handled",
-  owner_protected: "handled",
-  not_an_admin: "handled",
-  already_member: "handled",
-  limit: "handled",
+/** The codes the dashboard knows, as a record over the schema's enum: a code added to the server
+ * fails the type check here until it is listed, and `errorCodes.test.ts` compares the list with the
+ * OpenAPI document. A code with nothing specific to say falls to the page's general failure text. */
+export const ERROR_CODES: Record<ApiErrorCode, true> = {
+  unauthenticated: true, // the session layer reacts to the 401 status itself
+  forbidden: true,
+  not_found: true,
+  conflict: true,
+  too_large: true,
+  validation: true,
+  throttled: true,
+  unavailable: true,
+  error: true,
+  wrong_credentials: true,
+  csrf: true,
+  unverified: true,
+  removed: true,
+  setup_code: true,
+  registration_closed: true,
+  ingest_off: true, // only the run upload meets it, never the dashboard
+  no_accounts: true,
+  bad_link: true,
+  busy: true,
+  no_mail: true,
+  wrong_password: true,
+  owner_protected: true,
+  not_an_admin: true,
+  already_member: true,
+  limit: true,
 };
 
 /** The generic code of a status, for an answer that carries no (known) code: an older server or a

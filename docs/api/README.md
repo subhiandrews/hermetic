@@ -2,7 +2,7 @@
 
 The HTTP API behind the dashboard, served by `hermetic serve`. The machine-readable spec is [openapi.json](openapi.json) (OpenAPI 3.1), generated from the app by `scripts/export-openapi.py`; a unit test fails when it is stale. A running server also serves it at `/api/openapi.json`. Interactive docs are off because they load script from a CDN, which the server's policy forbids; open the file in any OpenAPI viewer. Product context: [prd-dashboard.md](../prd-dashboard.md).
 
-Reading needs no credential. Ingest needs `Authorization: Bearer <token>`, the value of `HERMETIC_API_TOKEN` the server was started with; without one the endpoint answers 403. Errors are `{"detail": "..."}`. A `Host` header the server does not allow gets 421, and a `POST` body over 10 MiB gets 413.
+Reading needs no credential. Ingest needs `Authorization: Bearer <token>`, the value of `HERMETIC_API_TOKEN` the server was started with; without one the endpoint answers 403. Errors are `{"detail": "...", "code": "..."}`: `detail` is for a person and may be reworded, so match on `code` (a closed set, `ErrorCode` in the spec). A `Host` header the server does not allow gets a plain-text 421 with no code. A `POST` body over 10 MiB gets 413.
 
 | Method | Path | Purpose | Auth |
 |---|---|---|---|

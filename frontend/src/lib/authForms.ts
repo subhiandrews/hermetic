@@ -68,7 +68,7 @@ export function failureText(error: unknown): string {
     case "busy":
       return "The server is busy. Try again in a moment.";
     case "no_mail":
-      return "This server cannot send email, so it cannot send links. Whoever runs it sets that up with the SMTP options.";
+      return "This server cannot send email, so it cannot send links. Whoever runs it sets that up: the server needs --smtp-host, --smtp-from and --public-url.";
     case "no_accounts":
       return "This server does not keep accounts.";
     default:

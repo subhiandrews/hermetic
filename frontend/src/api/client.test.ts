@@ -54,6 +54,9 @@ describe("ApiError", () => {
     expect(new ApiError(403, "the current password is wrong").code).toBe("forbidden");
     expect(new ApiError(409, "marco@acme.example is already a member").code).toBe("conflict");
     expect(new ApiError(503, "the server is busy checking passwords").code).toBe("unavailable");
+    // A known code wins over the status, whatever the wording beside it says.
+    expect(new ApiError(403, "words about a password", null, "owner_protected").code).toBe("owner_protected");
+    expect(new ApiError(409, "x", null, "already_member").code).toBe("already_member");
     // A code that is not a known one is no better than none.
     expect(new ApiError(403, "x", null, "brand_new_code").code).toBe("forbidden");
     expect(new ApiError(403, "x", null, 7).code).toBe("forbidden");

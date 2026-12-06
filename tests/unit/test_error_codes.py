@@ -89,7 +89,8 @@ def test_a_refusal_names_its_code_and_keeps_its_headers() -> None:
 
 def test_codes_are_snake_case_and_unique() -> None:
     values = [code.value for code in ErrorCode]
-    assert len(values) == len(set(values))
+    # A repeated value would be an alias: in `__members__`, but not when iterating.
+    assert len(ErrorCode.__members__) == len(values)
     assert all(v == v.lower() and " " not in v and "-" not in v for v in values)
 
 
@@ -194,10 +195,7 @@ def test_the_owner_rules_are_named_by_the_rule_that_refused(env: Env, owner: Per
     assert code_of(admin.call("DELETE", "/api/invitations/99999")) == "not_found"
 
 
-def test_the_token_limit_is_named(env: Env, owner: Person, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hermetic.history import accounts
-
-    assert MAX_TOKENS == accounts.MAX_TOKENS
+def test_the_token_limit_is_named(env: Env, owner: Person) -> None:
     for i in range(MAX_TOKENS):
         env.store.create_token(
             org_id=1,
