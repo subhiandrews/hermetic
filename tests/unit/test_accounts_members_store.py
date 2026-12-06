@@ -126,6 +126,18 @@ def test_the_membership_check_follows_removal(env: Env) -> None:
     assert env.store.user_by_email("m@example.test") is not None  # the person stays
 
 
+def test_nobody_removes_themselves(env: Env) -> None:
+    admin = env.add_member("a@example.test", "admin")
+    with pytest.raises(MemberRuleError) as refused:
+        env.store.remove_member(actor_user_id=admin, user_id=admin, **common(env))
+    assert refused.value.rule == "forbidden"
+    assert env.store.is_member(admin)
+    _, owner = ids(env)
+    with pytest.raises(MemberRuleError) as refused:
+        env.store.remove_member(actor_user_id=owner, user_id=owner, **common(env))
+    assert refused.value.rule == "owner_protected"  # the Owner is told to transfer ownership
+
+
 def test_the_second_org_does_not_see_the_first_ones_people(env: Env) -> None:
     """Memberships and invitations are always read for one org id (NOT NULL columns): another
     org id lists nothing. (One workspace per install today; multi-tenancy builds on this.)"""
