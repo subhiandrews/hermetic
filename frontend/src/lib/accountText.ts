@@ -10,7 +10,7 @@ export const MAX_TOKENS = 50;
 export function accountFailureText(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
-      case "conflict":
+      case "limit":
         return `You already hold ${MAX_TOKENS} open tokens, the most one person may. Revoke one you no longer use, then try again.`;
       case "forbidden":
       case "removed":

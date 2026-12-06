@@ -50,7 +50,7 @@ describe("Reset password: asking for a link", () => {
 
   it.each([
     ["throttled", () => refused(429, "too many attempts: wait before trying again", { "Retry-After": "75" }), /Try again in 2 minutes/],
-    ["mail not set up", () => refused(503, "this server cannot send email: use --smtp-host"), /use --smtp-host/],
+    ["mail not set up", () => refused(503, "this server cannot send email: use --smtp-host", "no_mail"), /This server cannot send email/],
   ])("explains a refusal: %s", async (_name, answer, words) => {
     stubReset(answer);
     renderApp("/reset-password");
@@ -110,7 +110,7 @@ describe("Reset password: choosing a new one from the link", () => {
   });
 
   it("says an expired or used link no longer works, and asks for a new one", async () => {
-    stubReset(undefined, () => refused(400, "this link is not valid, has expired or was already used: ask for a new one"));
+    stubReset(undefined, () => refused(400, "this link is not valid, has expired or was already used: ask for a new one", "bad_link"));
     renderApp(LINK);
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("New password"), NEW_PASSWORD);

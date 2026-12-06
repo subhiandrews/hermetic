@@ -34,6 +34,7 @@ from hermetic.history.accounts import Role, SessionContext
 from hermetic.web.auth.network import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
 from hermetic.web.auth.service import Accounts
 from hermetic.web.auth.tokens import same
+from hermetic.web.errors import ErrorCode, Refusal
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 NO_ACCOUNTS = "accounts are not configured on this server: they need a database history"
@@ -63,7 +64,7 @@ class Permission:
         if accounts is None:  # no accounts on this server: reads as before, account routes absent
             if self.kind in (Kind.public, Kind.read, Kind.api_token):
                 return None
-            raise HTTPException(404, NO_ACCOUNTS)
+            raise Refusal(404, NO_ACCOUNTS, ErrorCode.no_accounts)
         if request.method not in SAFE_METHODS and self.kind is not Kind.api_token:
             _check_csrf(request)
         if self.kind in (Kind.public, Kind.api_token):
@@ -82,7 +83,7 @@ def _check_csrf(request: Request) -> None:
     cookie = request.cookies.get(CSRF_COOKIE)
     header = request.headers.get(CSRF_HEADER)
     if not cookie or not header or not same(cookie, header):
-        raise HTTPException(403, CSRF_REFUSED)
+        raise Refusal(403, CSRF_REFUSED, ErrorCode.csrf)
 
 
 PUBLIC = Permission(Kind.public)

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks
 from starlette.concurrency import run_in_threadpool
 
 from hermetic.history.accounts import (
@@ -44,6 +44,7 @@ from hermetic.web.auth.tokens import (
     new_token,
     same,
 )
+from hermetic.web.errors import RULE_CODES, ErrorCode, Refusal
 
 _logger = logging.getLogger("hermetic.web")
 
@@ -98,9 +99,9 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def _slow(wait: float) -> HTTPException:
+def _slow(wait: float) -> Refusal:
     seconds = max(1, int(wait + 0.999))
-    return HTTPException(429, SLOW_DOWN, headers={"Retry-After": str(seconds)})
+    return Refusal(429, SLOW_DOWN, ErrorCode.throttled, {"Retry-After": str(seconds)})
 
 
 class Accounts:
@@ -154,7 +155,7 @@ class Accounts:
         refused at once (503, `Retry-After`) instead of queueing without bound. Nothing awaits
         between the check and the increment, so on the one event loop it cannot be overrun."""
         if self._hashing_now >= self._hashing_slots:
-            raise HTTPException(503, BUSY, headers={"Retry-After": "1"})
+            raise Refusal(503, BUSY, ErrorCode.busy, {"Retry-After": "1"})
         self._hashing_now += 1
         try:
             yield
@@ -184,7 +185,7 @@ class Accounts:
     def need_mail(self) -> Mailer:
         """Every flow that issues a link is refused, the same for everyone, without a mailer."""
         if self.mailer is None or self.public_url is None:
-            raise HTTPException(503, MAIL_HELP)
+            raise Refusal(503, MAIL_HELP, ErrorCode.no_mail)
         return self.mailer
 
     def _queue(self, background: BackgroundTasks, to: str, kind: TokenKind, token: str) -> None:
@@ -253,9 +254,17 @@ class Accounts:
         self.need_mail()
         self._limit_source("register", source_ip, PER_SOURCE)  # also bounds guesses at the code
         if await self.has_workspace():
-            raise HTTPException(403, "registration is closed: people join by invitation")
+            raise Refusal(
+                403,
+                "registration is closed: people join by invitation",
+                ErrorCode.registration_closed,
+            )
         if not same(self.setup_code, setup_code):
-            raise HTTPException(403, "the setup code is wrong: it is printed in the server log")
+            raise Refusal(
+                403,
+                "the setup code is wrong: it is printed in the server log",
+                ErrorCode.setup_code,
+            )
         token = new_token()
         now = self.clock()
         with self._hashing():
@@ -272,7 +281,11 @@ class Accounts:
             )
         )
         if not started:  # another registration finished first
-            raise HTTPException(403, "registration is closed: people join by invitation")
+            raise Refusal(
+                403,
+                "registration is closed: people join by invitation",
+                ErrorCode.registration_closed,
+            )
         self._queue(background, email, "verification", token)
 
     async def verify_email(self, token: str, source_ip: str | None) -> None:
@@ -282,7 +295,7 @@ class Accounts:
             )
         )
         if user is None:
-            raise HTTPException(400, BAD_LINK)
+            raise Refusal(400, BAD_LINK, ErrorCode.bad_link)
         self._workspace = True
 
     async def resend_verification(
@@ -335,7 +348,7 @@ class Accounts:
         if not await run_in_threadpool(
             lambda: self.store.reset_token_valid(token_hash=token_hash, now=self.clock())
         ):
-            raise HTTPException(400, BAD_LINK)
+            raise Refusal(400, BAD_LINK, ErrorCode.bad_link)
         with self._hashing():
             password_hash = await run_in_threadpool(self.passwords.hash, password)
         done = await run_in_threadpool(
@@ -347,7 +360,7 @@ class Accounts:
             )
         )
         if not done:
-            raise HTTPException(400, BAD_LINK)
+            raise Refusal(400, BAD_LINK, ErrorCode.bad_link)
 
     async def sign_in(
         self, *, email: str, password: str, source_ip: str | None, old_cookie: str | None
@@ -365,14 +378,18 @@ class Accounts:
             user = await self.provider.authenticate({"email": email, "password": password})
         if user is None:
             await self._paused(email, paused, source_ip)
-            raise HTTPException(401, WRONG_CREDENTIALS)
+            raise Refusal(401, WRONG_CREDENTIALS, ErrorCode.wrong_credentials)
         self.throttle.succeeded(email, source)
         if user.verified_at is None:
-            raise HTTPException(
-                403, "verify your email first: open the link we sent, or ask for a new one"
+            raise Refusal(
+                403,
+                "verify your email first: open the link we sent, or ask for a new one",
+                ErrorCode.unverified,
             )
         if not await run_in_threadpool(self.store.is_member, user.id):
-            raise HTTPException(403, REMOVED)  # removed from the workspace: no session to open
+            raise Refusal(
+                403, REMOVED, ErrorCode.removed
+            )  # removed from the workspace: no session to open
         cookie = new_token()
         now = self.clock()
         await run_in_threadpool(
@@ -432,7 +449,7 @@ class Accounts:
             )
         if not right:
             await self._paused(account, paused, source_ip)
-            raise HTTPException(403, WRONG_CURRENT)
+            raise Refusal(403, WRONG_CURRENT, ErrorCode.wrong_password)
         self.throttle.succeeded(account, source)
 
     async def change_password(
@@ -461,7 +478,7 @@ class Accounts:
         try:
             return await run_in_threadpool(call)
         except MemberRuleError as exc:
-            raise HTTPException(RULE_STATUS[exc.rule], str(exc)) from None
+            raise Refusal(RULE_STATUS[exc.rule], str(exc), RULE_CODES[exc.rule]) from None
 
     async def members(
         self, context: SessionContext
@@ -549,7 +566,7 @@ class Accounts:
             lambda: self.store.invitation_preview(token_hash=hash_token(token), now=self.clock())
         )
         if preview is None:
-            raise HTTPException(400, BAD_INVITATION)
+            raise Refusal(400, BAD_INVITATION, ErrorCode.bad_link)
         return preview
 
     async def accept_invitation(
@@ -564,7 +581,7 @@ class Accounts:
             lambda: self.store.invitation_preview(token_hash=token_hash, now=self.clock())
         )
         if usable is None:
-            raise HTTPException(400, BAD_INVITATION)
+            raise Refusal(400, BAD_INVITATION, ErrorCode.bad_link)
         with self._hashing():
             password_hash = await run_in_threadpool(self.passwords.hash, password)
         cookie = new_token()
@@ -581,7 +598,7 @@ class Accounts:
             )
         )
         if user is None:  # used or revoked between the lookup and now
-            raise HTTPException(400, BAD_INVITATION)
+            raise Refusal(400, BAD_INVITATION, ErrorCode.bad_link)
         context = await self.session(cookie)
         assert context is not None  # the session was just opened
         return cookie, context
@@ -655,7 +672,9 @@ class Accounts:
     async def tokens(self, context: SessionContext, everyone: bool) -> Sequence[ApiTokenRecord]:
         """The person's open tokens; an Admin or the Owner may ask for everyone's."""
         if everyone and not context.role.at_least(Role.admin):
-            raise HTTPException(403, "only an Admin or the Owner can list everyone's tokens")
+            raise Refusal(
+                403, "only an Admin or the Owner can list everyone's tokens", ErrorCode.forbidden
+            )
         owner = None if everyone else context.user.id
         return await run_in_threadpool(
             lambda: self.store.list_tokens(org_id=context.org_id, user_id=owner)

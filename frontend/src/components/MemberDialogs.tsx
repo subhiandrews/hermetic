@@ -36,7 +36,18 @@ export function emailsProblem(emails: string[]): string | null {
   return bad ? `"${bad}" is not an email address, like name@company.example.` : null;
 }
 
-export function InviteDialog({ onClose, onSent }: { onClose: () => void; onSent: (sent: Invitation[]) => void }) {
+/** `memberEmails` are the workspace's members as the page last loaded them: when the server says
+ * one of the typed addresses is a member (`already_member`, which names nobody), the first typed
+ * address on that list is the one to point at. */
+export function InviteDialog({
+  memberEmails,
+  onClose,
+  onSent,
+}: {
+  memberEmails: string[];
+  onClose: () => void;
+  onSent: (sent: Invitation[]) => void;
+}) {
   const [text, setText] = useState("");
   const [role, setRole] = useState<GrantableRole>("viewer");
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +70,8 @@ export function InviteDialog({ onClose, onSent }: { onClose: () => void; onSent:
       onSent(sent.invitations);
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "already_member") {
-        const taken = emails.find((email) => failure.detail?.startsWith(`${email} is already`));
+        const listed = new Set(memberEmails.map((email) => email.toLowerCase()));
+        const taken = emails.find((email) => listed.has(email.toLowerCase()));
         setError(`${taken ?? "One of these people"} is already in the workspace. Take them off the list; nothing was sent.`);
         setAttempt((count) => count + 1);
       } else if (serverFieldErrors(failure).email) {

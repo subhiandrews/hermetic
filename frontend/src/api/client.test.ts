@@ -7,28 +7,60 @@ describe("ApiError", () => {
   it("keeps the old words when the server said nothing more", () => {
     expect(new ApiError(404).message).toBe("not found");
     expect(new ApiError(500).message).toBe("the server answered 500");
-    expect(new ApiError(500).code).toBe("unknown");
+    expect(new ApiError(500).code).toBe("error");
   });
 
   it.each([
-    [400, "this link is not valid, has expired or was already used: ask for a new one", "bad_link"],
-    [401, "wrong email or password", "unauthorized"],
-    [403, "missing or wrong CSRF token: send the hermetic_csrf cookie's value as X-CSRF-Token", "csrf"],
-    [403, "verify your email first: open the link we sent, or ask for a new one", "unverified"],
-    [403, "this account is no longer a member of the workspace: ask an admin", "removed"],
-    [403, "the setup code is wrong: it is printed in the server log", "setup_code"],
-    [403, "registration is closed: people join by invitation", "registration_closed"],
-    [403, "this needs the admin role or higher", "forbidden"],
-    [404, "accounts are not configured on this server: they need a database history", "no_accounts"],
-    [404, "run not found", "not_found"],
-    [422, "the body is not valid JSON", "validation"],
-    [429, "too many attempts: wait before trying again", "throttled"],
-    [503, "the server is busy checking passwords: try again in a moment", "busy"],
-    [503, "this server cannot send email, so it cannot issue links", "no_mail"],
-  ])("names %i %s as %s", (status, detail, code) => {
-    const error = new ApiError(status, detail);
+    [400, "bad_link"],
+    [401, "wrong_credentials"],
+    [403, "csrf"],
+    [403, "unverified"],
+    [403, "removed"],
+    [403, "setup_code"],
+    [403, "registration_closed"],
+    [403, "forbidden"],
+    [404, "no_accounts"],
+    [404, "not_found"],
+    [422, "validation"],
+    [429, "throttled"],
+    [503, "busy"],
+    [503, "no_mail"],
+    [409, "already_member"],
+    [409, "limit"],
+  ])("takes the code the server sent on a %i: %s", (status, code) => {
+    const error = new ApiError(status, "words that may change", null, code);
     expect(error.code).toBe(code);
-    expect(error.detail).toBe(detail);
+    expect(error.detail).toBe("words that may change");
+  });
+
+  it.each([
+    [400, "error"],
+    [401, "unauthenticated"],
+    [403, "forbidden"],
+    [404, "not_found"],
+    [409, "conflict"],
+    [413, "too_large"],
+    [422, "validation"],
+    [429, "throttled"],
+    [503, "unavailable"],
+    [500, "error"],
+    [502, "error"],
+  ])("falls back to the status alone on a %i with no code: %s", (status, code) => {
+    expect(new ApiError(status, "words that may change").code).toBe(code);
+  });
+
+  it("never reads the wording of the detail, with or without a code", () => {
+    // The text of the old wording-based codes, now with no code beside it: only the status counts.
+    expect(new ApiError(403, "the current password is wrong").code).toBe("forbidden");
+    expect(new ApiError(409, "marco@acme.example is already a member").code).toBe("conflict");
+    expect(new ApiError(503, "the server is busy checking passwords").code).toBe("unavailable");
+    // A known code wins over the status, whatever the wording beside it says.
+    expect(new ApiError(403, "words about a password", null, "owner_protected").code).toBe("owner_protected");
+    expect(new ApiError(409, "x", null, "already_member").code).toBe("already_member");
+    // A code that is not a known one is no better than none.
+    expect(new ApiError(403, "x", null, "brand_new_code").code).toBe("forbidden");
+    expect(new ApiError(403, "x", null, 7).code).toBe("forbidden");
+    expect(new ApiError(403, "x", null, "toString").code).toBe("forbidden");
   });
 
   it("reads the problems of a 422 by field", () => {
@@ -124,7 +156,7 @@ describe("requests", () => {
       },
       "/api/auth/sign-out$": () => {
         tries += 1;
-        return tries === 1 ? refused(403, "missing or wrong CSRF token: send the cookie") : { detail: "signed out" };
+        return tries === 1 ? refused(403, "missing or wrong CSRF token: send the cookie", "csrf") : { detail: "signed out" };
       },
     });
     await expect(auth.signOut()).resolves.toEqual({ detail: "signed out" });
@@ -145,7 +177,7 @@ describe("requests", () => {
       },
       "/api/auth/sign-out$": () => {
         tries += 1;
-        return tries === 1 ? refused(403, "missing or wrong CSRF token: send the cookie") : { detail: "signed out" };
+        return tries === 1 ? refused(403, "missing or wrong CSRF token: send the cookie", "csrf") : { detail: "signed out" };
       },
     });
     await expect(auth.signOut()).resolves.toEqual({ detail: "signed out" });
@@ -154,7 +186,7 @@ describe("requests", () => {
 
   it("do not retry a 403 that is not about CSRF", async () => {
     setCsrfCookie("tok");
-    const calls = stubApi({ "/api/auth/sign-in$": () => refused(403, "verify your email first: open the link") });
+    const calls = stubApi({ "/api/auth/sign-in$": () => refused(403, "verify your email first: open the link", "unverified") });
     await expect(auth.signIn("a@b.example", "x")).rejects.toMatchObject({ status: 403, code: "unverified" });
     expect(calls).toHaveLength(1);
   });
@@ -165,6 +197,18 @@ describe("requests", () => {
     const error = await auth.signIn("a@b.example", "x").catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 429, code: "throttled", retryAfter: 900 });
+  });
+
+  it("read the code from the body, and fall back to the status when the body has none", async () => {
+    setCsrfCookie("tok");
+    stubApi({
+      "/api/auth/sign-in$": () => refused(403, "words", "removed"),
+      "/api/auth/register$": () => refused(403, "words", {}, null),
+      "/api/auth/sign-out$": () => new Response("null", { status: 403 }),
+    });
+    await expect(auth.signIn("a@b.example", "x")).rejects.toMatchObject({ code: "removed" });
+    await expect(auth.register({ email: "a@b.example", password: "x", workspace: "W", setup_code: "c" })).rejects.toMatchObject({ code: "forbidden" });
+    await expect(auth.signOut()).rejects.toMatchObject({ code: "forbidden" });
   });
 
   it("survive an answer that is not JSON", async () => {
@@ -188,9 +232,9 @@ describe("a 401", () => {
     setUnauthorizedHandler(handler);
     stubApi({
       "/api/services$": () => refused(401, "sign in required"),
-      "/api/auth/sign-in$": () => refused(401, "wrong email or password"),
+      "/api/auth/sign-in$": () => refused(401, "wrong email or password", "wrong_credentials"),
     });
-    await expect(auth.signIn("a@b.example", "x")).rejects.toMatchObject({ status: 401, code: "unauthorized" });
+    await expect(auth.signIn("a@b.example", "x")).rejects.toMatchObject({ status: 401, code: "wrong_credentials" });
     expect(handler).not.toHaveBeenCalled();
     await expect(api.services()).rejects.toMatchObject({ status: 401 });
     expect(handler).toHaveBeenCalledOnce();

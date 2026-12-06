@@ -170,7 +170,7 @@ describe("Account: change password", () => {
   });
 
   it("says the current password is wrong, in our words, and clears both fields", async () => {
-    stubAccount("viewer", { "POST /api/account/password": () => refused(403, "the current password is wrong") });
+    stubAccount("viewer", { "POST /api/account/password": () => refused(403, "the current password is wrong", "wrong_password") });
     renderApp("/account");
     const { user, form } = await fill("not my password", "a brand new passphrase");
     await user.click(within(form).getByRole("button", { name: "Change password" }));
@@ -193,7 +193,7 @@ describe("Account: change password", () => {
 
   it.each([
     ["a throttle with a wait", () => refused(429, "slow down", { "Retry-After": "90" }), "Too many requests. Try again in 2 minutes."],
-    ["a busy server", () => refused(503, "the server is busy: try again"), "The server is busy. Try again in a moment."],
+    ["a busy server", () => refused(503, "the server is busy: try again", "busy"), "The server is busy. Try again in a moment."],
     ["a server error", () => refused(500, null), "Something went wrong (500). Try again."],
   ])("shows %s in words", async (_name, answer, text) => {
     stubAccount("viewer", { "POST /api/account/password": answer });
@@ -308,7 +308,7 @@ describe("Account: personal API tokens", () => {
   });
 
   it.each([
-    ["the most tokens a person may hold", () => refused(409, "you already hold 50 open tokens"), /already hold 50 open tokens/],
+    ["the most tokens a person may hold", () => refused(409, "you already hold 50 open tokens", "limit"), /already hold 50 open tokens/],
     ["a throttle", () => refused(429, "slow", { "Retry-After": "30" }), "Too many requests. Try again in 30 seconds."],
     ["a role that dropped", () => refused(403, "a Developer or higher can do that"), "Your role no longer allows this."],
   ])("keeps the dialog and says why on %s", async (_name, answer, text) => {
@@ -474,7 +474,7 @@ describe("Account: transfer ownership (Owner)", () => {
   });
 
   it("shows the reason when the server refuses", async () => {
-    stubAccount("owner", { "POST /api/members/transfer-ownership": () => refused(409, "ownership can only go to an Admin: make them one first") });
+    stubAccount("owner", { "POST /api/members/transfer-ownership": () => refused(409, "ownership can only go to an Admin: make them one first", "not_an_admin") });
     renderApp("/account");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Transfer ownership" }));

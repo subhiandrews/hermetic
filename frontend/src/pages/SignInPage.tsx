@@ -140,7 +140,7 @@ export function SignInPage() {
       navigate(safeFrom(state.from), { replace: true });
     } catch (error) {
       setPassword("");
-      if (error instanceof ApiError && error.code === "unauthorized") setFailure({ kind: "wrong" });
+      if (error instanceof ApiError && error.code === "wrong_credentials") setFailure({ kind: "wrong" });
       else if (error instanceof ApiError && error.code === "unverified") setFailure({ kind: "unverified" });
       else if (error instanceof ApiError && error.code === "removed") setFailure({ kind: "removed" });
       else if (error instanceof ApiError && error.code === "throttled") setFailure({ kind: "paused", seconds: error.retryAfter });
