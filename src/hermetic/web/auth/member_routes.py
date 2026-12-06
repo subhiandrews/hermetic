@@ -157,8 +157,8 @@ def add_member_routes(router: FastAPI) -> None:
     async def remove_member(
         request: Request, context: Signed, user_id: Annotated[int, _USER]
     ) -> Message:
-        """Ends all their sessions and removes their membership. The Owner cannot be removed.
-        Their audit events and the runs they recorded stay."""
+        """Ends all their sessions and removes their membership. The Owner cannot be removed,
+        and nobody removes themselves. Their audit events and the runs they recorded stay."""
         accounts = account_state(request)
         await accounts.remove_member(context, user_id, _source(request, accounts))
         return Message(detail="member removed: they are signed out everywhere")

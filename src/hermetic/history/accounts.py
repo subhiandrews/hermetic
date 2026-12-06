@@ -369,9 +369,9 @@ class AccountStore(Protocol):
         now: datetime,
         source_ip: str | None,
     ) -> None:
-        """Remove a member (never the Owner): end all their sessions and delete their
-        membership. Their audit events and the runs they recorded stay. Writes
-        `member.removed`."""
+        """Remove a member: end all their sessions and delete their membership. Never the Owner
+        (`owner_protected`) and never the actor themselves (`forbidden`). Their audit events and
+        the runs they recorded stay. Writes `member.removed`."""
         ...
 
     def transfer_ownership(
