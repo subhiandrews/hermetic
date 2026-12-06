@@ -379,11 +379,12 @@ describe("Audit log: only this person", () => {
     await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(4));
     expect(within(select).queryByRole("option", { name: "Sam Former" })).not.toBeInTheDocument();
     await user.click(within(table).getByRole("button", { name: "Only this person: Sam Former" }));
-    // The chip names them; the picker does not gain them.
+    // The chip names them, and the picker shows them selected (a disabled option) while it does.
     expect(await screen.findByRole("button", { name: "Remove the person filter Sam Former" })).toBeInTheDocument();
     expect(screen.getByText("Only Sam Former")).toBeInTheDocument();
-    expect(within(select).queryByRole("option", { name: "Sam Former" })).not.toBeInTheDocument();
-    expect(within(select).getAllByRole("option")).toHaveLength(4);
+    expect(select).toHaveDisplayValue("Sam Former");
+    expect(within(select).getByRole("option", { name: "Sam Former" })).toBeDisabled();
+    expect(within(select).getAllByRole("option")).toHaveLength(5);
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=99&limit=50"));
     // Paging keeps the person.
     await user.click(await screen.findByRole("button", { name: "Load older events" }));
@@ -430,6 +431,20 @@ describe("Audit log: only this person", () => {
     expect(screen.getByLabelText("Action")).toHaveAccessibleDescription(/lower-case letters, digits, dots and underscores/);
     expect(listCalls(calls)).toHaveLength(before);
     expect(screen.getByText("Only Sam Former")).toBeInTheDocument();
+  });
+
+  it("clears the filter and the chip when Anyone is picked while a former member is chosen", async () => {
+    const calls = stubAudit("admin", log);
+    renderApp("/audit");
+    const user = userEvent.setup();
+    const table = await screen.findByRole("table", { name: "Audit events" });
+    await user.click(within(table).getByRole("button", { name: "Only this person: Sam Former" }));
+    await screen.findByText("Only Sam Former");
+    await user.selectOptions(screen.getByLabelText("Person"), "Anyone");
+    expect(screen.queryByText("Only Sam Former")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Person")).toHaveDisplayValue("Anyone");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?limit=50"));
   });
 
   it("drops the chip when a member is picked from the list, or on Clear", async () => {
