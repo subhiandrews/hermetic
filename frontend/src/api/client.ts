@@ -4,11 +4,16 @@ import type {
   FailedCurls,
   Me,
   Message,
+  GrantableRole,
   ResultsPage,
   RunCanary,
   RunCoverage,
   RunSummary,
   ServiceSummary,
+  Invitation,
+  InvitationPreview,
+  Member,
+  MembersList,
   TestResult,
   TestStatus,
 } from "./types";
@@ -30,6 +35,11 @@ export type ApiErrorCode =
   | "throttled"
   | "busy"
   | "no_mail"
+  | "owner_protected"
+  | "wrong_password"
+  | "not_an_admin"
+  | "already_member"
+  | "conflict"
   | "unknown";
 
 /** One problem of a 422: the field it is about (the last place in the server's `loc`) and why. */
@@ -47,11 +57,17 @@ const DETAIL_CODES: [string, ApiErrorCode][] = [
   ["accounts are not configured", "no_accounts"],
   ["the server is busy", "busy"],
   ["this server cannot send email", "no_mail"],
+  ["the Owner cannot be changed or removed", "owner_protected"],
+  ["Owner is granted only by", "owner_protected"],
+  ["the current password is wrong", "wrong_password"],
+  ["ownership can only go to an Admin", "not_an_admin"],
 ];
 
 function codeOf(status: number, detail: string | null): ApiErrorCode {
   const named = DETAIL_CODES.find(([start]) => detail?.startsWith(start));
   if (named) return named[1];
+  if (status === 409 && detail?.endsWith(" is already a member")) return "already_member";
+  if (status === 409) return "conflict";
   if (status === 401) return "unauthorized";
   if (status === 400) return "bad_link";
   if (status === 403) return "forbidden";
@@ -189,6 +205,14 @@ async function post<T>(path: string, body: unknown = {}): Promise<T> {
   return (await (await send("POST", path, body)).json()) as T;
 }
 
+async function patch<T>(path: string, body: unknown): Promise<T> {
+  return (await (await send("PATCH", path, body)).json()) as T;
+}
+
+async function del<T>(path: string): Promise<T> {
+  return (await (await send("DELETE", path, undefined)).json()) as T;
+}
+
 export interface ResultsQuery {
   statuses?: TestStatus[];
   cause?: Cause;
@@ -243,4 +267,21 @@ export const auth = {
   requestReset: (email: string) => post<Message>("/api/auth/password-reset", { email }),
   confirmReset: (token: string, password: string) =>
     post<Message>("/api/auth/password-reset/confirm", { token, password }),
+};
+
+/** The routes under /api/members and /api/invitations. The people routes need Admin or Owner; the
+ * invitation preview and acceptance are public (the token travels in the body, never in a URL). */
+export const members = {
+  list: (signal?: AbortSignal) => get<MembersList>("/api/members", signal),
+  changeRole: (userId: number, role: GrantableRole) => patch<Member>(`/api/members/${userId}`, { role }),
+  remove: (userId: number) => del<Message>(`/api/members/${userId}`),
+  transferOwnership: (userId: number, password: string) =>
+    post<Message>("/api/members/transfer-ownership", { user_id: userId, password }),
+  invite: (emails: string[], role: GrantableRole) =>
+    post<{ invitations: Invitation[] }>("/api/invitations", { emails, role }),
+  resend: (id: number) => post<Invitation>(`/api/invitations/${id}/resend`),
+  revoke: (id: number) => del<Message>(`/api/invitations/${id}`),
+  previewInvitation: (token: string) => post<InvitationPreview>("/api/invitations/preview", { token }),
+  acceptInvitation: (token: string, name: string, password: string) =>
+    post<Me>("/api/invitations/accept", { token, name, password }),
 };

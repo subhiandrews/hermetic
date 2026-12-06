@@ -67,3 +67,11 @@ export interface RunCanary {
 export type AuthStatus = Schemas["AuthStatus"];
 export type Me = Schemas["Me"];
 export type Message = Schemas["Message"];
+
+// Members and invitations (the routes under /api/members and /api/invitations).
+export type Member = Schemas["MemberOut"];
+export type Invitation = Schemas["InvitationOut"];
+export type MembersList = Schemas["MembersOut"];
+export type InvitationPreview = Schemas["InvitationPreviewOut"];
+/** The roles an invitation or a role change may carry: never Owner, which only a transfer grants. */
+export type GrantableRole = Invitation["role"];

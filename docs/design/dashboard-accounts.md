@@ -61,3 +61,14 @@ The logo, the role-aware header, and the Register, Verify email, Sign in and Res
 - The throttled sign-in message shows the time from the server's `Retry-After`, not a fixed "15 minutes after 5 attempts", and is the same for every address.
 - Setup mode adds a banner to the dashboard ("Anyone can see and record until the Owner registers", with a Register link); Register also asks for the setup code and is disabled, with the reason beside it, when the server cannot send mail.
 - The header draws only the links a role may use. Members, Audit log and the Account entry arrive with their screens; the one place that lists header links is `frontend/src/lib/nav.ts`.
+
+### Shipped in Phase 3b (accept invitation, Members and its dialogs)
+
+`frontend/src` is now the reference for these screens. Where they differ from the boards:
+
+- Routes: `/accept-invitation` (signed out; the emailed link carries `#token=`, read once, kept in memory, removed from the address bar) and `/members` (Admin and Owner; anyone else meets the 403 page, and the header draws no Members link for them).
+- Accepting an invitation signs the person in, as the server does (it opens a session), and opens the dashboard; there is no detour through sign-in. The server answers one 400 for an unknown, expired, cancelled and used link, so the page has one "This invitation cannot be used" state that lists the three causes, not three screens. The preview has no inviter name, so the board's "Priya Nair invited you to" reads "You have been invited to".
+- Members shows Active people in one table and the pending invitations in another (Invited, or Expired once past 7 days), each with Resend and Revoke. The Owner's role is a disabled control with the reason beside it, for the Owner and for an Admin; the Owner row and your own row have no Remove. "Transfer ownership" is a button on this page, drawn only for the Owner (the Account screen will reuse the same dialog).
+- The role menu offers Admin, Developer and Viewer to both an Admin and the Owner; Owner is never offered, and the invite dialog offers the same three (Viewer by default).
+- Dialogs are real modal dialogs (`role="dialog"` for the invite form, `alertdialog` for the rest). Cancel has focus on open for every confirmation, Escape closes, Tab stays inside, focus returns to the opener (or to the page heading when the opener is gone, as after a removal). A change the server refuses (the Owner rules, a person already gone, a role that no longer allows it) closes the confirmation and opens "That change is not allowed" with the reason in our own words; a throttle or a lost connection stays inside the confirmation so it can be retried.
+- A role change that affects the signed-in person, and a transfer of ownership, re-read the session, so the header, the page guards and the Transfer button follow at once.

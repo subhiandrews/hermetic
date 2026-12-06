@@ -84,6 +84,17 @@ export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
+/** "in 5 days", "in 3 hours", "in a few minutes", or "expired" once the time has passed. */
+export function timeUntil(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const left = date.getTime() - now.getTime();
+  if (left <= 0) return "expired";
+  if (left < HOUR) return "in a few minutes";
+  if (left < DAY) return `in ${plural(Math.floor(left / HOUR), "hour")}`;
+  return `in ${plural(Math.floor(left / DAY), "day")}`;
+}
+
 /** The covered share of an axis, one decimal ("62.5"); null when the spec declares none of it. */
 export function axisPercent(axis: { covered: number; total: number }): string | null {
   if (axis.total <= 0) return null;

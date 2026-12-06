@@ -28,6 +28,7 @@ const FIELD_TEXT: Record<string, string> = {
   email: "Enter an email address, like name@company.example.",
   password: `Use ${MIN_PASSWORD} to ${MAX_PASSWORD} characters, without control characters.`,
   workspace: "Enter a workspace name of up to 200 characters.",
+  name: "Enter your name, up to 200 characters.",
   setup_code: "Enter the setup code from the server log.",
 };
 
