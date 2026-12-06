@@ -61,9 +61,14 @@ def percent(axis: Axis) -> float | None:
     A stored axis that breaks the counts (see `axis_problem`) is read, not refused, so the share
     is clamped rather than shown above 100 or below 0.
     """
-    if axis.total == 0:
+    if axis.total <= 0:
         return None
-    return min(100.0, max(0.0, round(100 * axis.covered / axis.total, 1)))
+    # Decided before dividing, so a stored count too large for a float still reads.
+    if axis.covered >= axis.total:
+        return 100.0
+    if axis.covered <= 0:
+        return 0.0
+    return round(100 * axis.covered / axis.total, 1)
 
 
 def axis_problem(axis: Axis) -> str | None:
@@ -80,6 +85,8 @@ def axis_problem(axis: Axis) -> str | None:
         return "a count is negative"
     if axis.covered > axis.total:
         return "covered exceeds total"
+    if len(axis.uncovered) > MAX_UNCOVERED:
+        return "more uncovered items are listed than an axis lists"
     if axis.covered + axis.unknown + len(axis.uncovered) + axis.uncovered_omitted > axis.total:
         return "covered, unknown and uncovered items exceed total"
     return None
@@ -100,7 +107,10 @@ def spec_coverage_problems(coverage: SpecCoverage) -> list[tuple[list[str], str]
         for axis in coverage.parameters_by_location.values()
     )
     problems = ((loc, axis_problem(axis)) for loc, axis in axes)
-    return [(loc, msg) for loc, msg in problems if msg is not None]
+    found = [(loc, msg) for loc, msg in problems if msg is not None]
+    if coverage.undocumented_omitted < 0:
+        found.append((["spec_coverage", "undocumented_omitted"], "a count is negative"))
+    return found
 
 
 class FileCoverage(_Frozen):

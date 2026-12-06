@@ -517,6 +517,7 @@ def test_a_run_with_consistent_axes_is_accepted_unchanged() -> None:
         {"covered": 1, "total": 2, "unknown": 2},
         {"covered": 0, "total": 1, "uncovered": ["a", "b"]},
         {"covered": 1, "total": 2, "uncovered_omitted": 2},
+        {"covered": 0, "total": 100, "uncovered": [f"item {i}" for i in range(51)]},
     ],
 )
 @pytest.mark.parametrize("where", ["operations", "security", "parameters_by_location"])
@@ -536,6 +537,16 @@ def test_a_run_with_an_inconsistent_axis_is_refused_and_not_stored(
     expected = ["spec_coverage", where] + (["*"] if where == "parameters_by_location" else [])
     assert problem["loc"] == expected
     assert "query" not in response.text  # a client-chosen key is never echoed
+    assert store.list() == []
+
+
+def test_a_run_with_a_negative_undocumented_count_is_refused_and_not_stored() -> None:
+    store = MemoryStore()
+    spec = {**_spec_with(), "undocumented_omitted": -1}
+    response = post_run(ingesting(store), make_record("r1", spec_coverage=spec), headers=BEARER)
+    assert response.status_code == 422 and response.json()["code"] == "validation"
+    (problem,) = response.json()["detail"]
+    assert problem["loc"] == ["spec_coverage", "undocumented_omitted"]
     assert store.list() == []
 
 

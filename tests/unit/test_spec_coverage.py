@@ -306,7 +306,9 @@ def test_a_cookie_the_standard_library_refuses_is_skipped(tmp_path: Path) -> Non
 def test_percent_is_clamped_for_a_stored_axis_that_is_out_of_range() -> None:
     assert percent(Axis(covered=5, total=2)) == 100.0
     assert percent(Axis(covered=-5, total=2)) == 0.0
-    assert percent(Axis(covered=1, total=-2)) == 0.0
+    assert percent(Axis(covered=1, total=-2)) is None  # as the dashboard shows it: no figure
+    assert percent(Axis(covered=10**400, total=1)) == 100.0  # too large for a float to divide
+    assert percent(Axis(covered=-(10**400), total=1)) == 0.0
     assert percent(Axis(covered=0, total=0)) is None
 
 
