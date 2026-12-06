@@ -65,7 +65,6 @@ export function AuditPage() {
     setApplied(result.filter);
   }
 
-  const onlyPerson = applyWith;
   const removePerson = () => applyWith(null);
 
   function clear() {
@@ -218,7 +217,7 @@ export function AuditPage() {
                             type="button"
                             className="btn btn-only"
                             aria-label={`Only this person: ${actorOf(event)}`}
-                            onClick={() => onlyPerson(who)}
+                            onClick={() => applyWith(who)}
                           >
                             Only this person
                           </button>
