@@ -375,8 +375,8 @@ export function TransferDialog({
       await members.transferOwnership(target.user_id, password);
       onDone(target);
     } catch (failure) {
-      setPassword("");
       if (failure instanceof ApiError && failure.code === "wrong_password") {
+        setPassword("");
         setPasswordError("That password is not right. Enter your own password.");
         setAttempt((count) => count + 1);
       } else if (isRefusal(failure)) onRefused(refusalText(failure));

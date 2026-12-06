@@ -352,7 +352,12 @@ describe("Members: the role menu and the change dialog", () => {
   });
 
   it("keeps the dialog open for a throttle, so the person can try again", async () => {
-    stubMembers("admin", { "PATCH /api/members/3": () => refused(429, "too many attempts", { "Retry-After": "30" }) });
+    stubMembers("admin", {
+      "PATCH /api/members/3": () => {
+        (document.activeElement as HTMLElement).blur(); // a browser drops focus from a button that disables itself
+        return refused(429, "too many attempts", { "Retry-After": "30" });
+      },
+    });
     renderApp("/members");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Role of Marco Silva: Developer" }));
@@ -361,6 +366,7 @@ describe("Members: the role menu and the change dialog", () => {
     const dialog = await screen.findByRole("alertdialog", { name: /Change Marco Silva/ });
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Too many requests. Try again in 30 seconds.");
     expect(within(dialog).getByRole("button", { name: "Change to Viewer" })).toBeEnabled();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement); // focus came back after the busy confirm button
   });
 });
 
@@ -670,6 +676,18 @@ describe("Members: transfer ownership", () => {
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("the current password is wrong");
     expect(document.body).not.toHaveTextContent("not my password");
+  });
+
+  it("keeps the typed password when the failure is not about the password", async () => {
+    stubMembers("owner", { "POST /api/members/transfer-ownership": () => refused(429, "too many attempts", { "Retry-After": "30" }) });
+    renderApp("/members");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Transfer ownership" }));
+    const password = screen.getByLabelText("Your password");
+    await user.type(password, "hunter2 hunter2");
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Transfer ownership" }));
+    expect(await within(screen.getByRole("alertdialog")).findByRole("alert")).toHaveTextContent("Too many requests");
+    expect(password).toHaveValue("hunter2 hunter2");
   });
 
   it("shows a refusal when the target is no longer an Admin", async () => {

@@ -81,7 +81,8 @@ export function Dialog({
   // When a request ends and focus was lost to the page, bring it back into the dialog.
   useEffect(() => {
     if (!busy && box.current && !box.current.contains(document.activeElement)) {
-      (box.current.querySelector<HTMLElement>("[data-autofocus]") ?? box.current).focus();
+      const node = box.current;
+      (node.querySelector<HTMLElement>("[data-autofocus]") ?? node.querySelector<HTMLElement>(FOCUSABLE) ?? node).focus();
     }
   }, [busy]);
 
