@@ -213,6 +213,8 @@ describe("Account: change password", () => {
     const { user, form } = await fill("old password 123", "a brand new passphrase");
     await user.click(within(form).getByRole("button", { name: "Change password" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent("Could not reach the server.");
+    expect(within(form).getByLabelText("Current password")).toHaveValue("old password 123");
+    expect(within(form).getByLabelText("New password")).toHaveValue("a brand new passphrase");
   });
 });
 

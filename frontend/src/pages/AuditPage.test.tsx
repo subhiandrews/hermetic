@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditEvent, Member } from "../api/types";
@@ -190,6 +191,21 @@ describe("Audit log: pages", () => {
     expect(await screen.findByText("Could not load older events. Try again.")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Audit events" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load older events" })).toBeInTheDocument();
+  });
+
+  it("does not blame older events when a refresh of what is shown fails", async () => {
+    let loads = 0;
+    stubAudit("admin", () => (++loads === 1 ? { events: [event(30)], next_before: 30 } : refused(500, null)));
+    renderApp("/audit");
+    await screen.findByRole("table", { name: "Audit events" });
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true); // the tab regains focus: a refresh of what is shown
+    });
+    await waitFor(() => expect(loads).toBeGreaterThan(1));
+    expect(screen.queryByText("Could not load older events. Try again.")).not.toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Audit events" })).toBeInTheDocument();
+    act(() => focusManager.setFocused(undefined));
   });
 });
 

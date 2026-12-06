@@ -76,17 +76,20 @@ function PasswordSection() {
     setBusy(true);
     try {
       await account.changePassword(current, next);
+      setCurrent("");
+      setNext("");
       setDone(true);
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "wrong_password") {
+        setCurrent("");
+        setNext("");
         fail({ current: "That is not your current password." });
       } else if (failure instanceof ApiError && failure.code === "validation") {
         fail({ next: newPasswordProblem(next) ?? "Use 12 to 1024 characters, without control characters." });
       } else setProblem(accountFailureText(failure));
     } finally {
-      // Whatever happened, neither password stays in the page.
-      setCurrent("");
-      setNext("");
+      // A password that was accepted or refused is not kept; a failure that says nothing about
+      // it (network, throttle, server) keeps what was typed so it can be sent again.
       setBusy(false);
     }
   }

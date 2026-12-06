@@ -193,7 +193,7 @@ export function AuditPage() {
                 </tbody>
               </table>
             </div>
-            {events.isError ? (
+            {events.isFetchNextPageError ? (
               <Alert kind="bad">Could not load older events. Try again.</Alert>
             ) : null}
             {events.hasNextPage ? (

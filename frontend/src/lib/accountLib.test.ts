@@ -73,7 +73,8 @@ describe("what to say about a failure", () => {
 });
 
 describe("saveBlob", () => {
-  it("clicks a hidden link to the file, names it, and lets go of the address", () => {
+  it("clicks a hidden link to the file, names it, and lets go of the address a moment later", () => {
+    vi.useFakeTimers();
     const create = vi.fn(() => "blob:test/1");
     const revoke = vi.fn();
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: create });
@@ -85,7 +86,10 @@ describe("saveBlob", () => {
     saveBlob(new Blob(["x"]), "hermetic-audit.csv");
     expect(seen).toEqual([{ href: "blob:test/1", download: "hermetic-audit.csv", inDocument: true }]);
     expect(document.querySelector("a[download]")).toBeNull();
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
     expect(revoke).toHaveBeenCalledWith("blob:test/1");
+    vi.useRealTimers();
   });
 });
 
