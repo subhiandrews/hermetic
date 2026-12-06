@@ -291,6 +291,13 @@ def test_every_reading_of_a_nested_password_is_learned() -> None:
     assert "pw-m4rker" not in mask_secrets("echo: pw-m4rker and pw-m4rker@h and x", found)
 
 
+def test_an_empty_reading_of_a_nested_password_is_not_learned() -> None:
+    from hermetic.redact import url_secrets
+
+    assert url_secrets("http://h/p?next=//u:@h").credentials == set()
+    assert "@pw-m4rker" in url_secrets("http://h/p?next=//u:@pw-m4rker@h").credentials
+
+
 def test_nested_readings_are_capped_per_link_and_per_url() -> None:
     from hermetic.redact import MAX_NESTED_ENDS, MAX_NESTED_PASSWORDS, TooManySecrets, url_secrets
 
