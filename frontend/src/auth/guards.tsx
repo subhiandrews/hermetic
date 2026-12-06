@@ -12,7 +12,7 @@ export interface SignInState {
   /** The server ended a session that looked signed in. */
   ended?: boolean;
   /** A notice from the page that leads here (a finished password reset). */
-  notice?: "reset";
+  notice?: "reset" | "left";
 }
 
 /** Shows the page for anyone who may read the dashboard: signed in, or the install is open (no
@@ -23,7 +23,10 @@ export function RequireSession() {
   if (session.loading) return <Loading what="the dashboard" />;
   if (session.failed) return <ErrorNote error={null} what="your session" onRetry={session.retry} />;
   if (!session.open && !session.signedIn) {
-    const state: SignInState = { from: `${location.pathname}${location.search}`, ended: session.ended };
+    // Someone who left is sent to sign-in with a notice and no way back to this page.
+    const state: SignInState = session.departed
+      ? { notice: "left" }
+      : { from: `${location.pathname}${location.search}`, ended: session.ended };
     return <Navigate to="/sign-in" replace state={state} />;
   }
   return <Outlet />;

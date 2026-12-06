@@ -24,6 +24,23 @@ export function accountFailureText(error: unknown): string {
   return failureText(error);
 }
 
+/** What to say when leaving the workspace failed, by the error's code (a wrong password is
+ * answered on its field, not here). */
+export function leaveFailureText(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case "owner_protected":
+        return "The Owner cannot leave. Transfer ownership to an Admin first.";
+      case "not_found":
+      case "removed":
+        return "You are no longer a member of this workspace. Reload the page.";
+      default:
+        break;
+    }
+  }
+  return failureText(error);
+}
+
 /** Why an export failed, for the audit log. */
 export function exportFailureText(error: unknown): string {
   if (error instanceof ApiError && error.code === "forbidden") {

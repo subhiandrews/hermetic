@@ -173,6 +173,7 @@ export function SignInPage() {
             <p className="muted">Sign in to Hermetic.</p>
           </div>
           {state.ended ? <Alert kind="info">Your session ended. Sign in again to continue.</Alert> : null}
+          {state.notice === "left" ? <Alert kind="ok">You left the workspace. Your sessions and tokens there have ended.</Alert> : null}
           {state.notice === "reset" ? <Alert kind="ok">Your password was changed. Sign in with the new one.</Alert> : null}
           {!status.accounts ? (
             <Alert kind="info">This server does not keep accounts, so there is nothing to sign in to.</Alert>

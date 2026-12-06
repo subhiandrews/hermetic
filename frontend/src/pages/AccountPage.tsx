@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { account, ApiError, members } from "../api/client";
 import type { Token } from "../api/types";
 import { useSession } from "../auth/session";
-import { CreateTokenDialog, LegacyTokenDialog, RevokeTokenDialog } from "../components/AccountDialogs";
+import { CreateTokenDialog, LeaveDialog, LegacyTokenDialog, RevokeTokenDialog } from "../components/AccountDialogs";
 import { RoleBadge } from "../components/Badges";
 import { Alert, TextField, useFocusFirstError } from "../components/Form";
 import { personName, RefusedDialog, TransferDialog } from "../components/MemberDialogs";
@@ -302,8 +302,8 @@ function OwnershipSection({ onTransferred }: { onTransferred: (to: string) => vo
       <div className="stack-6">
         <h2 id="ownership-title">Ownership</h2>
         <p className="muted">
-          You own this workspace. Transferring it makes an Admin the Owner and you an Admin. Billing and account information: Not
-          available yet.
+          You own this workspace. Transferring it makes an Admin the Owner and you an Admin. You cannot leave the workspace until
+          you transfer ownership. Billing and account information: Not available yet.
         </p>
       </div>
       {list.isError ? (
@@ -332,6 +332,34 @@ function OwnershipSection({ onTransferred }: { onTransferred: (to: string) => vo
         />
       ) : null}
       {dialog?.kind === "refused" ? <RefusedDialog reason={dialog.reason} onClose={() => setDialog(null)} /> : null}
+    </section>
+  );
+}
+
+/** Everyone but the Owner: leave on one's own, after confirming the password. */
+function LeaveSection() {
+  const session = useSession();
+  const [asking, setAsking] = useState(false);
+  return (
+    <section className="card stack-16" aria-labelledby="leave-title">
+      <div className="stack-6">
+        <h2 id="leave-title">Leave workspace</h2>
+        <p className="muted">
+          You are signed out everywhere and your tokens stop working. Your past runs stay under your name, and an Admin can invite you
+          again.
+        </p>
+      </div>
+      <div>
+        <button type="button" className="btn btn-danger" onClick={() => setAsking(true)}>
+          Leave workspace…
+        </button>
+      </div>
+      {asking ? (
+        <LeaveDialog
+          onClose={() => setAsking(false)}
+          onDone={session.left} // the session guard then sends the page to sign-in, with the notice
+        />
+      ) : null}
     </section>
   );
 }
@@ -371,6 +399,7 @@ export function AccountPage() {
           }}
         />
       ) : null}
+      {session.role && session.role !== "owner" ? <LeaveSection /> : null}
     </>
   );
 }

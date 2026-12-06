@@ -223,6 +223,7 @@ describe("Sign in", () => {
     for (const [state, words] of [
       [{ ended: true }, "Your session ended. Sign in again to continue."],
       [{ notice: "reset" }, "Your password was changed. Sign in with the new one."],
+      [{ notice: "left" }, "You left the workspace. Your sessions and tokens there have ended."],
     ] as const) {
       const { unmount } = render(
         <MemoryRouter initialEntries={[{ pathname: "/sign-in", state }]}>
