@@ -36,7 +36,7 @@ export function serverFieldErrors(error: unknown): Record<string, string> {
   if (!(error instanceof ApiError)) return {};
   const found: Record<string, string> = {};
   for (const problem of error.problems) {
-    const text = FIELD_TEXT[problem.field];
+    const text = Object.hasOwn(FIELD_TEXT, problem.field) ? FIELD_TEXT[problem.field] : undefined;
     if (text) found[problem.field] = text;
   }
   return found;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { refused, setCsrfCookie, stubApi } from "../test/helpers";
+import { serverFieldErrors } from "../lib/authForms";
 import { ApiError, api, auth, csrfToken, setUnauthorizedHandler } from "./client";
 
 describe("ApiError", () => {
@@ -43,6 +44,15 @@ describe("ApiError", () => {
       { field: "email", message: "bad" },
     ]);
     expect(error.detail).toBeNull();
+  });
+
+  it("words only the fields it knows, never an inherited name", () => {
+    const error = new ApiError(422, [
+      { loc: ["constructor"], msg: "x" },
+      { loc: ["__proto__"], msg: "x" },
+      { loc: ["email"], msg: "bad" },
+    ]);
+    expect(Object.keys(serverFieldErrors(error))).toEqual(["email"]);
   });
 });
 
@@ -108,7 +118,8 @@ describe("requests", () => {
     let tries = 0;
     const calls = stubApi({
       "/api/auth/status$": () => {
-        setCsrfCookie("new");
+        // As the server does: a cookie is handed out only when the browser has none.
+        if (csrfToken() === null) setCsrfCookie("new");
         return {};
       },
       "/api/auth/sign-out$": () => {
@@ -122,6 +133,23 @@ describe("requests", () => {
       ["/api/auth/status", undefined],
       ["/api/auth/sign-out", "new"],
     ]);
+  });
+
+  it("recover from a CSRF cookie the server will not accept by expiring it first", async () => {
+    setCsrfCookie("%E0%A4%A"); // malformed: no token is sent, the server refuses, the status route sets none while one exists
+    let tries = 0;
+    const calls = stubApi({
+      "/api/auth/status$": () => {
+        if (!document.cookie.includes("hermetic_csrf=")) setCsrfCookie("fresh");
+        return {};
+      },
+      "/api/auth/sign-out$": () => {
+        tries += 1;
+        return tries === 1 ? refused(403, "missing or wrong CSRF token: send the cookie") : { detail: "signed out" };
+      },
+    });
+    await expect(auth.signOut()).resolves.toEqual({ detail: "signed out" });
+    expect(calls.sent.at(-1)?.headers["x-csrf-token"]).toBe("fresh");
   });
 
   it("do not retry a 403 that is not about CSRF", async () => {

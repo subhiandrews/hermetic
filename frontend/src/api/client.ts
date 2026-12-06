@@ -143,6 +143,12 @@ async function refreshCsrf(): Promise<void> {
   }
 }
 
+/** Expire the CSRF cookie so the status route hands out a new one: it sets the cookie only when the
+ * browser has none, so a refresh alone never replaces a value the server will not accept. */
+function forgetCsrf(): void {
+  document.cookie = `${CSRF_COOKIE}=; Max-Age=0; Path=/`;
+}
+
 async function send(method: string, path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   const unsafe = method !== "GET";
   const attempt = (): Promise<Response> => {
@@ -161,8 +167,9 @@ async function send(method: string, path: string, body: unknown, signal?: AbortS
   if (unsafe && !csrfToken()) await refreshCsrf();
   let response = await attempt();
   if (unsafe && response.status === 403 && (await failure(response.clone())).code === "csrf") {
-    // A stale or missing double-submit token (the cookie is replaced with every session): get a
-    // fresh one and try once more. Any other 403 is answered as it is.
+    // A missing or unusable double-submit token: drop the cookie, get a fresh one and try once more.
+    // Any other 403 is answered as it is.
+    forgetCsrf();
     await refreshCsrf();
     response = await attempt();
   }

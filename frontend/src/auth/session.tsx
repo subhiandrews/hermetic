@@ -80,6 +80,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (!signedInRef.current) return;
       signedInRef.current = false;
       setEnded(true);
+      void queryClient.cancelQueries({ queryKey: STATUS_KEY }); // a read already in flight must not undo this
       queryClient.setQueryData<AuthStatus>(STATUS_KEY, (old) => (old ? { ...old, signed_in: false } : old));
       queryClient.removeQueries({ queryKey: SESSION_KEY });
       forgetData();
@@ -102,6 +103,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // the cookie valid, so the next status read would sign them straight back in.
     await auth.signOut();
     setEnded(false);
+    await queryClient.cancelQueries({ queryKey: STATUS_KEY }); // a read already in flight must not undo this
     queryClient.setQueryData<AuthStatus>(STATUS_KEY, (old) => (old ? { ...old, signed_in: false } : old));
     queryClient.removeQueries({ queryKey: SESSION_KEY });
     forgetData();
