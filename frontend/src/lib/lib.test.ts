@@ -113,7 +113,9 @@ describe("axisPercent", () => {
     expect(axisPercent({ covered: 1, total: 3 })).toBe("33.3");
     expect(axisPercent({ covered: 2, total: 2 })).toBe("100");
     expect(axisPercent({ covered: 0, total: 0 })).toBeNull();
-    // A stored axis can be out of range; the share stays within 0 to 100.
+  });
+
+  it("keeps a stored out-of-range axis within 0 to 100", () => {
     expect(axisPercent({ covered: 5, total: 2 })).toBe("100");
     expect(axisPercent({ covered: -1, total: 2 })).toBe("0");
   });
