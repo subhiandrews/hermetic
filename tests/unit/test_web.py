@@ -251,7 +251,7 @@ def test_an_unknown_or_malformed_run_id_is_not_found(tmp_path: Path, run_id: str
     client = TestClient(create_app(FileRunStore(tmp_path / "runs")), base_url="http://localhost")
     response = client.get(f"/api/services/default/runs/{run_id}")
     assert response.status_code == 404
-    assert response.json() == {"detail": "run not found"}
+    assert response.json() == {"detail": "run not found", "code": "not_found"}
 
 
 @pytest.mark.parametrize("run_id", ["..%2Fsecret", "a%2Fb", "..%5Csecret"])
@@ -269,7 +269,7 @@ def test_an_unreadable_store_is_a_500_that_leaks_nothing(caplog: pytest.LogCaptu
         detail = client.get("/api/services/default/runs/any")
     for response in (listing, detail):
         assert response.status_code == 500
-        assert response.json() == {"detail": "the run history could not be read"}
+        assert response.json() == {"detail": "the run history could not be read", "code": "error"}
         assert SECRET not in response.text
     # The operator still learns that it failed and how, but not what the stored record held.
     assert "run history could not be read (RunStoreError)" in caplog.text
@@ -777,7 +777,7 @@ def test_a_missing_run_or_result_is_a_404_that_quotes_nothing(
     response = results_client().get(path)
     assert response.status_code == 404
     if detail is not None:
-        assert response.json() == {"detail": detail}
+        assert response.json() == {"detail": detail, "code": "not_found"}
     assert "script" not in response.text and "nope" not in response.text
 
 
@@ -813,7 +813,7 @@ def test_a_broken_store_is_a_500_that_leaks_nothing_on_the_new_routes(path: str)
     client = TestClient(create_app(BrokenStore()), base_url="http://localhost")
     response = client.get(path)
     assert response.status_code == 500
-    assert response.json() == {"detail": "the run history could not be read"}
+    assert response.json() == {"detail": "the run history could not be read", "code": "error"}
     assert SECRET not in response.text
 
 

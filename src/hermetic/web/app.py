@@ -18,10 +18,12 @@ from typing import Annotated, Any, cast
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, Security
 from fastapi import Path as PathParam
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.security import HTTPBearer
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from hermetic.contract import API_VERSION as CONTRACT_API_VERSION
 from hermetic.contract import SCHEMA_VERSION
@@ -60,6 +62,7 @@ from hermetic.web.auth.routes import add_account_routes
 from hermetic.web.auth.service import Accounts, IngestActor
 from hermetic.web.auth.token_routes import add_token_routes
 from hermetic.web.body import read_limited
+from hermetic.web.errors import ErrorCode, Refusal, error_body, error_code
 from hermetic.web.masking import Unmaskable, mask_record
 from hermetic.web.retention import run_retention
 
@@ -114,10 +117,19 @@ _SECURITY_HEADERS = {
 }
 
 
-class Problem(BaseModel):
-    """The body of an error answer."""
+class ErrorBody(BaseModel):
+    """The body of every error answer under /api: a reason for a person, and a stable code."""
 
-    detail: str
+    detail: str | list[dict[str, Any]] = Field(
+        description="Why, written for a person and free to change: never match on it. A 422 "
+        "lists its problems as `{loc, msg}` objects instead."
+    )
+    code: ErrorCode = Field(
+        description="What kind of error, stable across releases. Match on this, not on "
+        "`detail`. A status with nothing more specific gets its generic code (`unauthenticated`, "
+        "`forbidden`, `not_found`, `conflict`, `too_large`, `validation`, `throttled`, "
+        "`unavailable`, `error`)."
+    )
 
 
 _COMMON_ERRORS: dict[int | str, dict[str, object]] = {
@@ -127,14 +139,14 @@ _COMMON_ERRORS: dict[int | str, dict[str, object]] = {
     },
     500: {
         "description": "The history could not be read, or an unexpected error.",
-        "model": Problem,
+        "model": ErrorBody,
     },
 }
 _NO_RUN: dict[int | str, dict[str, object]] = {
-    404: {"description": "No such run for that service.", "model": Problem}
+    404: {"description": "No such run for that service.", "model": ErrorBody}
 }
 _NO_RESULT: dict[int | str, dict[str, object]] = {
-    404: {"description": "No such run, or no such test in it.", "model": Problem}
+    404: {"description": "No such run, or no such test in it.", "model": ErrorBody}
 }
 _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
     401: {
@@ -143,22 +155,22 @@ _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
             "Developer or above, or it is the shared token and the Owner turned that off. All "
             "answer alike, and the run is not stored."
         ),
-        "model": Problem,
+        "model": ErrorBody,
     },
     403: {
         "description": (
             "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet."
         ),
-        "model": Problem,
+        "model": ErrorBody,
     },
     409: {
         "description": (
             "A run with this id was recorded by someone else, and a personal token cannot "
             "replace it. Send the run under a new id."
         ),
-        "model": Problem,
+        "model": ErrorBody,
     },
-    413: {"description": "The body is larger than 10 MiB.", "model": Problem},
+    413: {"description": "The body is larger than 10 MiB.", "model": ErrorBody},
     422: {
         "description": (
             "The body is not a valid run record, the run's `service` differs from the address, "
@@ -173,6 +185,7 @@ _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
 _STATUS_DOC = "Keep only results with this status; repeat the parameter for several."
 _CAUSE_DOC = "Keep only failures with this cause."
 _LIMIT_DOC = "The most runs to return, newest first."
+INGEST_OFF = "ingest is off: start the server with HERMETIC_API_TOKEN set"
 _SERVICE = PathParam(description="The service name.")
 _RUN_ID = PathParam(description="The run id, unique only within its service.")
 _bearer = HTTPBearer(
@@ -233,6 +246,24 @@ def hostname(host_header: str) -> str:
     return host.partition(":")[0]
 
 
+def _document_errors(schema: dict[str, Any]) -> None:
+    """Make every JSON error response of every operation an `ErrorBody` (`detail` and `code`):
+    the error handlers answer all of them alike, so one schema documents them all. FastAPI's own
+    422 and the routes' bare descriptions get it too; the plain-text 421 is left as it is."""
+    schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+    found = ErrorBody.model_json_schema(ref_template="#/components/schemas/{model}")
+    schemas.update(found.pop("$defs", {}))
+    schemas["ErrorBody"] = found
+    body = {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorBody"}}}
+    for path in schema.get("paths", {}).values():
+        for operation in path.values():
+            for status, response in operation.get("responses", {}).items():
+                if status.isdigit() and int(status) >= 400 and status != "421":
+                    response["content"] = body
+    for name in ("HTTPValidationError", "ValidationError"):
+        schemas.pop(name, None)
+
+
 def _document_accounts(app: FastAPI) -> None:
     """Put the account routes' request bodies and the cookie scheme into the OpenAPI document
     (their bodies are read by hand, so FastAPI does not know the models)."""
@@ -248,6 +279,7 @@ def _document_accounts(app: FastAPI) -> None:
                 found = model.model_json_schema(ref_template="#/components/schemas/{model}")
                 schemas.update(found.pop("$defs", {}))
                 schemas[model.__name__] = found
+            _document_errors(schema)
             components.setdefault("securitySchemes", {})["SessionCookie"] = {
                 "type": "apiKey",
                 "in": "cookie",
@@ -333,29 +365,51 @@ def create_app(
                     type(exc).__name__,
                     _where(exc),
                 )
-                response = JSONResponse({"detail": "internal server error"}, status_code=500)
+                response = JSONResponse(
+                    error_body("internal server error", ErrorCode.error), status_code=500
+                )
         _harden(response, request.url.path)
         return response
 
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        # Every HTTP error, a route's own or Starlette's (an unknown path, a wrong method),
+        # answers with its code beside the detail. FastAPI's own handler would send no code.
+        return JSONResponse(
+            error_body(exc.detail, error_code(exc)),
+            status_code=exc.status_code,
+            headers=exc.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # The same `{loc, msg}` problems as the hand-read bodies, and never the input.
+        problems = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
+        return JSONResponse(error_body(problems, ErrorCode.validation), status_code=422)
+
     @app.exception_handler(ResultNotFoundError)
     async def result_not_found(request: Request, exc: ResultNotFoundError) -> JSONResponse:
-        return JSONResponse({"detail": "result not found"}, status_code=404)
+        return JSONResponse(error_body("result not found", ErrorCode.not_found), status_code=404)
 
     @app.exception_handler(RunNotFoundError)
     async def not_found(request: Request, exc: RunNotFoundError) -> JSONResponse:
-        return JSONResponse({"detail": "run not found"}, status_code=404)
+        return JSONResponse(error_body("run not found", ErrorCode.not_found), status_code=404)
 
     @app.exception_handler(AccountError)
     async def accounts_unreadable(request: Request, exc: AccountError) -> JSONResponse:
         _logger.warning("account data could not be read (%s)", type(exc).__name__)
-        return JSONResponse({"detail": "the account data could not be read"}, status_code=500)
+        return JSONResponse(
+            error_body("the account data could not be read", ErrorCode.error), status_code=500
+        )
 
     @app.exception_handler(RunStoreError)
     async def unreadable(request: Request, exc: RunStoreError) -> JSONResponse:
         # The message can quote the stored record (a corrupt file's validation error does), so
         # neither the client nor the log gets it: only what kind of failure it was.
         _logger.warning("run history could not be read (%s)", type(exc).__name__)
-        return JSONResponse({"detail": "the run history could not be read"}, status_code=500)
+        return JSONResponse(
+            error_body("the run history could not be read", ErrorCode.error), status_code=500
+        )
 
     save_lock = threading.Lock()
 
@@ -381,14 +435,12 @@ def create_app(
         bearer = credential if scheme.lower() == "bearer" else ""
         if accounts is None:
             if not ingest_token:
-                raise HTTPException(
-                    403, "ingest is off: start the server with HERMETIC_API_TOKEN set"
-                )
+                raise Refusal(403, INGEST_OFF, ErrorCode.ingest_off)
             if not bearer or not secrets.compare_digest(bearer.encode(), ingest_token.encode()):
                 raise refused
             return None
         if not ingest_token and not await accounts.has_workspace():
-            raise HTTPException(403, "ingest is off: start the server with HERMETIC_API_TOKEN set")
+            raise Refusal(403, INGEST_OFF, ErrorCode.ingest_off)
         actor = await accounts.authenticate_ingest(bearer, ingest_token)
         if actor is None:
             raise refused

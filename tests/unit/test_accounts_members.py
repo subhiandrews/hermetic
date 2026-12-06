@@ -447,7 +447,7 @@ def test_an_unknown_expired_revoked_and_used_link_get_the_same_reply(
             accepted.headers.get_list("set-cookie")
         )
     assert len({json.dumps(r) for r in replies}) == 1
-    assert replies[0][:2] == (400, {"detail": BAD_INVITATION})
+    assert replies[0][:2] == (400, {"detail": BAD_INVITATION, "code": "bad_link"})
 
 
 def test_the_preview_shows_the_workspace_the_fixed_email_and_the_role(

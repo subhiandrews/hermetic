@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, Request, Response
 
 from hermetic.history.accounts import SessionContext
 from hermetic.web.auth.models import (
@@ -35,6 +35,7 @@ from hermetic.web.auth.permissions import AUTHENTICATED, NO_ACCOUNTS, PUBLIC, de
 from hermetic.web.auth.service import BAD_LINK, LINK_SENT, WRONG_CREDENTIALS, Accounts
 from hermetic.web.auth.tokens import new_token
 from hermetic.web.body import parse_json
+from hermetic.web.errors import ErrorCode, Refusal
 
 TAG = "accounts"
 Responses = dict[int | str, dict[str, Any]]
@@ -77,7 +78,7 @@ def body_schema(model: type[Any]) -> dict[str, Any]:
 def account_state(request: Request) -> Accounts:
     accounts: Accounts | None = request.app.state.accounts
     if accounts is None:
-        raise HTTPException(404, NO_ACCOUNTS)
+        raise Refusal(404, NO_ACCOUNTS, ErrorCode.no_accounts)
     return accounts
 
 

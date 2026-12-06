@@ -232,7 +232,14 @@ def test_a_wrong_password_and_an_unknown_address_get_the_same_reply(env: Env) ->
     wrong = env.sign_in(password="not the password")
     unknown = env.sign_in("nobody@example.test")
     assert wrong.status_code == unknown.status_code == 401
-    assert wrong.json() == unknown.json() == {"detail": "wrong email or password"}
+    assert (
+        wrong.json()
+        == unknown.json()
+        == {
+            "detail": "wrong email or password",
+            "code": "wrong_credentials",
+        }
+    )
     assert "set-cookie" not in {k.lower() for k in wrong.headers}
 
 
@@ -420,7 +427,7 @@ def test_an_unknown_address_is_throttled_with_the_same_reply_and_no_email_is_rec
     env.client.get("/api/auth/status")
     ghost = "ghost@example.test"
     first = [fail(env, ghost).json() for _ in range(5)]
-    assert first == [{"detail": "wrong email or password"}] * 5
+    assert first == [{"detail": "wrong email or password", "code": "wrong_credentials"}] * 5
     paused = fail(env, ghost)
     known = [fail(env, OWNER, "10.0.0.9") for _ in range(5)]
     paused_known = fail(env, OWNER, "10.0.0.9")
@@ -690,7 +697,7 @@ def test_a_failing_account_store_is_a_500_that_quotes_nothing(
     with caplog.at_level(logging.WARNING, logger="hermetic.web"):
         reply = env.client.get("/api/auth/status")
     assert reply.status_code == 500
-    assert reply.json() == {"detail": "the account data could not be read"}
+    assert reply.json() == {"detail": "the account data could not be read", "code": "error"}
     assert "secret-detail" not in caplog.text and "secret-detail" not in reply.text
 
 
