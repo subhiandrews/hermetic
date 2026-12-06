@@ -56,8 +56,8 @@ export function timeIn(seconds: number, now: Date = new Date()): string {
   return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-/** A request that failed for a reason the page has no special wording for. Never quotes the server
- * except where its text is a how-to for the person running it (mail not set up). */
+/** A request that failed for a reason the page has no special wording for. Never quotes the
+ * server: the words are ours, chosen by the error's code. */
 export function failureText(error: unknown): string {
   if (!(error instanceof ApiError)) return "Could not reach the server. Check your connection and try again.";
   switch (error.code) {
@@ -68,7 +68,7 @@ export function failureText(error: unknown): string {
     case "busy":
       return "The server is busy. Try again in a moment.";
     case "no_mail":
-      return error.detail ?? "This server cannot send email, so it cannot send links.";
+      return "This server cannot send email, so it cannot send links. Whoever runs it sets that up with the SMTP options.";
     case "no_accounts":
       return "This server does not keep accounts.";
     default:

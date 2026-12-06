@@ -62,7 +62,7 @@ describe("Verify email", () => {
   });
 
   it("says an expired or used link no longer works and asks for the address to send a new one", async () => {
-    const calls = stubVerify(() => refused(400, "this link is not valid, has expired or was already used: ask for a new one"));
+    const calls = stubVerify(() => refused(400, "this link is not valid, has expired or was already used: ask for a new one", "bad_link"));
     renderApp(LINK);
     const user = userEvent.setup();
     const heading = await screen.findByRole("heading", { level: 1, name: "This link has expired" });
@@ -78,7 +78,7 @@ describe("Verify email", () => {
   });
 
   it("counts down before it allows another link", async () => {
-    stubVerify(() => refused(400, "this link is not valid"));
+    stubVerify(() => refused(400, "this link is not valid", "bad_link"));
     renderApp(LINK);
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Email"), "dana@acme.example");
@@ -94,7 +94,7 @@ describe("Verify email", () => {
   it("sends again after the wait, and shows the server's wait when it is asked too soon", async () => {
     let tries = 0;
     stubVerify(
-      () => refused(400, "this link is not valid"),
+      () => refused(400, "this link is not valid", "bad_link"),
       () => {
         tries += 1;
         return tries === 3 ? refused(429, "too many attempts: wait before trying again", { "Retry-After": "45" }) : { detail: "sent" };
@@ -124,7 +124,7 @@ describe("Verify email", () => {
   });
 
   it("checks the address before it sends, and says what went wrong afterwards", async () => {
-    stubVerify(() => ({}), () => refused(503, "this server cannot send email: set it up with --smtp-host"));
+    stubVerify(() => ({}), () => refused(503, "this server cannot send email: set it up with --smtp-host", "no_mail"));
     renderApp("/verify-email");
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Email"), "nobody");
@@ -136,7 +136,7 @@ describe("Verify email", () => {
     await user.clear(email);
     await user.type(email, "dana@acme.example");
     await user.click(screen.getByRole("button", { name: "Send a new link" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("cannot send email: set it up with --smtp-host");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This server cannot send email, so it cannot send links.");
   });
 
   it("offers to try again when the check itself fails, and does not call it expired", async () => {

@@ -137,7 +137,7 @@ describe("Sign in", () => {
   });
 
   it("gives a wrong password and an unknown address the same words, and returns to the password", async () => {
-    stubSignIn(() => refused(401, "wrong email or password"));
+    stubSignIn(() => refused(401, "wrong email or password", "wrong_credentials"));
     renderApp("/sign-in");
     const user = userEvent.setup();
     await signIn(user, "ghost@nowhere.example", "no such passphrase");
@@ -153,7 +153,7 @@ describe("Sign in", () => {
   });
 
   it("tells an unverified person to verify, and offers a new link with a countdown", async () => {
-    const calls = stubSignIn(() => refused(403, "verify your email first: open the link we sent, or ask for a new one"));
+    const calls = stubSignIn(() => refused(403, "verify your email first: open the link we sent, or ask for a new one", "unverified"));
     renderApp("/sign-in");
     const user = userEvent.setup();
     await signIn(user);
@@ -168,7 +168,7 @@ describe("Sign in", () => {
   });
 
   it("shows the wait when a new link is asked for too soon", async () => {
-    stubSignIn(() => refused(403, "verify your email first: open the link"), "signed-out", {
+    stubSignIn(() => refused(403, "verify your email first: open the link", "unverified"), "signed-out", {
       "/api/auth/resend-verification$": () => refused(429, "too many attempts: wait before trying again", { "Retry-After": "20" }),
     });
     renderApp("/sign-in");
@@ -199,8 +199,8 @@ describe("Sign in", () => {
   });
 
   it.each([
-    ["a removed member", () => refused(403, "this account is no longer a member of the workspace: ask an admin"), /no longer a member of the workspace/],
-    ["a busy server", () => refused(503, "the server is busy checking passwords", { "Retry-After": "1" }), /server is busy/],
+    ["a removed member", () => refused(403, "this account is no longer a member of the workspace: ask an admin", "removed"), /no longer a member of the workspace/],
+    ["a busy server", () => refused(503, "the server is busy checking passwords", { "Retry-After": "1" }, "busy"), /server is busy/],
     ["a broken server", () => refused(500, "internal server error"), /Something went wrong \(500\)/],
   ])("explains %s", async (_name, answer, words) => {
     stubSignIn(answer);

@@ -138,7 +138,7 @@ describe("Accept invitation: a valid link", () => {
   });
 
   it("goes back to the unusable state when the link was used in the meantime", async () => {
-    stubInvite(undefined, () => refused(400, BAD));
+    stubInvite(undefined, () => refused(400, BAD, "bad_link"));
     renderApp(LINK);
     const user = userEvent.setup();
     await screen.findByRole("heading", { name: "Acme Payments" });
@@ -165,7 +165,7 @@ describe("Accept invitation: a valid link", () => {
     [503, "the server is busy checking passwords: try again in a moment", /The server is busy\. Try again in a moment\./],
     [500, "internal error: orchid lantern carpet", /Something went wrong \(500\)\. Try again\./],
   ])("explains a %s without quoting the server, and keeps what was typed apart from the password", async (status, detail, words) => {
-    stubInvite(undefined, () => refused(status, detail, { "Retry-After": "45" }));
+    stubInvite(undefined, () => refused(status, detail, { "Retry-After": "45" }, status === 503 ? "busy" : undefined));
     renderApp(LINK);
     const user = userEvent.setup();
     await screen.findByRole("heading", { name: "Acme Payments" });
@@ -180,7 +180,7 @@ describe("Accept invitation: a valid link", () => {
 
 describe("Accept invitation: a link that cannot be used", () => {
   it("says so for an expired, cancelled or used one (the server gives one answer) and what to do", async () => {
-    stubInvite(() => refused(400, BAD));
+    stubInvite(() => refused(400, BAD, "bad_link"));
     renderApp(LINK);
     const heading = await screen.findByRole("heading", { level: 1, name: "This invitation cannot be used" });
     expect(heading).toHaveFocus();
@@ -200,7 +200,7 @@ describe("Accept invitation: a link that cannot be used", () => {
   });
 
   it("says the server keeps no accounts", async () => {
-    stubInvite(() => refused(404, "accounts are not configured on this server"));
+    stubInvite(() => refused(404, "accounts are not configured on this server", "no_accounts"));
     renderApp(LINK);
     expect(await screen.findByRole("heading", { level: 1, name: "This server has no accounts" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to the dashboard" })).toHaveAttribute("href", "/");

@@ -316,7 +316,7 @@ describe("Members: the role menu and the change dialog", () => {
 
   it("shows a refused change with its reason, in our words, and changes nothing", async () => {
     stubMembers("admin", {
-      "PATCH /api/members/3": () => refused(403, "the Owner cannot be changed or removed: transfer ownership first"),
+      "PATCH /api/members/3": () => refused(403, "the Owner cannot be changed or removed: transfer ownership first", "owner_protected"),
     });
     renderApp("/members");
     const user = userEvent.setup();
@@ -416,7 +416,7 @@ describe("Members: remove a person", () => {
   });
 
   it("shows a refusal for a person the rules protect", async () => {
-    stubMembers("admin", { "DELETE /api/members/4": () => refused(403, "the Owner cannot be changed or removed: transfer ownership first") });
+    stubMembers("admin", { "DELETE /api/members/4": () => refused(403, "the Owner cannot be changed or removed: transfer ownership first", "owner_protected") });
     renderApp("/members");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Remove Lena Park" }));
@@ -481,9 +481,9 @@ describe("Members: invitations", () => {
 
   it.each([
     [429, "wait a minute", "Too many requests. Try again in 40 seconds."],
-    [503, "this server cannot send email: set HERMETIC_SMTP_HOST", "this server cannot send email: set HERMETIC_SMTP_HOST"],
+    [503, "this server cannot send email: set HERMETIC_SMTP_HOST", "This server cannot send email, so it cannot send links."],
   ])("explains a %s when resending", async (status, detail, words) => {
-    stubMembers("admin", { "POST /api/invitations/11/resend": () => refused(status, detail, { "Retry-After": "40" }) });
+    stubMembers("admin", { "POST /api/invitations/11/resend": () => refused(status, detail, { "Retry-After": "40" }, status === 503 ? "no_mail" : undefined) });
     renderApp("/members");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Resend the invitation to jo@acme.example" }));
@@ -559,7 +559,7 @@ describe("Members: invite people", () => {
   });
 
   it("names the person who is already a member and says nothing was sent", async () => {
-    stubMembers("admin", { "POST /api/invitations": () => refused(409, "marco@acme.example is already a member") });
+    stubMembers("admin", { "POST /api/invitations": () => refused(409, "marco@acme.example is already a member", "already_member") });
     renderApp("/members");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Invite people" }));
@@ -570,25 +570,37 @@ describe("Members: invite people", () => {
     expect(field).toHaveFocus();
   });
 
-  it("names the right address when one typed address starts with another", async () => {
-    stubMembers("admin", { "POST /api/invitations": () => refused(409, "marco@acme.example.uk is already a member") });
+  it("does not name anyone when no typed address is on the member list it has, and never reads the server's wording", async () => {
+    stubMembers("admin", { "POST /api/invitations": () => refused(409, "marco@acme.example.uk is already a member", "already_member") });
     renderApp("/members");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Invite people" }));
     const field = screen.getByLabelText("Email addresses");
-    await user.type(field, "marco@acme.example, marco@acme.example.uk");
+    await user.type(field, "new@acme.example, marco@acme.example.uk");
     await user.click(screen.getByRole("button", { name: "Send 2 invitations" }));
-    await waitFor(() => expect(field).toHaveAccessibleDescription(/marco@acme.example.uk is already in the workspace/));
+    await waitFor(() => expect(field).toHaveAccessibleDescription(/One of these people is already in the workspace/));
+    expect(field).not.toHaveAccessibleDescription(/marco@acme.example.uk/);
   });
 
-  it("passes on how to set up mail when the server cannot send it", async () => {
-    stubMembers("admin", { "POST /api/invitations": () => refused(503, "this server cannot send email: set HERMETIC_SMTP_HOST") });
+  it("names a typed address in another letter case that is on the member list", async () => {
+    stubMembers("admin", { "POST /api/invitations": () => refused(409, "an address is already a member", "already_member") });
+    renderApp("/members");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Invite people" }));
+    const field = screen.getByLabelText("Email addresses");
+    await user.type(field, "new@acme.example, MARCO@acme.example");
+    await user.click(screen.getByRole("button", { name: "Send 2 invitations" }));
+    await waitFor(() => expect(field).toHaveAccessibleDescription(/marco@acme.example is already in the workspace/i));
+  });
+
+  it("says in our words that the server cannot send mail", async () => {
+    stubMembers("admin", { "POST /api/invitations": () => refused(503, "this server cannot send email: set HERMETIC_SMTP_HOST", "no_mail") });
     renderApp("/members");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Invite people" }));
     await user.type(screen.getByLabelText("Email addresses"), "jo@acme.example");
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("this server cannot send email: set HERMETIC_SMTP_HOST");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This server cannot send email, so it cannot send links.");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });
@@ -663,7 +675,7 @@ describe("Members: transfer ownership", () => {
   });
 
   it("says the password is wrong, clears it and focuses it, without quoting the server", async () => {
-    stubMembers("owner", { "POST /api/members/transfer-ownership": () => refused(403, "the current password is wrong") });
+    stubMembers("owner", { "POST /api/members/transfer-ownership": () => refused(403, "the current password is wrong", "wrong_password") });
     renderApp("/members");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Transfer ownership" }));
@@ -691,7 +703,7 @@ describe("Members: transfer ownership", () => {
   });
 
   it("shows a refusal when the target is no longer an Admin", async () => {
-    stubMembers("owner", { "POST /api/members/transfer-ownership": () => refused(409, "ownership can only go to an Admin: make them one first") });
+    stubMembers("owner", { "POST /api/members/transfer-ownership": () => refused(409, "ownership can only go to an Admin: make them one first", "not_an_admin") });
     renderApp("/members");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Transfer ownership" }));

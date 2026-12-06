@@ -1,3 +1,4 @@
+import { ERROR_CODES, codeOfStatus, type ApiErrorCode } from "./errorCodes";
 import type {
   AuthStatus,
   Cause,
@@ -22,29 +23,7 @@ import type {
   TestStatus,
 } from "./types";
 
-/** What went wrong, named by us from the status and the server's wording. The server sends only a
- * status and a `detail` text, no machine code; `codeOf` is the one place that reads the wording. */
-export type ApiErrorCode =
-  | "unauthorized"
-  | "csrf"
-  | "forbidden"
-  | "unverified"
-  | "removed"
-  | "setup_code"
-  | "registration_closed"
-  | "no_accounts"
-  | "not_found"
-  | "bad_link"
-  | "validation"
-  | "throttled"
-  | "busy"
-  | "no_mail"
-  | "owner_protected"
-  | "wrong_password"
-  | "not_an_admin"
-  | "already_member"
-  | "conflict"
-  | "unknown";
+export type { ApiErrorCode };
 
 /** One problem of a 422: the field it is about (the last place in the server's `loc`) and why. */
 export interface FieldProblem {
@@ -52,33 +31,16 @@ export interface FieldProblem {
   message: string;
 }
 
-const DETAIL_CODES: [string, ApiErrorCode][] = [
-  ["missing or wrong CSRF token", "csrf"],
-  ["verify your email first", "unverified"],
-  ["this account is no longer a member", "removed"],
-  ["the setup code is wrong", "setup_code"],
-  ["registration is closed", "registration_closed"],
-  ["accounts are not configured", "no_accounts"],
-  ["the server is busy", "busy"],
-  ["this server cannot send email", "no_mail"],
-  ["the Owner cannot be changed or removed", "owner_protected"],
-  ["Owner is granted only by", "owner_protected"],
-  ["the current password is wrong", "wrong_password"],
-  ["ownership can only go to an Admin", "not_an_admin"],
-];
+function isKnown(code: unknown): code is ApiErrorCode {
+  return typeof code === "string" && Object.hasOwn(ERROR_CODES, code);
+}
 
-function codeOf(status: number, detail: string | null): ApiErrorCode {
-  const named = DETAIL_CODES.find(([start]) => detail?.startsWith(start));
-  if (named) return named[1];
-  if (status === 409 && detail?.endsWith(" is already a member")) return "already_member";
-  if (status === 409) return "conflict";
-  if (status === 401) return "unauthorized";
-  if (status === 400) return "bad_link";
-  if (status === 403) return "forbidden";
-  if (status === 404) return "not_found";
-  if (status === 422) return "validation";
-  if (status === 429) return "throttled";
-  return "unknown";
+/** What went wrong, from the `code` the server sends beside `detail`. Without a usable code (an
+ * older server, a proxy's page, a code this client has never heard of) the status alone names it,
+ * as the server does for a status it has nothing more specific for. The wording of `detail` is
+ * never read: it is for a person and may change. */
+export function codeOf(status: number, code: unknown): ApiErrorCode {
+  return isKnown(code) ? code : codeOfStatus(status);
 }
 
 function problemsOf(detail: unknown[]): FieldProblem[] {
@@ -101,14 +63,14 @@ export class ApiError extends Error {
   /** Seconds the server asked the client to wait (`Retry-After`), if it did. */
   readonly retryAfter: number | null;
 
-  constructor(status: number, detail: unknown = null, retryAfter: number | null = null) {
+  constructor(status: number, detail: unknown = null, retryAfter: number | null = null, code: unknown = null) {
     super(status === 404 ? "not found" : `the server answered ${status}`);
     this.name = "ApiError";
     this.status = status;
     this.detail = typeof detail === "string" ? detail : null;
     this.problems = Array.isArray(detail) ? problemsOf(detail) : [];
     this.retryAfter = retryAfter;
-    this.code = codeOf(status, this.detail);
+    this.code = codeOf(status, code);
   }
 }
 
@@ -145,13 +107,16 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 
 async function failure(response: Response): Promise<ApiError> {
   let detail: unknown = null;
+  let code: unknown = null;
   try {
-    detail = ((await response.json()) as { detail?: unknown }).detail ?? null;
+    const body = (await response.json()) as { detail?: unknown; code?: unknown } | null;
+    detail = body?.detail ?? null;
+    code = body?.code ?? null;
   } catch {
     // Not JSON (a proxy's page): the status alone says what happened.
   }
   const wait = Number(response.headers.get("Retry-After"));
-  return new ApiError(response.status, detail, Number.isFinite(wait) && wait > 0 ? wait : null);
+  return new ApiError(response.status, detail, Number.isFinite(wait) && wait > 0 ? wait : null, code);
 }
 
 /** The status route hands out the CSRF cookie when the browser has none. */

@@ -56,9 +56,9 @@ describe("actorOf and detailPairs", () => {
 
 describe("what to say about a failure", () => {
   it.each([
-    [new ApiError(409, "you hold 50"), /50 open tokens/],
+    [new ApiError(409, "x", null, "limit"), /50 open tokens/],
     [new ApiError(403, "no"), /Your role no longer allows this/],
-    [new ApiError(403, "this account is no longer a member"), /Your role no longer allows this/],
+    [new ApiError(403, "x", null, "removed"), /Your role no longer allows this/],
     [new ApiError(404, "no such token"), /already gone/],
     [new ApiError(500, null), "Something went wrong (500). Try again."],
     [new TypeError("offline"), "Could not reach the server. Check your connection and try again."],

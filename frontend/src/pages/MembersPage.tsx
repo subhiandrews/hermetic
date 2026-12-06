@@ -361,6 +361,7 @@ export function MembersPage() {
 
       {dialog?.kind === "invite" ? (
         <InviteDialog
+          memberEmails={people.map((person) => person.email)}
           onClose={close}
           onSent={(sent) => done(sent.length === 1 ? `Invitation sent to ${sent[0]?.email}.` : `${sent.length} invitations sent.`)}
         />

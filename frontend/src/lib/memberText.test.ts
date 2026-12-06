@@ -7,31 +7,30 @@ import { GRANTABLE_ROLES, ROLES } from "./roles";
 
 describe("how a member request's failure is named", () => {
   it.each([
-    [403, "the Owner cannot be changed or removed: transfer ownership first", "owner_protected"],
-    [403, "Owner is granted only by transferring ownership", "owner_protected"],
-    [403, "the current password is wrong", "wrong_password"],
-    [403, "only an Admin or the Owner can do this", "forbidden"],
-    [404, "there is no such member", "not_found"],
-    [409, "ownership can only go to an Admin: make them one first", "not_an_admin"],
-    [409, "marco@acme.example is already a member", "already_member"],
-    [409, "a person may hold 20 open tokens: revoke one first", "conflict"],
-  ])("%i %s is %s", (status, detail, code) => {
-    expect(new ApiError(status, detail).code).toBe(code);
+    [403, "owner_protected"],
+    [403, "wrong_password"],
+    [403, "forbidden"],
+    [404, "not_found"],
+    [409, "not_an_admin"],
+    [409, "already_member"],
+    [409, "limit"],
+  ])("a %i with the code %s is named by it", (status, code) => {
+    expect(new ApiError(status, "words", null, code).code).toBe(code);
   });
 
   it("calls the rules' answers refusals, and a throttle, a busy server or a lost connection not", () => {
-    expect(isRefusal(new ApiError(403, "the Owner cannot be changed or removed: x"))).toBe(true);
+    expect(isRefusal(new ApiError(403, "x", null, "owner_protected"))).toBe(true);
     expect(isRefusal(new ApiError(409, "something"))).toBe(true);
     expect(isRefusal(new ApiError(429, "slow down"))).toBe(false);
-    expect(isRefusal(new ApiError(503, "the server is busy checking passwords"))).toBe(false);
+    expect(isRefusal(new ApiError(503, "x", null, "busy"))).toBe(false);
     expect(isRefusal(new TypeError("Failed to fetch"))).toBe(false);
   });
 
   it("words a refusal in ours and the rest as the dashboard always does, never quoting the server", () => {
-    expect(refusalText(new ApiError(403, "the Owner cannot be changed or removed: transfer ownership first"))).toMatch(
+    expect(refusalText(new ApiError(403, "x", null, "owner_protected"))).toMatch(
       /^The Owner cannot be changed or removed\./,
     );
-    expect(memberFailureText(new ApiError(409, "marco@acme.example is already a member"))).toBe("That person is already in the workspace.");
+    expect(memberFailureText(new ApiError(409, "x", null, "already_member"))).toBe("That person is already in the workspace.");
     expect(memberFailureText(new ApiError(429, "x", 90))).toBe("Too many requests. Try again in 2 minutes.");
     expect(memberFailureText(new TypeError("Failed to fetch"))).toMatch(/Could not reach the server/);
   });

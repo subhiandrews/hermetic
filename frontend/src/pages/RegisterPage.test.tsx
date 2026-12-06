@@ -146,7 +146,7 @@ describe("Register", () => {
   });
 
   it("puts a wrong setup code next to the setup code field and focuses it", async () => {
-    stubRegister(() => refused(403, "the setup code is wrong: it is printed in the server log"));
+    stubRegister(() => refused(403, "the setup code is wrong: it is printed in the server log", "setup_code"));
     renderApp("/register");
     const user = userEvent.setup();
     await screen.findByLabelText("Work email");
@@ -165,7 +165,7 @@ describe("Register", () => {
       "/api/auth/status$": () => ({ accounts: true, setup: !closed, registration_open: !closed, email: true, signed_in: false }),
       "/api/auth/register$": () => {
         closed = true;
-        return refused(403, "registration is closed: people join by invitation");
+        return refused(403, "registration is closed: people join by invitation", "registration_closed");
       },
     });
     renderApp("/register");
@@ -191,8 +191,8 @@ describe("Register", () => {
   it.each([
     ["a 422 with no known field", () => refused(422, "the body is not valid JSON"), /Something went wrong \(422\)/],
     ["a throttled address", () => refused(429, "too many attempts: wait before trying again", { "Retry-After": "120" }), /Try again in 2 minutes/],
-    ["a server that cannot send mail", () => refused(503, "this server cannot send email: start it with --smtp-host"), /cannot send email: start it with --smtp-host/],
-    ["a server too busy", () => refused(503, "the server is busy checking passwords: try again", { "Retry-After": "1" }), /server is busy/],
+    ["a server that cannot send mail", () => refused(503, "this server cannot send email: start it with --smtp-host", "no_mail"), /This server cannot send email/],
+    ["a server too busy", () => refused(503, "the server is busy checking passwords: try again", { "Retry-After": "1" }, "busy"), /server is busy/],
     ["a server error", () => refused(500, "internal server error"), /Something went wrong \(500\)/],
   ])("explains %s without quoting anything else", async (_name, answer, words) => {
     stubRegister(answer);

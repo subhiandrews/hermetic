@@ -1,6 +1,7 @@
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
+import { codeOfStatus, type ApiErrorCode } from "../api/errorCodes";
 import { App, makeQueryClient } from "../App";
 import type { Role } from "../lib/roles";
 import type {
@@ -183,9 +184,19 @@ export function renderApp(path: string) {
   );
 }
 
-/** The server's answer to a refused request: a status and the detail it sends. */
-export function refused(status: number, detail: unknown, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify({ detail }), { status, headers });
+/** The server's answer to a refused request: a status, the detail it sends and the `code` beside it.
+ * Without a code of its own the answer carries the generic code of its status, as the server's does;
+ * pass `null` as the code for an answer without one (an older server, a proxy's page). The third
+ * argument is the response headers, or the code when there are none. */
+export function refused(
+  status: number,
+  detail: unknown,
+  headers: Record<string, string> | ApiErrorCode = {},
+  code?: ApiErrorCode | null,
+): Response {
+  const [sentHeaders, named] = typeof headers === "string" ? [{}, headers] : [headers, code];
+  const body = named === null ? { detail } : { detail, code: named ?? codeOfStatus(status) };
+  return new Response(JSON.stringify(body), { status, headers: sentHeaders });
 }
 
 export function me(role: Role, overrides: Partial<Me["user"]> = {}): Me {
