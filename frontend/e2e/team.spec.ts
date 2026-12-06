@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 
 // The accounts flow, as people take it: the Owner registers and verifies, signs in, invites a
 // Developer, and the invitee accepts and lands in the workspace, makes an API token and the Owner
-// finds the acceptance in the audit log.
+// finds the acceptance in the audit log. Then the invitee leaves, and the Owner sees them gone.
 //
 // Needs the stack of docker/docker-compose.dashboard.yml started with
 //   HERMETIC_LOG_MAIL_LINKS=true  and  HERMETIC_PUBLIC_URL=<the address the browser uses>
@@ -50,7 +50,7 @@ function localLink(link: string): string {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-test("register, verify, sign in, invite, accept, make a token, and see it in the audit log", async ({ page, browser }) => {
+test("register, verify, sign in, invite, accept, make a token, see it in the audit log, and leave", async ({ page, browser }) => {
   const stamp = `${Date.now()}`;
   const ownerEmail = `owner-${stamp}@e2e.example`;
   const inviteeEmail = `dev-${stamp}@e2e.example`;
@@ -122,15 +122,33 @@ test("register, verify, sign in, invite, accept, make a token, and see it in the
     await expect(secret).toContainText("You will not see this again.");
     await secret.getByRole("button", { name: "I have saved the token" }).click();
     await expect(guest.getByRole("row", { name: /e2e/ })).toBeVisible();
+
+    // The Owner sees the person as a member, and the acceptance in the audit log.
+    await page.reload();
+    await expect(page.getByRole("table", { name: "Members" }).getByRole("row", { name: /Dev Eloper/ })).toContainText("Developer");
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Audit log" }).click();
+    const events = page.getByRole("table", { name: "Audit events" });
+    await expect(events.getByRole("row", { name: /invite\.accepted/ })).toBeVisible();
+    await expect(events.getByRole("row", { name: /token\.created/ })).toBeVisible();
+
+    // The Developer leaves, confirming with their own password, and lands on sign-in with a notice.
+    await guest.getByRole("button", { name: "Leave workspace…" }).click();
+    const leave = guest.getByRole("alertdialog", { name: "Leave this workspace?" });
+    await leave.getByLabel("Your password").fill(inviteePassword);
+    await leave.getByRole("button", { name: "Leave workspace" }).click();
+    await expect(guest).toHaveURL(/\/sign-in/);
+    await expect(guest.getByText("You left the workspace. Your sessions and tokens there have ended.")).toBeVisible();
+
+    // The Owner no longer sees them as a member, and the audit log records that they left.
+    await page.reload();
+    await expect(events.getByRole("row", { name: /member\.left/ })).toBeVisible();
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Members" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Members" })).toBeVisible();
+    // Wait for the table to hold someone (the Owner) first, or "no such row" passes while it still loads.
+    const members = page.getByRole("table", { name: "Members" });
+    await expect(members.getByRole("row", { name: new RegExp(ownerEmail) })).toBeVisible();
+    await expect(members.getByRole("row", { name: /Dev Eloper/ })).toHaveCount(0);
   } finally {
     await context.close();
   }
-
-  // The Owner sees the person as a member, and the acceptance in the audit log.
-  await page.reload();
-  await expect(page.getByRole("table", { name: "Members" }).getByRole("row", { name: /Dev Eloper/ })).toContainText("Developer");
-  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Audit log" }).click();
-  const events = page.getByRole("table", { name: "Audit events" });
-  await expect(events.getByRole("row", { name: /invite\.accepted/ })).toBeVisible();
-  await expect(events.getByRole("row", { name: /token\.created/ })).toBeVisible();
 });
