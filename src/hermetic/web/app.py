@@ -1,16 +1,20 @@
-"""The API behind the web UI: the run history as JSON under /api and, when a token is configured,
-an endpoint that accepts runs from `hermetic run`. The UI is the separate `frontend/` app."""
+"""The API behind the web UI: the run history as JSON under /api and an endpoint that accepts runs
+from `hermetic run` (with a shared or personal API token). The UI is the separate `frontend/`
+app."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import secrets
 import threading
 import traceback
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, Security
 from fastapi import Path as PathParam
@@ -31,6 +35,7 @@ from hermetic.history import (
     ResultNotFoundError,
     ResultsPage,
     RunCanary,
+    RunConflictError,
     RunNotFoundError,
     RunRecord,
     RunStore,
@@ -44,14 +49,19 @@ from hermetic.history import (
     summarize,
 )
 from hermetic.history.accounts import AccountError
+from hermetic.history.store import AttributingRunStore, Attribution
 from hermetic.net import LOOPBACK_NAMES
+from hermetic.web.auth.audit_routes import add_audit_routes
 from hermetic.web.auth.member_routes import add_member_routes
 from hermetic.web.auth.models import REQUEST_MODELS
-from hermetic.web.auth.network import SESSION_COOKIE
+from hermetic.web.auth.network import SESSION_COOKIE, client_ip
 from hermetic.web.auth.permissions import DASHBOARD_READ, INGEST, declare
 from hermetic.web.auth.routes import add_account_routes
-from hermetic.web.auth.service import Accounts
+from hermetic.web.auth.service import Accounts, IngestActor
+from hermetic.web.auth.token_routes import add_token_routes
 from hermetic.web.body import read_limited
+from hermetic.web.masking import Unmaskable, mask_record
+from hermetic.web.retention import run_retention
 
 LOOPBACK_HOSTS = tuple(f"[{n}]" if ":" in n else n for n in LOOPBACK_NAMES)  # as in a Host header
 WILDCARD = "*"
@@ -69,10 +79,13 @@ Accounts. A server on a database history keeps accounts. Until the first one is 
 (setup mode) reads are open, as on a server with no accounts; after that every read needs a
 session (a cookie set by `POST /api/auth/sign-in`, with the CSRF token sent back in
 `X-CSRF-Token` on state-changing requests). Each operation's minimum access is its `x-access`
-(`public`, `authenticated`, `shared-token`, or a role).
+(`public`, `authenticated`, `api-token`, or a role).
 
-Sending a run (`POST`) needs the bearer token the server was started with
-(`HERMETIC_API_TOKEN`); without one, ingest is off. Every response carries
+Sending a run (`POST`) needs a bearer token: a personal API token (made by a Developer, an
+Admin or the Owner at `POST /api/tokens`, which can only record runs) or the shared token the
+server was started with (`HERMETIC_API_TOKEN`, deprecated, accepted until the Owner turns it
+off). A server with neither configured and no accounts has ingest off. The server masks
+credentials in every record it is sent before storing it. Every response carries
 `Cache-Control: no-store` and the security headers; a request whose `Host` header is not on the
 server's allowed list is refused with 421.
 """
@@ -124,19 +137,36 @@ _NO_RESULT: dict[int | str, dict[str, object]] = {
     404: {"description": "No such run, or no such test in it.", "model": Problem}
 }
 _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
-    401: {"description": "The bearer token is missing or wrong.", "model": Problem},
+    401: {
+        "description": (
+            "The bearer token is missing, wrong, revoked, or its owner is no longer a "
+            "Developer or above, or it is the shared token and the Owner turned that off. All "
+            "answer alike, and the run is not stored."
+        ),
+        "model": Problem,
+    },
     403: {
-        "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN`.",
+        "description": (
+            "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet."
+        ),
+        "model": Problem,
+    },
+    409: {
+        "description": (
+            "A run with this id was recorded by someone else, and a personal token cannot "
+            "replace it. Send the run under a new id."
+        ),
         "model": Problem,
     },
     413: {"description": "The body is larger than 10 MiB.", "model": Problem},
     422: {
         "description": (
             "The body is not a valid run record, the run's `service` differs from the address, "
-            "the `run_id` is not valid, or the record's `schema_version` is newer than the "
+            "the `run_id` is not valid, the record's `schema_version` is newer than the "
             "server's (the message names both versions; upgrade the server, or send a record "
-            "this server's version can read). For a bad record `detail` lists `{loc, msg}` "
-            "problems (never the input); otherwise it is a message."
+            "this server's version can read), or it holds more distinct credentials than the "
+            "server can mask. For a bad record `detail` lists `{loc, msg}` problems (never "
+            "the input); otherwise it is a message."
         )
     },
 }
@@ -145,7 +175,10 @@ _CAUSE_DOC = "Keep only failures with this cause."
 _LIMIT_DOC = "The most runs to return, newest first."
 _SERVICE = PathParam(description="The service name.")
 _RUN_ID = PathParam(description="The run id, unique only within its service.")
-_bearer = HTTPBearer(auto_error=False, description="The server's `HERMETIC_API_TOKEN`.")
+_bearer = HTTPBearer(
+    auto_error=False,
+    description="A personal API token (`hm_...`), or the shared `HERMETIC_API_TOKEN`.",
+)
 
 
 def _too_new(version: int) -> str:
@@ -235,16 +268,35 @@ def create_app(
 ) -> FastAPI:
     """The app over `store`. `allowed_hosts` are the host names it answers to; "*" allows any.
 
-    Runs are accepted only with `ingest_token` as a bearer token; without one, ingest is off.
-    With `accounts` the server keeps accounts (see "Accounts" in docs/architecture.md); without
-    them it behaves as it did before they existed and the account routes answer 404.
+    Without accounts, runs are accepted only with `ingest_token` as a bearer token; without one,
+    ingest is off. With `accounts` (see "Accounts" in docs/architecture.md) a personal API token
+    is accepted too, and `ingest_token` only while the Owner leaves it on; without accounts the
+    server behaves as it did before they existed and the account routes answer 404.
     """
+    if accounts is not None:
+        if not hasattr(store, "save_attributed"):
+            raise ValueError("accounts need a history that records who sent a run (a database)")
+        accounts.legacy_configured = bool(ingest_token)
     # Entries are compared like a `Host` header, by name: "example.test:8080" is "example.test".
     allowed = frozenset(hostname(host) for host in allowed_hosts)
     if "" in allowed:  # it would also match a request that sends no Host header
         raise ValueError("an allowed host cannot be empty")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # With accounts the server holds an audit trail: the retention job runs with it.
+        job = asyncio.create_task(run_retention(accounts)) if accounts is not None else None
+        try:
+            yield
+        finally:
+            if job is not None:
+                job.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await job
+
     # The interactive docs load script from a CDN, which the policy above does not allow.
     app = FastAPI(
+        lifespan=lifespan,
         title="Hermetic run history API",
         summary="Services, runs, results and failure curls recorded by `hermetic run`.",
         description=_DESCRIPTION,
@@ -259,6 +311,8 @@ def create_app(
     app.state.accounts = accounts
     add_account_routes(app)
     add_member_routes(app)
+    add_token_routes(app)
+    add_audit_routes(app)
     _document_accounts(app)
 
     @app.middleware("http")
@@ -310,16 +364,35 @@ def create_app(
         with save_lock:
             store.save(record)
 
-    def authorize(request: Request) -> None:
-        if not ingest_token:
-            raise HTTPException(403, "ingest is off: start the server with HERMETIC_API_TOKEN set")
+    def save_attributed(store: AttributingRunStore, record: RunRecord, who: Attribution) -> None:
+        # The same lock: the store deletes a run with this id and then writes it, so two at once
+        # would collide on the key.
+        with save_lock:
+            store.save_attributed(record, who)
+
+    async def authorize(request: Request) -> IngestActor | None:
+        """Who may send a run. Without accounts: the shared token, as it always was. With
+        them: a personal token (its owner's role read now) or the shared token while the Owner
+        leaves it on. Every refusal reads alike."""
+        refused = HTTPException(
+            401, "missing or wrong token", headers={"WWW-Authenticate": "Bearer"}
+        )
         scheme, _, credential = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not secrets.compare_digest(
-            credential.encode(), ingest_token.encode()
-        ):
-            raise HTTPException(
-                401, "missing or wrong token", headers={"WWW-Authenticate": "Bearer"}
-            )
+        bearer = credential if scheme.lower() == "bearer" else ""
+        if accounts is None:
+            if not ingest_token:
+                raise HTTPException(
+                    403, "ingest is off: start the server with HERMETIC_API_TOKEN set"
+                )
+            if not bearer or not secrets.compare_digest(bearer.encode(), ingest_token.encode()):
+                raise refused
+            return None
+        if not ingest_token and not await accounts.has_workspace():
+            raise HTTPException(403, "ingest is off: start the server with HERMETIC_API_TOKEN set")
+        actor = await accounts.authenticate_ingest(bearer, ingest_token)
+        if actor is None:
+            raise refused
+        return actor
 
     @app.get(
         "/api/runs",
@@ -392,7 +465,9 @@ def create_app(
         """Store a run record under `service`. Needs `Authorization: Bearer <token>`. The
         record's `service` must equal the address and its `run_id` must be valid. Answers with
         the run's summary."""
-        authorize(request)  # before the body is read, so an unauthenticated client costs nothing
+        # Before the body is read, so an unauthenticated client never costs a body (with accounts it
+        # still costs the token lookup).
+        actor = await authorize(request)
         body = await read_limited(request, MAX_INGEST_BYTES, "the run")
         try:
             record = await run_in_threadpool(RunRecord.model_validate_json, body)
@@ -416,7 +491,26 @@ def create_app(
         if not is_valid_run_id(record.run_id):
             raise HTTPException(422, "the run id is not valid")
         try:
-            await run_in_threadpool(save_run, record)  # file I/O must not block the event loop
+            # What this client leaked must not become everyone's: mask, whoever sent it.
+            record = await run_in_threadpool(mask_record, record)
+        except Unmaskable as exc:
+            raise HTTPException(422, str(exc)) from None
+        try:
+            if actor is None or accounts is None:
+                await run_in_threadpool(save_run, record)  # file I/O must not block the loop
+            else:
+                who = Attribution(
+                    user_id=actor.user_id,
+                    token_id=actor.token_id,
+                    source_ip=client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
+                    now=accounts.clock(),
+                )
+                attributing = cast(AttributingRunStore, store)
+                await run_in_threadpool(save_attributed, attributing, record, who)
+        except RunConflictError:
+            raise HTTPException(
+                409, "a run with this id was recorded by someone else; send it under a new id"
+            ) from None
         except RunStoreError as exc:  # the message can quote stored data: log only the kind
             _logger.warning("run could not be saved (%s)", type(exc).__name__)
             raise HTTPException(500, "the run could not be saved") from exc

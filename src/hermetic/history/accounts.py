@@ -17,6 +17,8 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal, Protocol
 
+MAX_TOKENS = 50  # open personal tokens one person may hold
+
 
 class Role(StrEnum):
     """What a person may do in a workspace. Ordered: each role includes the ones below it."""
@@ -47,6 +49,7 @@ MemberRule = Literal[
     "owner_protected",  # the Owner cannot be changed or removed, and Owner is never granted
     "already_member",  # the address belongs to a member
     "not_an_admin",  # ownership goes to an Admin only
+    "limit",  # a person already holds as many tokens as one may
 ]
 
 
@@ -119,6 +122,55 @@ class AuditEntry:
     target: str | None = None
     detail: dict[str, Any] = field(default_factory=dict)
     source_ip: str | None = None
+
+
+@dataclass(frozen=True)
+class ApiTokenRecord:
+    """A personal API token as a list shows it: never the secret, only its prefix."""
+
+    id: int
+    user_id: int
+    owner_email: str
+    name: str
+    prefix: str
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+@dataclass(frozen=True)
+class TokenAuth:
+    """Whose token it was and what that person may do now (not when it was made)."""
+
+    token_id: int
+    user_id: int
+    org_id: int
+    role: Role
+
+
+@dataclass(frozen=True)
+class AuditRecord:
+    """One audit event as the trail shows it. The actor's name and email are those the person
+    has now (an event keeps only their id); a person without an account has neither."""
+
+    id: int
+    created_at: datetime
+    action: str
+    actor_user_id: int | None
+    actor_name: str | None
+    actor_email: str | None
+    target: str | None
+    detail: dict[str, Any]
+    source_ip: str | None
+
+
+@dataclass(frozen=True)
+class AuditFilter:
+    """Which events to read: all of them, narrowed by person, action and a date range."""
+
+    person: int | None = None
+    action: str | None = None
+    since: datetime | None = None  # inclusive
+    until: datetime | None = None  # exclusive
 
 
 class AccountStore(Protocol):
@@ -338,6 +390,85 @@ class AccountStore(Protocol):
 
     def record(self, entry: AuditEntry, now: datetime) -> None:
         """Write an audit event that no state change carries (a throttled sign-in)."""
+        ...
+
+    # --- personal API tokens ---
+
+    def create_token(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        name: str,
+        token_hash: str,
+        prefix: str,
+        now: datetime,
+        source_ip: str | None,
+    ) -> ApiTokenRecord:
+        """Add a token for the actor, who must still be a Developer or above (`forbidden`) and
+        hold fewer than `MAX_TOKENS` open ones (`limit`). Writes `token.created`."""
+        ...
+
+    def list_tokens(self, *, org_id: int, user_id: int | None) -> Sequence[ApiTokenRecord]:
+        """The open (not revoked) tokens of one person, or of everyone when `user_id` is None,
+        newest first."""
+        ...
+
+    def revoke_token(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        token_id: int,
+        now: datetime,
+        source_ip: str | None,
+    ) -> None:
+        """End an open token: the actor's own, or anyone's for an Admin or the Owner. Another
+        person's token is `not_found` to a Developer. Writes `token.revoked`."""
+        ...
+
+    def authenticate_token(self, *, token_hash: str, now: datetime) -> TokenAuth | None:
+        """Whose open token this is, with the role its owner has now; None for an unknown or
+        revoked token, an owner who is no longer a member or is a Viewer. Stamps `last_used_at`
+        at most once a minute."""
+        ...
+
+    # --- the legacy shared token ---
+
+    def legacy_token_enabled(self) -> bool:
+        """Whether the shared `HERMETIC_API_TOKEN` may still record runs (true until the Owner
+        turns it off, and before any workspace exists)."""
+        ...
+
+    def set_legacy_token(
+        self,
+        *,
+        org_id: int,
+        actor_user_id: int,
+        enabled: bool,
+        now: datetime,
+        source_ip: str | None,
+    ) -> bool:
+        """Turn the shared token on or off (`forbidden` unless the actor is the Owner). Writes
+        `legacy_token.changed` (nothing when it already is so); returns the new state."""
+        ...
+
+    # --- the audit trail ---
+
+    def list_audit(
+        self, *, filter: AuditFilter, before_id: int | None, limit: int
+    ) -> Sequence[AuditRecord]:
+        """Events matching `filter`, newest first, at most `limit`, those with an id below
+        `before_id` (the page after the last one read) when given."""
+        ...
+
+    def newest_audit_id(self) -> int:
+        """The id of the newest event, or 0 when there is none."""
+        ...
+
+    def purge_audit(self, *, older_than: datetime, now: datetime) -> int:
+        """Delete the events created before `older_than` (the retention job: nothing else
+        removes one) and say how many went. Writes `audit.purged` when any did."""
         ...
 
 

@@ -8,8 +8,8 @@ A route says one of:
 - `DASHBOARD_READ`: the run history's reads, which need a session (any role) once the install
   has accounts, and stay open before the first account exists (setup mode) and on a server with
   no accounts, exactly as before accounts existed;
-- `INGEST`: the legacy shared `HERMETIC_API_TOKEN` (checked by the route; no cookie is read, so
-  CSRF has nothing to protect).
+- `INGEST`: a personal API token or the legacy shared `HERMETIC_API_TOKEN` (checked by the route;
+  no cookie is read, so CSRF has nothing to protect).
 
 `tests/unit/test_permissions.py` fails when a route under /api has none of them. Handlers see
 only a `SessionContext` (user, workspace, role), never how the person signed in, so a new
@@ -45,7 +45,7 @@ class Kind(StrEnum):
     authenticated = "authenticated"
     role = "role"
     read = "read"
-    shared_token = "shared-token"
+    api_token = "api-token"
 
 
 @dataclass(frozen=True)
@@ -61,12 +61,12 @@ class Permission:
     async def __call__(self, request: Request) -> SessionContext | None:
         accounts: Accounts | None = request.app.state.accounts
         if accounts is None:  # no accounts on this server: reads as before, account routes absent
-            if self.kind in (Kind.public, Kind.read, Kind.shared_token):
+            if self.kind in (Kind.public, Kind.read, Kind.api_token):
                 return None
             raise HTTPException(404, NO_ACCOUNTS)
-        if request.method not in SAFE_METHODS and self.kind is not Kind.shared_token:
+        if request.method not in SAFE_METHODS and self.kind is not Kind.api_token:
             _check_csrf(request)
-        if self.kind in (Kind.public, Kind.shared_token):
+        if self.kind in (Kind.public, Kind.api_token):
             return None
         if self.kind is Kind.read and not await accounts.has_workspace():
             return None  # setup mode: nobody can sign in yet
@@ -88,7 +88,7 @@ def _check_csrf(request: Request) -> None:
 PUBLIC = Permission(Kind.public)
 AUTHENTICATED = Permission(Kind.authenticated)
 DASHBOARD_READ = Permission(Kind.read, Role.viewer)
-INGEST = Permission(Kind.shared_token)
+INGEST = Permission(Kind.api_token)
 
 
 def require(role: Role) -> Permission:

@@ -1135,6 +1135,18 @@ def serve(
             "host in front of the bundled nginx).",
         ),
     ] = 1,
+    audit_retention_days: Annotated[
+        int | None,
+        typer.Option(
+            "--audit-retention-days",
+            envvar="HERMETIC_AUDIT_RETENTION_DAYS",
+            min=1,
+            max=36500,
+            help="Days the audit trail keeps an event (default 400). A job at startup and then "
+            "daily removes older ones; nothing else deletes an event. They hold names, ids, the "
+            "email an invitation went to and the source IP of a request.",
+        ),
+    ] = None,
     smtp_host: Annotated[
         str | None,
         typer.Option(
@@ -1251,6 +1263,7 @@ def serve(
                 public_url=public_url,
                 trusted_proxy=trusted_proxy,
                 proxy_hops=proxy_hops,
+                audit_retention_days=audit_retention_days,
             ),
         )
     except AccountSetupError as exc:

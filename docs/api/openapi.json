@@ -33,6 +33,128 @@
         "title": "AcceptInvitationRequest",
         "type": "object"
       },
+      "AuditEventOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Email"
+          },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for an event no person caused.",
+            "title": "Actor User Id"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "description": "Small facts about the event; never a password, a token or a body.",
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "source_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ip"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "action",
+          "actor_user_id",
+          "actor_name",
+          "actor_email",
+          "target",
+          "detail",
+          "source_ip"
+        ],
+        "title": "AuditEventOut",
+        "type": "object"
+      },
+      "AuditPageOut": {
+        "properties": {
+          "events": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/AuditEventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `before` for the next, older page; null when there is none.",
+            "title": "Next Before"
+          }
+        },
+        "required": [
+          "events",
+          "next_before"
+        ],
+        "title": "AuditPageOut",
+        "type": "object"
+      },
       "AuthStatus": {
         "description": "What a signed-out page needs to know. Public.",
         "properties": {
@@ -549,6 +671,23 @@
         "title": "CodeCoverage",
         "type": "object"
       },
+      "CreateTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "What the token is for, such as `ci` or `laptop`.",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CreateTokenRequest",
+        "type": "object"
+      },
       "EmailRequest": {
         "additionalProperties": false,
         "properties": {
@@ -990,6 +1129,54 @@
           "invitations"
         ],
         "title": "InvitedOut",
+        "type": "object"
+      },
+      "LegacyTokenOut": {
+        "description": "The shared HERMETIC_API_TOKEN, which personal tokens replace.",
+        "properties": {
+          "accepted": {
+            "description": "Whether a run sent with the shared token is accepted now.",
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "configured": {
+            "description": "Whether the server was started with the shared token.",
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "deprecated": {
+            "const": true,
+            "default": true,
+            "title": "Deprecated",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "The Owner's switch. On until the Owner turns it off.",
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured",
+          "enabled",
+          "accepted"
+        ],
+        "title": "LegacyTokenOut",
+        "type": "object"
+      },
+      "LegacyTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "Whether the shared HERMETIC_API_TOKEN may still record runs.",
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "LegacyTokenRequest",
         "type": "object"
       },
       "LineMark": {
@@ -2266,6 +2453,123 @@
         "title": "TestResult",
         "type": "object"
       },
+      "TokenCreatedOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until it is used; written at most once a minute.",
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "prefix": {
+            "description": "The first characters of the token, to tell tokens apart.",
+            "title": "Prefix",
+            "type": "string"
+          },
+          "secret": {
+            "description": "The token itself, for `HERMETIC_API_TOKEN`. Shown this once: only its hash is kept, so a lost one cannot be read back, only replaced.",
+            "title": "Secret",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "Whose token it is.",
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "created_at",
+          "last_used_at",
+          "user_id",
+          "owner_email",
+          "secret"
+        ],
+        "title": "TokenCreatedOut",
+        "type": "object"
+      },
+      "TokenOut": {
+        "description": "A personal API token as a list shows it. The secret is never in a list.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until it is used; written at most once a minute.",
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "prefix": {
+            "description": "The first characters of the token, to tell tokens apart.",
+            "title": "Prefix",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "Whose token it is.",
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "created_at",
+          "last_used_at",
+          "user_id",
+          "owner_email"
+        ],
+        "title": "TokenOut",
+        "type": "object"
+      },
       "TokenRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2281,6 +2585,22 @@
           "token"
         ],
         "title": "TokenRequest",
+        "type": "object"
+      },
+      "TokensOut": {
+        "properties": {
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/TokenOut"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tokens"
+        ],
+        "title": "TokensOut",
         "type": "object"
       },
       "TransferOwnershipRequest": {
@@ -2400,7 +2720,7 @@
     },
     "securitySchemes": {
       "HTTPBearer": {
-        "description": "The server's `HERMETIC_API_TOKEN`.",
+        "description": "A personal API token (`hm_...`), or the shared `HERMETIC_API_TOKEN`.",
         "scheme": "bearer",
         "type": "http"
       },
@@ -2413,7 +2733,7 @@
     }
   },
   "info": {
-    "description": "The run history behind the Hermetic dashboard: services, their runs, the results of a run and\nthe curl commands that reproduce its failures. Everything under `/api` is JSON.\n\nAccounts. A server on a database history keeps accounts. Until the first one is registered\n(setup mode) reads are open, as on a server with no accounts; after that every read needs a\nsession (a cookie set by `POST /api/auth/sign-in`, with the CSRF token sent back in\n`X-CSRF-Token` on state-changing requests). Each operation's minimum access is its `x-access`\n(`public`, `authenticated`, `shared-token`, or a role).\n\nSending a run (`POST`) needs the bearer token the server was started with\n(`HERMETIC_API_TOKEN`); without one, ingest is off. Every response carries\n`Cache-Control: no-store` and the security headers; a request whose `Host` header is not on the\nserver's allowed list is refused with 421.\n",
+    "description": "The run history behind the Hermetic dashboard: services, their runs, the results of a run and\nthe curl commands that reproduce its failures. Everything under `/api` is JSON.\n\nAccounts. A server on a database history keeps accounts. Until the first one is registered\n(setup mode) reads are open, as on a server with no accounts; after that every read needs a\nsession (a cookie set by `POST /api/auth/sign-in`, with the CSRF token sent back in\n`X-CSRF-Token` on state-changing requests). Each operation's minimum access is its `x-access`\n(`public`, `authenticated`, `api-token`, or a role).\n\nSending a run (`POST`) needs a bearer token: a personal API token (made by a Developer, an\nAdmin or the Owner at `POST /api/tokens`, which can only record runs) or the shared token the\nserver was started with (`HERMETIC_API_TOKEN`, deprecated, accepted until the Owner turns it\noff). A server with neither configured and no accounts has ingest off. The server masks\ncredentials in every record it is sent before storing it. Every response carries\n`Cache-Control: no-store` and the security headers; a request whose `Host` header is not on the\nserver's allowed list is refused with 421.\n",
     "summary": "Services, runs, results and failure curls recorded by `hermetic run`.",
     "title": "Hermetic run history API",
     "version": "1"
@@ -2489,6 +2809,338 @@
           "accounts"
         ],
         "x-access": "authenticated"
+      }
+    },
+    "/api/audit": {
+      "get": {
+        "description": "Events, newest first, filtered by person, action and date range. Page with\n`next_before`. An event names the person's id, name and email as they are now.",
+        "operationId": "listAudit",
+        "parameters": [
+          {
+            "description": "Only events caused by this user id.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events caused by this user id.",
+              "title": "Person"
+            }
+          },
+          {
+            "description": "Only this action, such as `run.recorded` or `token.created`.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9_.]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this action, such as `run.recorded` or `token.created`.",
+              "title": "Action"
+            }
+          },
+          {
+            "description": "Only events at or after this time (UTC if no zone).",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events at or after this time (UTC if no zone).",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Only events before this time (UTC if no zone).",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events before this time (UTC if no zone).",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "The `next_before` of the page before.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_before` of the page before.",
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low: only an Admin or the Owner reads the trail."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "A filter is not valid (an unknown shape, a number or date out of range)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read the audit trail",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
+      }
+    },
+    "/api/audit/export": {
+      "get": {
+        "description": "Everything that matches the filters, as a file. The export is itself an event\n(`audit.exported`), written first. In the CSV a cell that starts with `=`, `+`, `-`,\n`@`, a tab or a carriage return gets a leading single quote, so a name a person chose\ncannot run as a spreadsheet formula. A browser request that says (`Sec-Fetch-Site`) it\ncomes from another site or another origin of the same site is refused with 403, and no\nevent is written; same-origin and typed-in requests, and clients that send no such\nheader, are served.",
+        "operationId": "exportAudit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "csv",
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events caused by this user id.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events caused by this user id.",
+              "title": "Person"
+            }
+          },
+          {
+            "description": "Only this action, such as `run.recorded` or `token.created`.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9_.]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this action, such as `run.recorded` or `token.created`.",
+              "title": "Action"
+            }
+          },
+          {
+            "description": "Only events at or after this time (UTC if no zone).",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events at or after this time (UTC if no zone).",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Only events before this time (UTC if no zone).",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events before this time (UTC if no zone).",
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEventOut"
+                  },
+                  "type": "array"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Every event that matches, newest first."
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "The role is too low, or a browser says the request comes from another site or another origin of the same site (`Sec-Fetch-Site`): no event is written."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "A filter is not valid (an unknown shape, a number or date out of range)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Export the audit trail as CSV or JSON",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
       }
     },
     "/api/auth/password-reset": {
@@ -3973,7 +4625,7 @@
                 }
               }
             },
-            "description": "The bearer token is missing or wrong."
+            "description": "The bearer token is missing, wrong, revoked, or its owner is no longer a Developer or above, or it is the shared token and the Owner turned that off. All answer alike, and the run is not stored."
           },
           "403": {
             "content": {
@@ -3983,7 +4635,17 @@
                 }
               }
             },
-            "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN`."
+            "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A run with this id was recorded by someone else, and a personal token cannot replace it. Send the run under a new id."
           },
           "413": {
             "content": {
@@ -4004,7 +4666,7 @@
             "description": "The `Host` header is not one the server answers to (plain text)."
           },
           "422": {
-            "description": "The body is not a valid run record, the run's `service` differs from the address, the `run_id` is not valid, or the record's `schema_version` is newer than the server's (the message names both versions; upgrade the server, or send a record this server's version can read). For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message."
+            "description": "The body is not a valid run record, the run's `service` differs from the address, the `run_id` is not valid, the record's `schema_version` is newer than the server's (the message names both versions; upgrade the server, or send a record this server's version can read), or it holds more distinct credentials than the server can mask. For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message."
           },
           "500": {
             "content": {
@@ -4026,7 +4688,7 @@
         "tags": [
           "runs"
         ],
-        "x-access": "shared-token"
+        "x-access": "api-token"
       }
     },
     "/api/services/{service}/runs/{run_id}": {
@@ -4684,6 +5346,364 @@
           "results"
         ],
         "x-access": "viewer"
+      }
+    },
+    "/api/settings/legacy-token": {
+      "get": {
+        "description": "The shared `HERMETIC_API_TOKEN` is deprecated: personal tokens replace it. This says\nwhether the server has one and whether the Owner has left it on.",
+        "operationId": "getLegacyToken",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyTokenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say whether the shared API token still records runs",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "admin"
+      },
+      "put": {
+        "description": "Owner only. Off, the shared token gets 401 like any wrong one; personal tokens are\nnot affected.",
+        "operationId": "setLegacyToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegacyTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyTokenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A missing or wrong CSRF token, or a role that is too low."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Turn the shared API token off or on",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "owner"
+      }
+    },
+    "/api/tokens": {
+      "get": {
+        "description": "The person's open tokens, newest first: name, prefix, when made and last used. Never\nthe secret.",
+        "operationId": "listTokens",
+        "parameters": [
+          {
+            "description": "An Admin or the Owner: every person's tokens.",
+            "in": "query",
+            "name": "everyone",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "An Admin or the Owner: every person's tokens.",
+              "title": "Everyone",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokensOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A role that is too low (a Viewer; or `everyone` below Admin)."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List personal API tokens",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "developer"
+      },
+      "post": {
+        "description": "A named token that can only record runs: set it as `HERMETIC_API_TOKEN` for\n`hermetic run --history-dir <url>`. The reply holds the secret once; only its hash is\nkept. The token stops working when its owner is demoted to Viewer or removed, or when it\nis revoked.",
+        "operationId": "createToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A missing or wrong CSRF token, or a role that is too low."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history"
+          },
+          "409": {
+            "description": "The person already holds as many open tokens as one may (50)."
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Create a personal API token",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "developer"
+      }
+    },
+    "/api/tokens/{token_id}": {
+      "delete": {
+        "description": "The person's own token; an Admin or the Owner may revoke anyone's. It stops working\nat once.",
+        "operationId": "revokeToken",
+        "parameters": [
+          {
+            "description": "The token id (not the token).",
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "description": "The token id (not the token).",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "description": "A missing or wrong CSRF token, or a role that is too low."
+          },
+          "404": {
+            "description": "accounts are not configured on this server: they need a database history; or no open token with that id (also for another person's token, when the caller is a Developer)."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Revoke a personal API token",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "developer"
       }
     }
   },
