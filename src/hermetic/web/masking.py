@@ -30,6 +30,7 @@ unexpected) is refused with `Unmaskable`, never stored.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import shlex
@@ -383,6 +384,12 @@ def _within_limits(secrets: Secrets, record: RunRecord) -> None:
     if sum(map(len, values)) > MAX_SECRET_CHARS:
         raise Unmaskable("the record's credentials are too long together to mask")
     text_length = sum(map(len, _strings(record.model_dump(mode="python"))))
+    # A JSON body is scanned as re-serialised (`\uXXXX` for each non-ASCII character): count the
+    # growth too.
+    for exchange in _exchanges(record):
+        for body in (exchange.request_body, exchange.response_body):
+            if body and not body.isascii():
+                text_length += len(json.dumps(body)) - 2 - len(body)
     if _work(secrets, text_length) > MAX_WORK:
         raise Unmaskable("the record holds too much text for its credentials to mask")
 

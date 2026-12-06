@@ -213,6 +213,18 @@ def test_url_fragment_parameters_are_masked_and_collected() -> None:
     assert redact_url("http://h/p#section-2") == "http://h/p#section-2"
 
 
+def test_url_secrets_read_a_percent_encoded_link_nested_in_a_query() -> None:
+    from urllib.parse import quote
+
+    from hermetic.redact import url_secrets
+
+    for user in ("u", "me@corp.example"):
+        nested = quote(f"http://{user}:pw-m4rker@h/p", safe="")
+        assert url_secrets(f"http://svc/a?next={nested}").credentials == {"pw-m4rker"}
+        assert url_secrets(f"http://svc/a#back={nested}").credentials == {"pw-m4rker"}
+    assert url_secrets("//me@corp.example:pw2@h").credentials == {"pw2"}
+
+
 def test_url_secrets_include_the_encoded_form() -> None:
     from hermetic.redact import url_secrets
 

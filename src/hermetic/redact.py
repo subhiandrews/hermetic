@@ -375,7 +375,10 @@ def _mask_params(encoded: str) -> str:
 
 
 # `user:password@` in an address `urlsplit` may reject (read from the text, not parsed).
-USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:@?#]*:([^/\s?#]+)@")
+# The user part may hold `@` (an email address), as `web.masking`'s user-info pattern reads it;
+# it ends at the first colon, so the match stays linear in the authority.
+USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:?#]*:([^/\s?#]+)@")
+_NESTED_PASSWORD = re.compile(r"//[^/\s:?#]*:([^/\s?#]+)@")  # in a link inside a query value
 
 
 def url_secrets(url: str) -> Secrets:
@@ -395,6 +398,9 @@ def url_secrets(url: str) -> Secrets:
         if parts.password:
             found.credentials.add(parts.password)
     for encoded in (query, fragment):
+        # A link nested in a value is percent-encoded by clients (`?next=http%3A%2F%2Fu%3Apw%40h`)
+        decoded = unquote_plus(encoded)
+        found.credentials.update(m.group(1) for m in _NESTED_PASSWORD.finditer(decoded))
         for pair in encoded.split("&"):
             key, _, raw = pair.partition("=")
             if raw and _is_sensitive_key(unquote_plus(key)):
