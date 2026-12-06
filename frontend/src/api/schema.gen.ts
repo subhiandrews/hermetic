@@ -421,8 +421,8 @@ export interface paths {
         post?: never;
         /**
          * Remove a member
-         * @description Ends all their sessions and removes their membership. The Owner cannot be removed.
-         *     Their audit events and the runs they recorded stay.
+         * @description Ends all their sessions and removes their membership. The Owner cannot be removed,
+         *     and nobody removes themselves. Their audit events and the runs they recorded stay.
          */
         delete: operations["removeMember"];
         options?: never;

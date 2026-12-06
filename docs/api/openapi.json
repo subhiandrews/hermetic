@@ -4199,7 +4199,7 @@
     },
     "/api/members/{user_id}": {
       "delete": {
-        "description": "Ends all their sessions and removes their membership. The Owner cannot be removed.\nTheir audit events and the runs they recorded stay.",
+        "description": "Ends all their sessions and removes their membership. The Owner cannot be removed,\nand nobody removes themselves. Their audit events and the runs they recorded stay.",
         "operationId": "removeMember",
         "parameters": [
           {

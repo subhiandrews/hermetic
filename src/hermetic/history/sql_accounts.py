@@ -50,6 +50,7 @@ from hermetic.history.sql_store import make_engine
 TOUCH_EVERY = timedelta(seconds=60)  # a session's last-seen time is written at most this often
 _HINT = "is the database initialised? run `hermetic db upgrade`"
 OWNER_PROTECTED = "the Owner cannot be changed or removed: transfer ownership first"
+SELF_REMOVAL = "you cannot remove yourself: ask another Admin or the Owner"
 GRANT_OWNER = "Owner is granted only by transferring ownership"
 NOT_ADMIN = "only an Admin or the Owner can do this"
 NOT_DEVELOPER = "only a Developer, an Admin or the Owner can do this"
@@ -939,6 +940,8 @@ class SqlAccountStore:
                 raise MemberRuleError("not_found", "there is no such member")
             if Role(target.role) is Role.owner:
                 raise MemberRuleError("owner_protected", OWNER_PROTECTED)
+            if user_id == actor_user_id:
+                raise MemberRuleError("forbidden", SELF_REMOVAL)
             # The person, their audit events and the runs they recorded stay; their access goes.
             session.execute(delete(SessionRow).where(SessionRow.user_id == user_id))
             _revoke_issued(session, org_id, user_id, actor_user_id, now, source_ip)

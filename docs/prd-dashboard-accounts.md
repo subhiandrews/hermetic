@@ -39,7 +39,7 @@ A person has exactly one role in a workspace.
 Rules that always hold:
 
 - A workspace has exactly one Owner. The Owner is whoever registered it, until they transfer it to an Admin (they become an Admin). The Owner role is granted only by that transfer: the role menu offers Admin, Developer and Viewer, never Owner.
-- The Owner cannot be demoted, removed or leave; they must transfer ownership first. An Admin cannot change or remove the Owner, and cannot grant Owner.
+- Nobody removes themselves: the Owner must transfer ownership first, and an Admin asks another Admin or the Owner. The Owner cannot be demoted, removed or leave. An Admin cannot change or remove the Owner, and cannot grant Owner.
 - Because one Owner always exists, the workspace always has someone who can manage it, so there is no separate "last Admin" rule; a request that breaks any rule above is refused with the reason shown.
 - A control a role can never use is absent; a control the role normally has but cannot use now is disabled, with the reason beside it.
 
@@ -66,7 +66,7 @@ Rules that always hold:
 
 **Accept an invitation.** As an invitee I join.
 - The page shows the workspace and the role; the email is fixed by the invitation; I enter my name and create a password only.
-- The invitation counts as email verification. Expired, revoked and used links say so and tell me to ask an admin.
+- The invitation counts as email verification. An expired, revoked, used or unknown link gets one reply that does not say which (so a link reveals nothing about who invited whom), and tells me to ask an admin. The page shows the workspace and role only once the link is valid.
 
 **Members.**
 - Owners and Admins see everyone with role, status (Active, Invited) and last activity.
