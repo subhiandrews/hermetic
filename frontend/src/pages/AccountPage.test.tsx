@@ -30,6 +30,8 @@ interface World {
   tokens: Token[];
   legacy: LegacyToken;
   people: Member[];
+  /** The person left: the server has ended their session. */
+  gone: boolean;
 }
 
 type Handler = (init: RequestInit | undefined, url: URL) => unknown;
@@ -41,9 +43,12 @@ function stubAccount(role: Role, handlers: Record<string, Handler> = {}) {
     tokens: [token(1, "laptop", -3_600_000), token(2, "ci")],
     legacy: { configured: true, enabled: true, accepted: true, deprecated: true },
     people: [admin(2, "Priya")],
+    gone: false,
   };
   const calls = stubApi({
     ...authRoutes(role),
+    // Once the server has ended the session (the person left), it says nobody is signed in.
+    "/api/auth/status$": () => ({ accounts: true, setup: false, registration_open: false, email: true, signed_in: !world.gone }),
     "/api/auth/session$": () => me(world.role),
     "/api/account/password": (url, init) => (handlers["POST /api/account/password"]?.(init, url) ?? { detail: "password changed" }),
     "/api/tokens": (url, init) => {
@@ -490,5 +495,95 @@ describe("Account: transfer ownership (Owner)", () => {
     renderApp("/account");
     expect(await screen.findByText("Could not load the members.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Transfer ownership" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Account: leave the workspace", () => {
+  const PASSWORD = "correct horse battery";
+
+  it("is absent for the Owner, whose Ownership section says they cannot leave until they transfer", async () => {
+    stubAccount("owner");
+    renderApp("/account");
+    const ownership = await screen.findByRole("region", { name: "Ownership" });
+    expect(ownership).toHaveTextContent("You cannot leave the workspace until you transfer ownership.");
+    expect(screen.queryByRole("region", { name: "Leave workspace" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Leave workspace/ })).not.toBeInTheDocument();
+  });
+
+  it.each(["admin", "developer", "viewer"] as const)("shows a %s the section, and nothing is sent by opening or cancelling", async (role) => {
+    const { calls } = stubAccount(role);
+    renderApp("/account");
+    const section = await screen.findByRole("region", { name: "Leave workspace" });
+    const user = userEvent.setup();
+    await user.click(within(section).getByRole("button", { name: "Leave workspace…" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Leave this workspace?" });
+    expect(dialog).toHaveTextContent("signed out everywhere");
+    expect(dialog).toHaveTextContent("personal tokens stop working");
+    expect(dialog).toHaveTextContent("past runs stay under your name");
+    expect(dialog).toHaveTextContent("An Admin can invite you again");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(sentTo(calls, "POST", "/api/members/leave")).toHaveLength(0);
+  });
+
+  it("asks for the password before sending anything", async () => {
+    const { calls } = stubAccount("viewer");
+    renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Leave workspace…" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Leave workspace" }));
+    expect(await screen.findByText("Enter your password to confirm.")).toBeInTheDocument();
+    expect(sentTo(calls, "POST", "/api/members/leave")).toHaveLength(0);
+  });
+
+  it("answers a wrong password on the field and keeps the dialog open", async () => {
+    stubAccount("developer", { "POST /api/members/leave": () => refused(403, "the current password is wrong", "wrong_password") });
+    renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Leave workspace…" }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.type(within(dialog).getByLabelText("Your password"), "not the password");
+    await user.click(within(dialog).getByRole("button", { name: "Leave workspace" }));
+    expect(await within(dialog).findByText("That password is not right. Enter your own password.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Your password")).toHaveValue("");
+    expect(screen.getByRole("heading", { level: 1, name: "Account" })).toBeInTheDocument();
+  });
+
+  it.each([
+    [429, "throttled", /Too many attempts|try again/i],
+    [403, "owner_protected", /Owner cannot leave/],
+    [404, "not_found", /no longer a member/],
+  ] as const)("shows a %s refusal (%s) in the dialog by its code", async (status, code, words) => {
+    stubAccount("admin", { "POST /api/members/leave": () => refused(status, "reworded text that is not matched", code) });
+    renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Leave workspace…" }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.type(within(dialog).getByLabelText("Your password"), PASSWORD);
+    await user.click(within(dialog).getByRole("button", { name: "Leave workspace" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(words);
+  });
+
+  it("ends the session and lands on sign-in with the notice", async () => {
+    const held: { world?: World } = {};
+    const { world, calls } = stubAccount("developer", {
+      "POST /api/members/leave": () => {
+        if (held.world) held.world.gone = true;
+        return { detail: "you left the workspace" };
+      },
+    });
+    held.world = world;
+    renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Leave workspace…" }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.type(within(dialog).getByLabelText("Your password"), PASSWORD);
+    await user.click(within(dialog).getByRole("button", { name: "Leave workspace" }));
+    expect(await screen.findByText(/You left the workspace\./)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    expect(sentTo(calls, "POST", "/api/members/leave")[0]?.body).toEqual({ password: PASSWORD });
+    expect(sentTo(calls, "POST", "/api/auth/sign-out")).toHaveLength(0); // the server already ended it
+    expect(window.location.href).not.toContain(PASSWORD);
   });
 });

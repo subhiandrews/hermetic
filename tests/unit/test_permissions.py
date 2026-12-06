@@ -312,6 +312,7 @@ MEMBER_ROUTES: list[tuple[str, str, Any, Role | None]] = [
     ("GET", "/api/members", None, Role.admin),
     ("PATCH", "/api/members/999999", {"role": "viewer"}, Role.admin),
     ("DELETE", "/api/members/999999", None, Role.admin),
+    ("POST", "/api/members/leave", {"password": PASSWORD}, Role.viewer),  # any signed-in member
     (
         "POST",
         "/api/members/transfer-ownership",
@@ -385,6 +386,7 @@ def test_the_documented_access_of_the_members_routes(env: Env) -> None:
     spec = env.app.openapi()["paths"]
     assert spec["/api/members"]["get"]["x-access"] == "admin"
     assert spec["/api/members/transfer-ownership"]["post"]["x-access"] == "owner"
+    assert spec["/api/members/leave"]["post"]["x-access"] == "authenticated"
     assert spec["/api/invitations/accept"]["post"]["x-access"] == "public"
     assert spec["/api/invitations/preview"]["post"]["x-access"] == "public"
     assert spec["/api/invitations/{invitation_id}"]["delete"]["x-access"] == "admin"

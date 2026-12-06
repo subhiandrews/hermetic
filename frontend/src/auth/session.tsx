@@ -42,11 +42,16 @@ export interface Session {
   open: boolean;
   /** Whether a session that looked signed in was ended by the server (a 401), until the next sign-in. */
   ended: boolean;
+  /** Whether the person left the workspace from this page, until the next sign-in: the sign-in page says so. */
+  departed: boolean;
   /** Whether the signed-in person has `least` or a higher role. Signed out is never enough. */
   can: (least: Role) => boolean;
   /** Record a session that sign-in just opened. */
   started: (me: Me) => void;
   signOut: () => Promise<void>;
+  /** The person just left the workspace: the server ended their session and cleared the cookie, so
+   * forget them locally without asking it to sign out. */
+  left: () => void;
   /** Ask the server again whether it is in setup mode and who is signed in, and with which role. */
   refresh: () => void;
 }
@@ -56,6 +61,7 @@ const SessionContext = createContext<Session | null>(null);
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [ended, setEnded] = useState(false);
+  const [departed, setDeparted] = useState(false);
   const status = useQuery({ queryKey: STATUS_KEY, queryFn: ({ signal }) => fetchStatus(signal) });
   const looksSignedIn = Boolean(status.data?.accounts && status.data.signed_in);
   const session = useQuery({
@@ -92,6 +98,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (me: Me) => {
       forgetData();
       setEnded(false);
+      setDeparted(false);
       queryClient.setQueryData<AuthStatus>(STATUS_KEY, (old) => ({ ...(old ?? NO_ACCOUNTS), accounts: true, signed_in: true }));
       queryClient.setQueryData(SESSION_KEY, me);
     },
@@ -103,7 +110,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // the cookie valid, so the next status read would sign them straight back in.
     await auth.signOut();
     setEnded(false);
+    setDeparted(false);
     await queryClient.cancelQueries({ queryKey: STATUS_KEY }); // a read already in flight must not undo this
+    queryClient.setQueryData<AuthStatus>(STATUS_KEY, (old) => (old ? { ...old, signed_in: false } : old));
+    queryClient.removeQueries({ queryKey: SESSION_KEY });
+    forgetData();
+  }, [queryClient, forgetData]);
+
+  const left = useCallback(() => {
+    setEnded(false);
+    setDeparted(true);
+    void queryClient.cancelQueries({ queryKey: STATUS_KEY });
     queryClient.setQueryData<AuthStatus>(STATUS_KEY, (old) => (old ? { ...old, signed_in: false } : old));
     queryClient.removeQueries({ queryKey: SESSION_KEY });
     forgetData();
@@ -133,12 +150,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setup: Boolean(data?.setup),
       open: data !== null && (!data.accounts || data.setup),
       ended,
+      departed,
       can: (least) => me !== null && atLeast(me.role, least),
       started,
       signOut,
+      left,
       refresh,
     };
-  }, [status.data, status.isPending, status.isError, session.isPending, session.isError, looksSignedIn, me, ended, retry, started, signOut, refresh]);
+  }, [status.data, status.isPending, status.isError, session.isPending, session.isError, looksSignedIn, me, ended, departed, retry, started, signOut, left, refresh]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

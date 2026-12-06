@@ -125,6 +125,10 @@ class TransferOwnershipRequest(Request):
     password: AnyPassword = Field(description="The Owner's own, current password.")
 
 
+class LeaveRequest(Request):
+    password: AnyPassword = Field(description="The signed-in person's own, current password.")
+
+
 class CreateTokenRequest(Request):
     name: TokenName = Field(description="What the token is for, such as `ci` or `laptop`.")
 
@@ -147,6 +151,7 @@ REQUEST_MODELS: tuple[type[Request], ...] = (
     AcceptInvitationRequest,
     ChangeRoleRequest,
     TransferOwnershipRequest,
+    LeaveRequest,
     CreateTokenRequest,
     LegacyTokenRequest,
 )

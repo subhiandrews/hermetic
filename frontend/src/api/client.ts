@@ -248,6 +248,8 @@ export const members = {
   list: (signal?: AbortSignal) => get<MembersList>("/api/members", signal),
   changeRole: (userId: number, role: GrantableRole) => patch<Member>(`/api/members/${userId}`, { role }),
   remove: (userId: number) => del<Message>(`/api/members/${userId}`),
+  /** Leave the workspace on one's own; the password travels in the body, never in a URL. */
+  leave: (password: string) => post<Message>("/api/members/leave", { password }),
   transferOwnership: (userId: number, password: string) =>
     post<Message>("/api/members/transfer-ownership", { user_id: userId, password }),
   invite: (emails: string[], role: GrantableRole) =>

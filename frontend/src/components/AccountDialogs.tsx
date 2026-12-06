@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { account, ApiError } from "../api/client";
+import { account, ApiError, members } from "../api/client";
 import type { LegacyToken, Token, TokenCreated } from "../api/types";
-import { accountFailureText } from "../lib/accountText";
+import { accountFailureText, leaveFailureText } from "../lib/accountText";
 import { requiredProblem } from "../lib/authForms";
 import { CopyButton } from "./CopyButton";
 import { Dialog, DialogActions } from "./Dialog";
@@ -218,6 +218,72 @@ export function LegacyTokenDialog({
           {busy ? "Saving…" : turnOn ? "Accept the shared token" : "Turn off the shared token"}
         </button>
       </DialogActions>
+    </Dialog>
+  );
+}
+
+/** Leaving the workspace on one's own. Nothing happens until the password is confirmed; Cancel has
+ * focus. The password lives only in this component's state. */
+export function LeaveDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  useFocusFirstError(form, attempt);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setProblem(null);
+    if (!password) {
+      setPasswordError("Enter your password to confirm.");
+      return setAttempt((count) => count + 1);
+    }
+    setPasswordError(null);
+    setBusy(true);
+    try {
+      await members.leave(password);
+      onDone();
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.code === "wrong_password") {
+        setPassword("");
+        setPasswordError("That password is not right. Enter your own password.");
+        setAttempt((count) => count + 1);
+      } else setProblem(leaveFailureText(failure));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      kind="alertdialog"
+      title="Leave this workspace?"
+      description="You are signed out everywhere and your personal tokens stop working. Your past runs stay under your name. An Admin can invite you again."
+      onClose={onClose}
+      busy={busy}
+    >
+      <form ref={form} className="stack-16" onSubmit={(event) => void submit(event)} noValidate>
+        <TextField
+          id="leave-password"
+          label="Your password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          error={passwordError}
+        />
+        {problem ? <Alert kind="bad">{problem}</Alert> : null}
+        <DialogActions>
+          <button type="button" className="btn" data-autofocus onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-danger" disabled={busy}>
+            {busy ? "Leaving…" : "Leave workspace"}
+          </button>
+        </DialogActions>
+      </form>
     </Dialog>
   );
 }

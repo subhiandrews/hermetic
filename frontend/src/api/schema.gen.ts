@@ -386,6 +386,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/members/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave the workspace
+         * @description Any signed-in member except the Owner (403 `owner_protected`: transfer ownership
+         *     first). Needs the person's own password: a wrong one counts against the same throttle as
+         *     a wrong sign-in, with the change-password reply (403 `wrong_password`). Ends all their
+         *     sessions, revokes their personal tokens and the invitations they issued, and deletes
+         *     their membership, in one transaction; writes `member.left`. Their audit events and the
+         *     runs they recorded stay, and an Admin can invite them again. The session cookie is
+         *     cleared.
+         */
+        post: operations["leaveWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/members/transfer-ownership": {
         parameters: {
             query?: never;
@@ -1243,6 +1269,14 @@ export interface components {
         InvitedOut: {
             /** Invitations */
             invitations: components["schemas"]["InvitationOut"][];
+        };
+        /** LeaveRequest */
+        LeaveRequest: {
+            /**
+             * Password
+             * @description The signed-in person's own, current password.
+             */
+            password: string;
         };
         /**
          * LegacyTokenOut
@@ -3337,6 +3371,121 @@ export interface operations {
             };
             /** @description The history could not be read, or an unexpected error. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    leaveWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            /** @description No valid session: sign in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A role that is too low, a CSRF failure, or the Owner rules. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description accounts are not configured on this server: they need a database history; or there is no such member or open invitation. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The change breaks a rule: the message says which. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is larger than 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description The body is not valid JSON of the shape this route takes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests: wait for `Retry-After` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The server is busy: try again. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

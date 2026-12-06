@@ -180,6 +180,12 @@ def test_the_owner_rules_are_named_by_the_rule_that_refused(env: Env, owner: Per
     dev = join(env, owner, "dev@example.test", "developer")
     owner_id = user_id(env, OWNER)
     assert code_of(admin.call("DELETE", f"/api/members/{owner_id}")) == "owner_protected"
+    assert code_of(owner.call("POST", "/api/members/leave", {"password": PASSWORD})) == (
+        "owner_protected"
+    )
+    assert code_of(admin.call("POST", "/api/members/leave", {"password": "nope"})) == (
+        "wrong_password"
+    )
     assert (
         code_of(admin.call("PATCH", f"/api/members/{owner_id}", {"role": "viewer"}))
         == "owner_protected"

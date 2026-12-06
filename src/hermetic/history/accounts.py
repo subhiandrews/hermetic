@@ -46,7 +46,7 @@ class AccountError(Exception):
 MemberRule = Literal[
     "not_found",  # no such member or invitation in this workspace
     "forbidden",  # the person asking may not do this
-    "owner_protected",  # the Owner cannot be changed or removed, and Owner is never granted
+    "owner_protected",  # the Owner cannot be changed, removed or leave, and Owner is never granted
     "already_member",  # the address belongs to a member
     "not_an_admin",  # ownership goes to an Admin only
     "limit",  # a person already holds as many tokens as one may
@@ -372,6 +372,21 @@ class AccountStore(Protocol):
         """Remove a member: end all their sessions and delete their membership. Never the Owner
         (`owner_protected`) and never the actor themselves (`forbidden`). Their audit events and
         the runs they recorded stay. Writes `member.removed`."""
+        ...
+
+    def leave(
+        self,
+        *,
+        org_id: int,
+        user_id: int,
+        now: datetime,
+        source_ip: str | None,
+    ) -> None:
+        """A member leaves on their own: the same as removing them (sessions ended, the
+        invitations they issued and their tokens revoked, the membership deleted; their audit
+        events and runs stay), written as `member.left` with the person as actor. Never the
+        Owner (`owner_protected`: transfer ownership first); `not_found` for someone who is not
+        a member."""
         ...
 
     def transfer_ownership(
