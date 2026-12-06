@@ -501,6 +501,7 @@ def test_a_run_with_consistent_axes_is_accepted_unchanged() -> None:
         responses={"covered": 1, "total": 3, "unknown": 1, "uncovered_omitted": 1},
         parameters_by_location={"query": _GOOD_AXIS},
     )
+    spec = {**spec, "undocumented": [f"GET /a -> {n}" for n in range(50)]}  # as many as a CLI lists
     record = make_record("r1", spec_coverage=spec)
     assert post_run(ingesting(store), record, headers=BEARER).status_code == 201
     assert store.get("default", "r1") == record
