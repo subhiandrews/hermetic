@@ -130,7 +130,7 @@ export function AuditPage() {
             }}
           >
             <option value="">Anyone</option>
-            {/* A former member is selected here, so choosing "Anyone" is a change and clears the filter. */}
+            {/* A former member is selected here, so choosing "Anyone" is a change; like any pick, it filters on Apply. */}
             {chip ? (
               <option value={String(chip.id)} disabled>
                 {chip.label}

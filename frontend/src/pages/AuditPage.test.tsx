@@ -433,7 +433,7 @@ describe("Audit log: only this person", () => {
     expect(screen.getByText("Only Sam Former")).toBeInTheDocument();
   });
 
-  it("clears the filter and the chip when Anyone is picked while a former member is chosen", async () => {
+  it("drops the chip when Anyone replaces a former member, and clears the filter on Apply", async () => {
     const calls = stubAudit("admin", log);
     renderApp("/audit");
     const user = userEvent.setup();
