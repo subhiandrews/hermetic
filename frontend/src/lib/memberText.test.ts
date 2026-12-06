@@ -44,10 +44,11 @@ describe("what a role may be given", () => {
 });
 
 describe("the nav", () => {
-  it("lists Services for everyone and Members for Admin and up", () => {
+  it("lists Services for everyone, and Members and the Audit log for Admin and up", () => {
     expect(NAV_ITEMS.map((item) => [item.label, item.least])).toEqual([
       ["Services", null],
       ["Members", "admin"],
+      ["Audit log", "admin"],
     ]);
   });
 });

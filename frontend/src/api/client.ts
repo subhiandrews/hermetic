@@ -10,8 +10,12 @@ import type {
   RunCoverage,
   RunSummary,
   ServiceSummary,
+  AuditPage,
   Invitation,
   InvitationPreview,
+  LegacyToken,
+  TokenCreated,
+  TokenList,
   Member,
   MembersList,
   TestResult,
@@ -209,6 +213,10 @@ async function patch<T>(path: string, body: unknown): Promise<T> {
   return (await (await send("PATCH", path, body)).json()) as T;
 }
 
+async function put<T>(path: string, body: unknown): Promise<T> {
+  return (await (await send("PUT", path, body)).json()) as T;
+}
+
 async function del<T>(path: string): Promise<T> {
   return (await (await send("DELETE", path, undefined)).json()) as T;
 }
@@ -284,4 +292,50 @@ export const members = {
   previewInvitation: (token: string) => post<InvitationPreview>("/api/invitations/preview", { token }),
   acceptInvitation: (token: string, name: string, password: string) =>
     post<Me>("/api/invitations/accept", { token, name, password }),
+};
+
+/** What the audit list and export filter by. Dates are ISO date-times; empty fields are left out. */
+export interface AuditFilter {
+  person?: number;
+  action?: string;
+  since?: string;
+  until?: string;
+}
+
+function auditQuery(filter: AuditFilter, extra: Record<string, string> = {}): string {
+  const params = new URLSearchParams();
+  if (filter.person !== undefined) params.set("person", String(filter.person));
+  if (filter.action) params.set("action", filter.action);
+  if (filter.since) params.set("since", filter.since);
+  if (filter.until) params.set("until", filter.until);
+  for (const [name, value] of Object.entries(extra)) params.set(name, value);
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+export type ExportFormat = "csv" | "json";
+
+/** The audit trail (Admin and Owner). The export is fetched from the page itself, so the server sees a
+ * same-origin request (it refuses one a browser says comes from another site), and the file is built
+ * from the reply: a failure is shown in words instead of being saved as a file. */
+export const audit = {
+  list: (filter: AuditFilter, before: number | null, limit: number, signal?: AbortSignal) =>
+    get<AuditPage>(
+      `/api/audit${auditQuery(filter, { limit: String(limit), ...(before === null ? {} : { before: String(before) }) })}`,
+      signal,
+    ),
+  export: async (filter: AuditFilter, format: ExportFormat): Promise<Blob> =>
+    (await send("GET", `/api/audit/export${auditQuery(filter, { format })}`, undefined)).blob(),
+};
+
+/** The signed-in person's own account: password and personal API tokens. Secrets travel only in
+ * a JSON body (a password) or a reply (a token's secret, once), never in a URL. */
+export const account = {
+  changePassword: (currentPassword: string, newPassword: string) =>
+    post<Message>("/api/account/password", { current_password: currentPassword, new_password: newPassword }),
+  tokens: (signal?: AbortSignal) => get<TokenList>("/api/tokens", signal),
+  createToken: (name: string) => post<TokenCreated>("/api/tokens", { name }),
+  revokeToken: (id: number) => del<Message>(`/api/tokens/${id}`),
+  legacyToken: (signal?: AbortSignal) => get<LegacyToken>("/api/settings/legacy-token", signal),
+  setLegacyToken: (enabled: boolean) => put<LegacyToken>("/api/settings/legacy-token", { enabled }),
 };

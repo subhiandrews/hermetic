@@ -12,9 +12,11 @@ describe("the header, by role", () => {
     renderApp("/");
     await screen.findByRole("link", { name: "petclinic" });
     const nav = screen.getByRole("navigation", { name: "Main" });
-    // Members is for an Admin and the Owner; the Audit log is not built yet.
+    // Members and the Audit log are for an Admin and the Owner.
     const members = role === "admin" || role === "owner";
-    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(members ? ["Services", "Members"] : ["Services"]);
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(
+      members ? ["Services", "Members", "Audit log"] : ["Services"],
+    );
     expect(within(nav).getByRole("link", { name: "Services" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Hermetic home" })).toHaveTextContent("hermetic");
     const who = screen.getByRole("button", { name: "Account menu for Dana Reyes" });
@@ -44,6 +46,7 @@ describe("the header, by role", () => {
     expect(within(menu).getByText("Acme Payments")).toBeInTheDocument();
     expect(within(menu).getByText("Admin")).toBeInTheDocument();
     expect(within(menu).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(within(menu).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
     await user.keyboard("{Escape}");
     expect(document.getElementById("account-panel")).toBeNull();
     expect(who).toHaveFocus();

@@ -4,7 +4,9 @@ import { ApiError } from "./api/client";
 import { RequireRole, RequireSession } from "./auth/guards";
 import { SessionProvider } from "./auth/session";
 import { Layout } from "./components/Layout";
+import { AccountPage } from "./pages/AccountPage";
 import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
+import { AuditPage } from "./pages/AuditPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { MembersPage } from "./pages/MembersPage";
 import { RegisterPage } from "./pages/RegisterPage";
@@ -56,8 +58,13 @@ export function App({ client }: { client: QueryClient }) {
               <Route path="services/:service" element={<HistoryPage />} />
               <Route path="services/:service/runs/:runId" element={<RunPage />} />
               <Route path="services/:service/runs/:runId/test" element={<TestPage />} />
+              {/* Signed in, any role: in setup mode nobody has one, so the 403 page answers. */}
+              <Route element={<RequireRole least="viewer" />}>
+                <Route path="account" element={<AccountPage />} />
+              </Route>
               <Route element={<RequireRole least="admin" />}>
                 <Route path="members" element={<MembersPage />} />
+                <Route path="audit" element={<AuditPage />} />
               </Route>
             </Route>
             {/* Outside the session guard: an address that is no page reveals nothing. */}

@@ -75,3 +75,11 @@ export type MembersList = Schemas["MembersOut"];
 export type InvitationPreview = Schemas["InvitationPreviewOut"];
 /** The roles an invitation or a role change may carry: never Owner, which only a transfer grants. */
 export type GrantableRole = Invitation["role"];
+
+// Account page and audit trail.
+export type AuditEvent = Schemas["AuditEventOut"];
+export type AuditPage = Schemas["AuditPageOut"];
+export type Token = Schemas["TokenOut"];
+export type TokenList = Schemas["TokensOut"];
+export type TokenCreated = Schemas["TokenCreatedOut"];
+export type LegacyToken = Schemas["LegacyTokenOut"];

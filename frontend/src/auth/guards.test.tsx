@@ -10,7 +10,7 @@ import { authRoutes, refused, run, service, stubApi } from "../test/helpers";
 import { RequireRole, RequireSession } from "./guards";
 import { SessionProvider } from "./session";
 
-// Members (admin) is in the real nav now; a page only the Owner may use is added here, to prove the mechanism.
+// Members and the Audit log (admin) are in the real nav now; a page only the Owner may use is added here, to prove the mechanism.
 vi.mock("../lib/nav", async (original) => {
   const real = await original<typeof import("../lib/nav")>();
   return {
@@ -63,7 +63,7 @@ describe("a link a role cannot use is absent, not greyed out", () => {
     renderTree("/");
     const nav = await screen.findByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link").map((link) => link.textContent);
-    expect(links).toEqual(["Services", ...(MEMBERS.includes(role) ? ["Members"] : []), ...(BILLING.includes(role) ? ["Billing"] : [])]);
+    expect(links).toEqual(["Services", ...(MEMBERS.includes(role) ? ["Members", "Audit log"] : []), ...(BILLING.includes(role) ? ["Billing"] : [])]);
     // Absent means absent: no disabled link, no hidden one.
     expect(within(nav).queryAllByRole("link", { hidden: true })).toHaveLength(links.length);
   });
