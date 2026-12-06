@@ -56,8 +56,51 @@ class SpecCoverage(_Frozen):
 
 
 def percent(axis: Axis) -> float | None:
-    """The covered share of an axis, 0 to 100; None when the spec declares none of it."""
-    return None if axis.total == 0 else round(100 * axis.covered / axis.total, 1)
+    """The covered share of an axis, 0 to 100; None when the spec declares none of it.
+
+    A stored axis that breaks the counts (see `axis_problem`) is read, not refused, so the share
+    is clamped rather than shown above 100 or below 0.
+    """
+    if axis.total == 0:
+        return None
+    return min(100.0, max(0.0, round(100 * axis.covered / axis.total, 1)))
+
+
+def axis_problem(axis: Axis) -> str | None:
+    """What is wrong with an axis's counts, or None when they hold together.
+
+    Checked when a record is received (the ingest route), never when one is read: the models
+    stay lenient so a run stored before the check is still shown. The rules are the ones the CLI
+    always meets (it makes `covered` + `unknown` + the listed and omitted uncovered items equal
+    `total`), relaxed to "at most" so a count left out is not an error: no count is negative,
+    and what is counted does not exceed `total`.
+    """
+    counts = (axis.covered, axis.total, axis.unknown, axis.uncovered_omitted)
+    if any(count < 0 for count in counts):
+        return "a count is negative"
+    if axis.covered > axis.total:
+        return "covered exceeds total"
+    if axis.covered + axis.unknown + len(axis.uncovered) + axis.uncovered_omitted > axis.total:
+        return "covered, unknown and uncovered items exceed total"
+    return None
+
+
+def spec_coverage_problems(coverage: SpecCoverage) -> list[tuple[list[str], str]]:
+    """Every axis of `coverage` whose counts break `axis_problem`, as `(location, message)`.
+
+    The location is relative to the run record and names only declared fields: a location key
+    is client input, so the `parameters_by_location` entries share one `*`.
+    """
+    axes: list[tuple[list[str], Axis]] = [
+        (["spec_coverage", name], getattr(coverage, name))
+        for name in ("operations", "responses", "parameters", "body_fields", "security")
+    ]
+    axes.extend(
+        (["spec_coverage", "parameters_by_location", "*"], axis)
+        for axis in coverage.parameters_by_location.values()
+    )
+    problems = ((loc, axis_problem(axis)) for loc, axis in axes)
+    return [(loc, msg) for loc, msg in problems if msg is not None]
 
 
 class FileCoverage(_Frozen):

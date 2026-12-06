@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from hermetic.contract.coverage import MAX_UNCOVERED, Axis, percent
-from hermetic.coverage.spec import _properties, spec_coverage
+from hermetic.contract.coverage import MAX_UNCOVERED, Axis, axis_problem, percent
+from hermetic.coverage.spec import _axis, _properties, spec_coverage
 from hermetic.history import Exchange, TestResult
 from hermetic.ingest import ServiceModel, ingest
 from tests.factories import make_result
@@ -301,3 +301,22 @@ def test_a_cookie_the_standard_library_refuses_is_skipped(tmp_path: Path) -> Non
     coverage = spec_coverage(_model(tmp_path), results, BASE)
     assert coverage.operations.covered == 1
     assert coverage.parameters_by_location["cookie"].uncovered == ["GET /pets cookie lang"]
+
+
+def test_percent_is_clamped_for_a_stored_axis_that_is_out_of_range() -> None:
+    assert percent(Axis(covered=5, total=2)) == 100.0
+    assert percent(Axis(covered=-5, total=2)) == 0.0
+    assert percent(Axis(covered=1, total=-2)) == 0.0
+    assert percent(Axis(covered=0, total=0)) is None
+
+
+def test_the_axes_the_cli_makes_always_hold_together() -> None:
+    flags = [(False, False), (True, False), (False, True)]  # uncovered, covered, unknown
+    for size in (0, 1, 2, 3, MAX_UNCOVERED + 3):
+        for pattern in range(3 ** min(size, 6)):
+            items = [(f"i{n}", *flags[(pattern // 3 ** (n % 6)) % 3]) for n in range(size)]
+            axis = _axis(items)
+            assert axis_problem(axis) is None
+            assert axis.covered + axis.unknown + len(axis.uncovered) + axis.uncovered_omitted == (
+                axis.total
+            )

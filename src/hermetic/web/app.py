@@ -27,7 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from hermetic.contract import API_VERSION as CONTRACT_API_VERSION
 from hermetic.contract import SCHEMA_VERSION
-from hermetic.contract.coverage import RunCoverage
+from hermetic.contract.coverage import RunCoverage, spec_coverage_problems
 from hermetic.contract.record import DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT
 from hermetic.history import (
     Cause,
@@ -539,6 +539,11 @@ def create_app(
             raise HTTPException(422, problems) from exc
         if record.schema_version > SCHEMA_VERSION:
             raise HTTPException(422, _too_new(record.schema_version))
+        if record.spec_coverage is not None:
+            # Only here, never when a run is read: a stored run must stay readable.
+            axis_problems = spec_coverage_problems(record.spec_coverage)
+            if axis_problems:
+                raise HTTPException(422, [{"loc": loc, "msg": msg} for loc, msg in axis_problems])
         if record.service != service:
             raise HTTPException(422, "the run's service does not match the address")
         if not is_valid_run_id(record.run_id):

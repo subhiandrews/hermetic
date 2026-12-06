@@ -483,6 +483,74 @@ def test_a_run_for_another_service_than_the_address_is_refused() -> None:
     assert client.get("/api/services").json() == []
 
 
+_GOOD_AXIS = {"covered": 1, "total": 2, "uncovered": ["GET /b"]}
+
+
+def _spec_with(**axes: dict[str, Any]) -> dict[str, Any]:
+    empty = {"covered": 0, "total": 0}
+    base = dict.fromkeys(
+        ("operations", "responses", "parameters", "body_fields", "security"), empty
+    )
+    return {**base, **axes}
+
+
+def test_a_run_with_consistent_axes_is_accepted_unchanged() -> None:
+    store = MemoryStore()
+    spec = _spec_with(
+        operations=_GOOD_AXIS,
+        responses={"covered": 1, "total": 3, "unknown": 1, "uncovered_omitted": 1},
+        parameters_by_location={"query": _GOOD_AXIS},
+    )
+    record = make_record("r1", spec_coverage=spec)
+    assert post_run(ingesting(store), record, headers=BEARER).status_code == 201
+    assert store.get("default", "r1") == record
+
+
+@pytest.mark.parametrize(
+    "axis",
+    [
+        {"covered": -1, "total": 2},
+        {"covered": 0, "total": -2},
+        {"covered": 0, "total": 2, "unknown": -1},
+        {"covered": 0, "total": 2, "uncovered_omitted": -1},
+        {"covered": 3, "total": 2},
+        {"covered": 1, "total": 2, "unknown": 2},
+        {"covered": 0, "total": 1, "uncovered": ["a", "b"]},
+        {"covered": 1, "total": 2, "uncovered_omitted": 2},
+    ],
+)
+@pytest.mark.parametrize("where", ["operations", "security", "parameters_by_location"])
+def test_a_run_with_an_inconsistent_axis_is_refused_and_not_stored(
+    axis: dict[str, Any], where: str
+) -> None:
+    store = MemoryStore()
+    spec = (
+        _spec_with(parameters_by_location={"query": axis})
+        if (where == "parameters_by_location")
+        else _spec_with(**{where: axis})
+    )
+    response = post_run(ingesting(store), make_record("r1", spec_coverage=spec), headers=BEARER)
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation"
+    (problem,) = response.json()["detail"]
+    expected = ["spec_coverage", where] + (["*"] if where == "parameters_by_location" else [])
+    assert problem["loc"] == expected
+    assert "query" not in response.text  # a client-chosen key is never echoed
+    assert store.list() == []
+
+
+def test_a_stored_run_with_an_out_of_range_axis_is_still_read() -> None:
+    spec = _spec_with(operations={"covered": 5, "total": 2}, security={"covered": -1, "total": 2})
+    client = TestClient(
+        create_app(MemoryStore(make_record("old", spec_coverage=spec))), base_url="http://localhost"
+    )
+    assert client.get("/api/services/default/runs/old").status_code == 200
+    body = client.get("/api/services/default/runs/old/coverage").json()
+    assert body["spec"]["operations"]["covered"] == 5
+    (summary,) = client.get("/api/services/default/runs").json()
+    assert summary["operations_percent"] == 100.0
+
+
 @pytest.mark.parametrize("run_id", ["index", "Index", "../x", ".hidden", "a/b", ""])
 def test_a_run_id_the_store_cannot_use_is_a_client_error_not_a_server_error(run_id: str) -> None:
     client = ingesting()
