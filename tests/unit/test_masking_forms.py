@@ -338,24 +338,63 @@ def test_the_work_budget_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
         mask_record(record)
 
 
-def test_a_json_body_counts_at_its_escaped_length_for_the_work_budget(
+def body_record(body: str | None = None, curl: str | None = None) -> RunRecord:
+    exchange = credential_exchanges(1)[0].model_copy(update={"request_body": body})
+    return make_record("r", results=[make_result("failed", exchanges=[exchange], curl=curl)])
+
+
+def text_of(record: RunRecord) -> int:
+    return sum(map(len, masking._strings(record.model_dump(mode="python"))))
+
+
+def allow_only(monkeypatch: pytest.MonkeyPatch, record: RunRecord, times: float) -> None:
+    """Set the work budget to `times` the work of scanning the record's text as it is held."""
+    unit = masking._work(masking._learn(record), 1)
+    monkeypatch.setattr(masking, "MAX_WORK", int(text_of(record) * unit * times))
+
+
+COMPACT = "[" + ",".join(["0"] * 3000) + "]"  # one space more after each comma: 1.5 times
+LARGE = "[" + ",".join(["1e15"] * 1500) + "]"  # `1000000000000000.0` for each `1e15`: 3.8 times
+WIDE = json.dumps({"note": "\u6f22" * 1000}, ensure_ascii=False)  # 1000 characters, 6000 escaped
+
+
+@pytest.mark.parametrize(
+    ("body", "growth"), [(COMPACT, 1.4), (LARGE, 3.5), (WIDE, 5.5)], ids=["0", "1e15", "cjk"]
+)
+def test_a_json_body_counts_at_the_length_the_masker_scans_for_the_work_budget(
+    monkeypatch: pytest.MonkeyPatch, body: str, growth: float
+) -> None:
+    """The masker scans a body re-serialised (`json.dumps`: a space after each comma, numbers
+    rewritten, `\\uXXXX` for non-ASCII), so the budget counts that, not what was received."""
+    assert len(json.dumps(json.loads(body))) > growth * len(body)
+    record = body_record(body)
+    allow_only(monkeypatch, record, 1.2)  # the text as received fits; the rewritten one does not
+    with pytest.raises(Unmaskable, match="too much text"):
+        mask_record(record)
+    same_length = body_record("x" * len(body))  # text that is not rewritten: its own length
+    allow_only(monkeypatch, same_length, 1.2)
+    mask_record(same_length)
+
+
+def test_a_curl_body_counts_at_the_length_the_masker_scans_for_the_work_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The masker scans a JSON body as `json.dumps` writes it: `\\uXXXX` for each non-ASCII
-    character, so text that fits the budget as received can scan at six times its length."""
-
-    def record(char: str) -> RunRecord:
-        body = json.dumps({"note": char * 1000}, ensure_ascii=False)
-        exchange = credential_exchanges(1)[0].model_copy(update={"request_body": body})
-        return make_record("r", results=[make_result("failed", exchanges=[exchange])])
-
-    plain = record("a")
-    length = sum(map(len, masking._strings(plain.model_dump(mode="python"))))
-    unit = masking._work(masking._learn(plain), 1)
-    monkeypatch.setattr(masking, "MAX_WORK", int(length * unit * 1.5))
-    mask_record(plain)  # as long as the other, and ASCII: within the budget
+    curl = f"curl -X POST --data '{LARGE}' http://s/"
+    record = body_record(curl=curl)
+    allow_only(monkeypatch, record, 1.2)
     with pytest.raises(Unmaskable, match="too much text"):
-        mask_record(record("\u6f22"))  # 1000 characters, 6000 once escaped
+        mask_record(record)
+    plain = body_record(curl=f"curl -X POST --data '{'x' * len(LARGE)}' http://s/")
+    allow_only(monkeypatch, plain, 1.2)
+    mask_record(plain)  # the same text, not JSON: counted at its own length
+
+
+def test_a_body_that_is_not_json_is_not_charged_for_escapes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = body_record("\u6f22" * 1000)  # never re-serialised: 1000 characters scanned
+    allow_only(monkeypatch, record, 1.2)
+    mask_record(record)
 
 
 def test_the_work_of_a_value_counts_its_branches_and_how_it_repeats() -> None:

@@ -30,7 +30,6 @@ unexpected) is refused with `Unmaskable`, never stored.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import shlex
@@ -301,12 +300,20 @@ def _learn(record: RunRecord) -> Secrets:
     """Every credential the record shows itself: values of credential headers and cookies,
     passwords in URLs, and the values of secret-looking fields of bodies."""
     secrets = url_secrets(record.target)
+    # What the bodies are as the masker scans them (re-serialised, as `capture_body` writes
+    # them) against what the record holds of them, for the work budget.
+    scanned = raw = 0
 
     def learn_body(text: str) -> None:
-        # Only the learning is used: the text is masked again later, with one pattern. The
-        # limit is checked after each body, so what a record can make this pass hold, and the
-        # time it takes, stay bounded.
-        capture_body(text.encode("utf-8", "surrogatepass"), secrets, limit=None, mask=_keep)
+        # The learning is what is used, and the length of the text that will be scanned: the
+        # text is masked again later, with one pattern. The limit is checked after each body, so
+        # what a record can make this pass hold, and the time it takes, stay bounded.
+        nonlocal scanned, raw
+        captured = capture_body(
+            text.encode("utf-8", "surrogatepass"), secrets, limit=None, mask=_keep
+        )
+        raw += len(text)
+        scanned += len(captured.text or "")
         if len(secrets.credentials) + len(secrets.learned) > 2 * MAX_SECRETS:
             raise Unmaskable("the record holds too many distinct credentials to mask")
 
@@ -331,7 +338,7 @@ def _learn(record: RunRecord) -> Secrets:
         found -= {value for value in found if "REDACTED" in value}
     if len(secrets.credentials | secrets.learned) > MAX_SECRETS:
         raise Unmaskable("the record holds too many distinct credentials to mask")
-    _within_limits(secrets, record)
+    _within_limits(secrets, record, scanned - raw)
     return secrets
 
 
@@ -376,21 +383,17 @@ def _work(secrets: Secrets, text_length: int) -> int:
     return text_length * per_position
 
 
-def _within_limits(secrets: Secrets, record: RunRecord) -> None:
+def _within_limits(secrets: Secrets, record: RunRecord, rewritten: int) -> None:
     """Refuse a record whose secrets or text make the patterns too costly (see `MAX_SECRET_LENGTH`
-    and the other limits above). The text is every string the masker scans, counted once."""
+    and the other limits above). The text is every string the masker scans, counted once, with
+    each body as the masker scans it: `rewritten` is how much longer (or shorter) the bodies
+    are once re-serialised than as the record holds them."""
     values = secrets.everything()
     if any(len(v) > MAX_SECRET_LENGTH for v in values):
         raise Unmaskable("the record holds a credential too long to mask")
     if sum(map(len, values)) > MAX_SECRET_CHARS:
         raise Unmaskable("the record's credentials are too long together to mask")
-    text_length = sum(map(len, _strings(record.model_dump(mode="python"))))
-    # A JSON body is scanned as re-serialised (`\uXXXX` for each non-ASCII character): count the
-    # growth too.
-    for exchange in _exchanges(record):
-        for body in (exchange.request_body, exchange.response_body):
-            if body and not body.isascii():
-                text_length += len(json.dumps(body)) - 2 - len(body)
+    text_length = sum(map(len, _strings(record.model_dump(mode="python")))) + rewritten
     if _work(secrets, text_length) > MAX_WORK:
         raise Unmaskable("the record holds too much text for its credentials to mask")
 
