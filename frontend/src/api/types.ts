@@ -62,3 +62,8 @@ export type CanaryReport = Present<Schemas["CanaryReport"], "canaries">;
 export interface RunCanary {
   canary: CanaryReport | null;
 }
+
+// Accounts (the routes under /api/auth).
+export type AuthStatus = Schemas["AuthStatus"];
+export type Me = Schemas["Me"];
+export type Message = Schemas["Message"];

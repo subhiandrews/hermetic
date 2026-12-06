@@ -2,11 +2,14 @@ import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import { App, makeQueryClient } from "../App";
+import type { Role } from "../lib/roles";
 import type {
+  AuthStatus,
   CanaryProbe,
   CanaryReport,
   CoverageAxis,
   FailedCurls,
+  Me,
   RunCoverage,
   SpecCoverage,
   ResultSummary,
@@ -134,20 +137,35 @@ export function canary(report: Partial<CanaryReport> | null = {}): { canary: Can
   return { canary: report === null ? null : { canaries: [probe()], ...report } };
 }
 
-type Handler =(url: URL) => unknown;
+type Handler = (url: URL, init?: RequestInit) => unknown;
+
+/** What one stubbed request carried: the method, the path, its headers (names lower-cased) and its JSON body. */
+export interface Sent {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
 
 /** Stub `fetch`: the longest matching route answers with JSON, else a 404. A key matches as a
  * path prefix, or exactly when it ends with "$". */
 export function stubApi(routes: Record<string, Handler>) {
-  const calls: string[] = [];
-  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+  const calls: string[] & { sent: Sent[] } = Object.assign([] as string[], { sent: [] as Sent[] });
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     calls.push(url.pathname + url.search);
+    const headers = Object.fromEntries(Object.entries((init?.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]));
+    calls.sent.push({
+      method: init?.method ?? "GET",
+      path: url.pathname + url.search,
+      headers,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    });
     const key = Object.keys(routes)
       .sort((a, b) => b.length - a.length)
       .find((route) => (route.endsWith("$") ? url.pathname === route.slice(0, -1) : url.pathname.startsWith(route)));
     if (!key) return Promise.resolve(new Response("{}", { status: 404 }));
-    const body = (routes[key] as Handler)(url);
+    const body = (routes[key] as Handler)(url, init);
     if (body instanceof Response) return Promise.resolve(body);
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
   });
@@ -163,4 +181,35 @@ export function renderApp(path: string) {
       <App client={client} />
     </MemoryRouter>,
   );
+}
+
+/** The server's answer to a refused request: a status and the detail it sends. */
+export function refused(status: number, detail: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify({ detail }), { status, headers });
+}
+
+export function me(role: Role, overrides: Partial<Me["user"]> = {}): Me {
+  return {
+    user: { id: 7, email: "dana@acme.example", name: "Dana Reyes", ...overrides },
+    workspace: { id: 1, name: "Acme Payments" },
+    role,
+  };
+}
+
+/** What the server says about accounts, for each state a page can meet. */
+export type Mode = Role | "signed-out" | "setup" | "no-accounts";
+
+export function authRoutes(mode: Mode, status: Partial<AuthStatus> = {}): Record<string, Handler> {
+  const base: AuthStatus = { accounts: true, setup: false, registration_open: false, email: true, signed_in: false };
+  if (mode === "no-accounts") Object.assign(base, { accounts: false });
+  else if (mode === "setup") Object.assign(base, { setup: true, registration_open: true });
+  else if (mode !== "signed-out") Object.assign(base, { signed_in: true });
+  const routes: Record<string, Handler> = { "/api/auth/status$": () => ({ ...base, ...status }) };
+  if (mode !== "signed-out" && mode !== "setup" && mode !== "no-accounts") routes["/api/auth/session$"] = () => me(mode);
+  return routes;
+}
+
+/** Set (or with null, remove) the CSRF cookie the server would have handed out. */
+export function setCsrfCookie(value: string | null): void {
+  document.cookie = value === null ? "hermetic_csrf=; Max-Age=0; path=/" : `hermetic_csrf=${value}; path=/`;
 }
