@@ -540,13 +540,19 @@ def test_a_run_with_an_inconsistent_axis_is_refused_and_not_stored(
     assert store.list() == []
 
 
-def test_a_run_with_a_negative_undocumented_count_is_refused_and_not_stored() -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("undocumented_omitted", -1), ("undocumented", [f"GET /a -> {n}" for n in range(51)])],
+)
+def test_a_run_with_bad_undocumented_statuses_is_refused_and_not_stored(
+    field: str, value: object
+) -> None:
     store = MemoryStore()
-    spec = {**_spec_with(), "undocumented_omitted": -1}
+    spec = {**_spec_with(), field: value}
     response = post_run(ingesting(store), make_record("r1", spec_coverage=spec), headers=BEARER)
     assert response.status_code == 422 and response.json()["code"] == "validation"
     (problem,) = response.json()["detail"]
-    assert problem["loc"] == ["spec_coverage", "undocumented_omitted"]
+    assert problem["loc"] == ["spec_coverage", field]
     assert store.list() == []
 
 
