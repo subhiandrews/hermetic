@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-MAX_UNCOVERED = 50  # uncovered items listed per axis; `uncovered_omitted` counts the rest
+MAX_UNCOVERED = 50  # items listed per axis, and undocumented statuses; `*_omitted` counts the rest
 MAX_FILES = 50  # per-file rows of a code coverage; `files_omitted` counts the rest
 MAX_FILE_NAME_CHARS = 200
 MAX_TOOL_CHARS = 100
