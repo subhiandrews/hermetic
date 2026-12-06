@@ -21,6 +21,10 @@ function token(id: number, name: string, lastUsed: number | null = null): Token 
   };
 }
 
+function othersToken(id: number, name: string, userId: number, email: string, lastUsed: number | null = null): Token {
+  return { ...token(id, name, lastUsed), user_id: userId, owner_email: email };
+}
+
 function admin(userId: number, name: string): Member {
   return { user_id: userId, email: `${name.toLowerCase()}@acme.example`, name, role: "admin", status: "active", joined_at: iso(-86_400_000), last_active_at: null };
 }
@@ -28,6 +32,7 @@ function admin(userId: number, name: string): Member {
 interface World {
   role: Role;
   tokens: Token[];
+  everyone: Token[];
   legacy: LegacyToken;
   people: Member[];
   /** The person left: the server has ended their session. */
@@ -41,6 +46,8 @@ function stubAccount(role: Role, handlers: Record<string, Handler> = {}) {
   const world: World = {
     role,
     tokens: [token(1, "laptop", -3_600_000), token(2, "ci")],
+    // What `everyone=true` answers: the caller's own tokens (user 7) and other people's.
+    everyone: [token(1, "laptop", -3_600_000), token(2, "ci"), othersToken(11, "deploy", 3, "marco@acme.example", -7_200_000), othersToken(12, "nightly", 4, "ana@acme.example")],
     legacy: { configured: true, enabled: true, accepted: true, deprecated: true },
     people: [admin(2, "Priya")],
     gone: false,
@@ -55,6 +62,9 @@ function stubAccount(role: Role, handlers: Record<string, Handler> = {}) {
       const key = `${init?.method ?? "GET"} ${url.pathname.replace(/\d+$/, "{id}")}`;
       const handler = handlers[key];
       if (handler) return handler(init, url);
+      if ((init?.method ?? "GET") === "GET" && url.searchParams.get("everyone") === "true") {
+        return handlers["GET /api/tokens?everyone"]?.(init, url) ?? { tokens: world.everyone };
+      }
       if ((init?.method ?? "GET") === "GET") return { tokens: world.tokens };
       return { detail: "ok" };
     },
@@ -585,5 +595,122 @@ describe("Account: leave the workspace", () => {
     expect(sentTo(calls, "POST", "/api/members/leave")[0]?.body).toEqual({ password: PASSWORD });
     expect(sentTo(calls, "POST", "/api/auth/sign-out")).toHaveLength(0); // the server already ended it
     expect(window.location.href).not.toContain(PASSWORD);
+  });
+});
+
+describe("Account: everyone's tokens (Admin and Owner)", () => {
+  const everyoneCalls = (calls: string[]) => calls.filter((path) => path.includes("everyone"));
+
+  it.each(["viewer", "developer"] as const)("does not draw the section for a %s, nor ask for everyone's tokens", async (role) => {
+    const calls = stubAccount(role).calls;
+    renderApp("/account");
+    expect(await screen.findByRole("heading", { level: 1, name: "Account" })).toBeInTheDocument();
+    if (role === "developer") await screen.findByRole("region", { name: "Personal API tokens" });
+    expect(screen.queryByRole("region", { name: "Everyone's tokens" })).not.toBeInTheDocument();
+    expect(everyoneCalls(calls)).toEqual([]);
+  });
+
+  it.each(["admin", "owner"] as const)("lists other people's tokens for an %s, leaving their own to Personal API tokens", async (role) => {
+    const { calls } = stubAccount(role);
+    renderApp("/account");
+    const section = await screen.findByRole("region", { name: "Everyone's tokens" });
+    const table = await within(section).findByRole("table", { name: "Everyone's tokens" });
+    expect(everyoneCalls(calls)).toEqual(["/api/tokens?everyone=true"]);
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Person", "Name", "Starts with", "Created", "Last used", "Actions"]);
+    const deploy = within(table).getByRole("row", { name: /deploy/ });
+    expect(deploy).toHaveTextContent("marco@acme.example");
+    expect(deploy).toHaveTextContent("hmt_11abc…");
+    expect(within(deploy).getByText("2 hours ago")).toBeInTheDocument();
+    expect(within(table).getByRole("row", { name: /nightly/ })).toHaveTextContent("Never");
+    // The caller's own tokens (user 7) are in Personal API tokens only.
+    expect(within(table).queryByRole("row", { name: /laptop|ci\b/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Personal API tokens" })).getByRole("row", { name: /laptop/ })).toBeInTheDocument();
+    expect(within(table).getAllByRole("button", { name: /^Revoke the token/ })).toHaveLength(2);
+  });
+
+  it("says nobody else has a token when only the caller's are there", async () => {
+    const { world } = stubAccount("admin");
+    world.everyone = world.tokens;
+    renderApp("/account");
+    const section = await screen.findByRole("region", { name: "Everyone's tokens" });
+    expect(await within(section).findByText("Nobody else has a token.")).toBeInTheDocument();
+    expect(within(section).queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("offers a retry when everyone's tokens cannot be loaded, without disturbing Your tokens", async () => {
+    let fail = true;
+    const { world } = stubAccount("admin", { "GET /api/tokens?everyone": () => (fail ? refused(500, null) : { tokens: world.everyone }) });
+    renderApp("/account");
+    const section = await screen.findByRole("region", { name: "Everyone's tokens" });
+    expect(await within(section).findByText("Could not load everyone's tokens.")).toBeInTheDocument();
+    expect(await screen.findByRole("row", { name: /laptop/ })).toBeInTheDocument();
+    fail = false;
+    await userEvent.setup().click(within(section).getByRole("button", { name: "Try again" }));
+    expect(await within(section).findByRole("table", { name: "Everyone's tokens" })).toBeInTheDocument();
+  });
+
+  it("asks before revoking someone else's token, says whose it is, and revokes only when confirmed", async () => {
+    const { world, calls } = stubAccount("admin", {
+      "DELETE /api/tokens/{id}": () => {
+        world.everyone = world.everyone.filter((one) => one.id !== 11);
+        return { detail: "token revoked" };
+      },
+    });
+    renderApp("/account");
+    const user = userEvent.setup();
+    const opener = await screen.findByRole("button", { name: "Revoke the token deploy of marco@acme.example" });
+    await user.click(opener);
+    let dialog = screen.getByRole("alertdialog", { name: "Revoke the token “deploy”?" });
+    expect(dialog).toHaveTextContent("This is marco@acme.example's token. It stops working at once");
+    expect(dialog).toHaveTextContent("a job of theirs that still uses it gets a 401");
+    expect(dialog).toHaveTextContent("Starts with hmt_11abc");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(sentTo(calls, "DELETE", "/api/tokens/11")).toHaveLength(0);
+    expect(opener).toHaveFocus();
+
+    await user.click(opener);
+    dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Revoke token" }));
+    expect(await screen.findByText("The token “deploy” of marco@acme.example was revoked. It no longer works.")).toBeInTheDocument();
+    expect(sentTo(calls, "DELETE", "/api/tokens/11")[0]).toMatchObject({ headers: { "x-csrf-token": "tok" } });
+    await waitFor(() => expect(screen.queryByRole("row", { name: /deploy/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("row", { name: /nightly/ })).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBeInstanceOf(HTMLHeadingElement));
+  });
+
+  it("lets the Owner revoke someone else's token the same way", async () => {
+    const { calls } = stubAccount("owner");
+    renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Revoke the token nightly of ana@acme.example" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Revoke token" }));
+    expect(await screen.findByText("The token “nightly” of ana@acme.example was revoked. It no longer works.")).toBeInTheDocument();
+    expect(sentTo(calls, "DELETE", "/api/tokens/12")).toHaveLength(1);
+  });
+
+  it("says a token that is already gone is gone", async () => {
+    stubAccount("admin", { "DELETE /api/tokens/{id}": () => refused(404, "no such token") });
+    renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Revoke the token deploy of marco@acme.example" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Revoke token" }));
+    expect(await screen.findByText("The token “deploy” of marco@acme.example was already gone.")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the confirmation open on a failure that can be retried, and explains a role that no longer allows it", async () => {
+    let answer = () => refused(500, null);
+    stubAccount("admin", { "DELETE /api/tokens/{id}": () => answer() });
+    renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Revoke the token deploy of marco@acme.example" }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Revoke token" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Something went wrong (500). Try again.");
+    answer = () => refused(403, "no", "forbidden");
+    await user.click(within(dialog).getByRole("button", { name: "Revoke token" }));
+    await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("Your role no longer allows this."));
+    expect(screen.getByRole("row", { name: /deploy/ })).toBeInTheDocument();
   });
 });

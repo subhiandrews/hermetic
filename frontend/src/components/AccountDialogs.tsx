@@ -116,8 +116,11 @@ export function RevokeTokenDialog({
   onClose,
   onDone,
   onGone,
+  owner,
 }: {
   token: Token;
+  /** Set when an Admin or the Owner revokes someone else's token: whose it is, named in the dialog. */
+  owner?: string;
   onClose: () => void;
   onDone: () => void;
   /** The server no longer has the token: nothing to revoke any more. */
@@ -142,13 +145,18 @@ export function RevokeTokenDialog({
     <Dialog
       kind="alertdialog"
       title={`Revoke the token “${token.name}”?`}
-      description="It stops working at once. A job that still uses it gets a 401 and its run is not stored."
+      description={
+        owner
+          ? `This is ${owner}'s token. It stops working at once: a job of theirs that still uses it gets a 401 and its run is not stored.`
+          : "It stops working at once. A job that still uses it gets a 401 and its run is not stored."
+      }
       onClose={onClose}
       busy={busy}
     >
       <div className="small muted">
         Starts with <code>{token.prefix}</code>
       </div>
+      {owner ? <div className="small muted">The revocation is written to the audit log with your name.</div> : null}
       {problem ? <Alert kind="bad">{problem}</Alert> : null}
       <DialogActions>
         <button type="button" className="btn" data-autofocus onClick={onClose} disabled={busy}>

@@ -301,6 +301,8 @@ export const account = {
   changePassword: (currentPassword: string, newPassword: string) =>
     post<Message>("/api/account/password", { current_password: currentPassword, new_password: newPassword }),
   tokens: (signal?: AbortSignal) => get<TokenList>("/api/tokens", signal),
+  /** Admin and Owner: every person's open tokens, the caller's own included. */
+  everyoneTokens: (signal?: AbortSignal) => get<TokenList>("/api/tokens?everyone=true", signal),
   createToken: (name: string) => post<TokenCreated>("/api/tokens", { name }),
   revokeToken: (id: number) => del<Message>(`/api/tokens/${id}`),
   legacyToken: (signal?: AbortSignal) => get<LegacyToken>("/api/settings/legacy-token", signal),
