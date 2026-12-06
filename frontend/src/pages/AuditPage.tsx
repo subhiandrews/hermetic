@@ -48,24 +48,25 @@ export function AuditPage() {
     setApplied(result.filter);
   }
 
-  function onlyPerson(who: { id: number; label: string }) {
-    setOnly(who);
-    setDraft({ ...draft, person: String(who.id) });
+  /** Apply the form with its person set to `who` (or removed), as pressing Apply would: the table
+   * and the form always agree, and an unapplied edit that does not validate is reported, not dropped. */
+  function applyWith(person: { id: number; label: string } | null) {
+    const next = { ...draft, person: person ? String(person.id) : "" };
+    const result = filterOf(next);
+    if ("problem" in result) {
+      setProblem({ field: result.field, message: result.problem });
+      return setAttempt((count) => count + 1);
+    }
+    setOnly(person);
+    setDraft(next);
     setProblem(null);
     setExported(null);
     setExportProblem(null);
-    setApplied({ ...applied, person: who.id });
+    setApplied(result.filter);
   }
 
-  function removePerson() {
-    setOnly(null);
-    setDraft({ ...draft, person: "" });
-    setExported(null);
-    setExportProblem(null);
-    const rest = { ...applied };
-    delete rest.person;
-    setApplied(rest);
-  }
+  const onlyPerson = applyWith;
+  const removePerson = () => applyWith(null);
 
   function clear() {
     setOnly(null);
@@ -200,7 +201,9 @@ export function AuditPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((event) => (
+                  {rows.map((event) => {
+                    const who = personOf(event);
+                    return (
                     <tr key={event.id}>
                       <td className="nowrap">
                         <time dateTime={event.at} title={event.at}>
@@ -210,12 +213,12 @@ export function AuditPage() {
                       <td>
                         <span className="wrap">{actorOf(event)}</span>
                         {event.actor_name && event.actor_email ? <span className="small muted wrap block">{event.actor_email}</span> : null}
-                        {personOf(event) ? (
+                        {who ? (
                           <button
                             type="button"
                             className="btn btn-only"
-                            aria-label={`Only events by ${actorOf(event)}`}
-                            onClick={() => onlyPerson(personOf(event)!)}
+                            aria-label={`Only this person: ${actorOf(event)}`}
+                            onClick={() => onlyPerson(who)}
                           >
                             Only this person
                           </button>
@@ -240,7 +243,8 @@ export function AuditPage() {
                       </td>
                       <td className="muted wrap">{event.source_ip ?? "None"}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

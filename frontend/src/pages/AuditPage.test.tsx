@@ -378,7 +378,7 @@ describe("Audit log: only this person", () => {
     const select = screen.getByLabelText("Person");
     await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(4));
     expect(within(select).queryByRole("option", { name: "Sam Former" })).not.toBeInTheDocument();
-    await user.click(within(table).getByRole("button", { name: "Only events by Sam Former" }));
+    await user.click(within(table).getByRole("button", { name: "Only this person: Sam Former" }));
     // The chip names them; the picker does not gain them.
     expect(await screen.findByRole("button", { name: "Remove the person filter Sam Former" })).toBeInTheDocument();
     expect(screen.getByText("Only Sam Former")).toBeInTheDocument();
@@ -403,7 +403,7 @@ describe("Audit log: only this person", () => {
     await user.type(screen.getByLabelText("Action"), "run.recorded");
     await user.click(screen.getByRole("button", { name: "Apply filters" }));
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?action=run.recorded&limit=50"));
-    await user.click(await first("Only events by Sam Former"));
+    await user.click(await first("Only this person: Sam Former"));
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=99&action=run.recorded&limit=50"));
     await user.click(screen.getByRole("button", { name: "Remove the person filter Sam Former" }));
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?action=run.recorded&limit=50"));
@@ -412,19 +412,39 @@ describe("Audit log: only this person", () => {
     expect(screen.getByLabelText("Person")).toHaveValue("");
   });
 
+  it("applies what is typed in the form with the person, and reports an unapplied edit that does not validate", async () => {
+    const calls = stubAudit("admin", log);
+    renderApp("/audit");
+    const user = userEvent.setup();
+    await screen.findByRole("table", { name: "Audit events" });
+    // A valid edit typed but not applied is applied with the person, so the form and the table agree.
+    await user.type(screen.getByLabelText("Action"), "run.recorded");
+    await user.click(await first("Only this person: Sam Former"));
+    await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=99&action=run.recorded&limit=50"));
+    expect(screen.getByLabelText("Action")).toHaveValue("run.recorded");
+    // One that does not validate is reported on its field, and nothing is asked: the filter stays as it was.
+    const before = listCalls(calls).length;
+    await user.clear(screen.getByLabelText("Action"));
+    await user.type(screen.getByLabelText("Action"), "Not An Action!");
+    await user.click(screen.getByRole("button", { name: "Remove the person filter Sam Former" }));
+    expect(screen.getByLabelText("Action")).toHaveAccessibleDescription(/lower-case letters, digits, dots and underscores/);
+    expect(listCalls(calls)).toHaveLength(before);
+    expect(screen.getByText("Only Sam Former")).toBeInTheDocument();
+  });
+
   it("drops the chip when a member is picked from the list, or on Clear", async () => {
     const calls = stubAudit("admin", log);
     renderApp("/audit");
     const user = userEvent.setup();
     await screen.findByRole("table", { name: "Audit events" });
     await waitFor(() => expect(within(screen.getByLabelText("Person")).getAllByRole("option")).toHaveLength(4));
-    await user.click(await first("Only events by Sam Former"));
+    await user.click(await first("Only this person: Sam Former"));
     await screen.findByText("Only Sam Former");
     await user.selectOptions(screen.getByLabelText("Person"), "Priya Nair");
     expect(screen.queryByText("Only Sam Former")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Apply filters" }));
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=2&limit=50"));
-    await user.click(await first("Only events by Sam Former"));
+    await user.click(await first("Only this person: Sam Former"));
     await screen.findByText("Only Sam Former");
     await user.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.queryByText("Only Sam Former")).not.toBeInTheDocument();
@@ -437,7 +457,7 @@ describe("Audit log: only this person", () => {
     const user = userEvent.setup();
     await screen.findByRole("table", { name: "Audit events" });
     await waitFor(() => expect(within(screen.getByLabelText("Person")).getAllByRole("option")).toHaveLength(4));
-    await user.click(await first("Only events by Priya Nair"));
+    await user.click(await first("Only this person: Priya Nair"));
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=2&limit=50"));
     expect(screen.getByLabelText("Person")).toHaveValue("2");
     expect(screen.queryByText("Only Priya Nair")).not.toBeInTheDocument();
@@ -451,7 +471,7 @@ describe("Audit log: only this person", () => {
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(3);
     expect(within(rows[2] as HTMLElement).queryByRole("button")).not.toBeInTheDocument();
-    const button = within(rows[0] as HTMLElement).getByRole("button", { name: "Only events by Sam Former" });
+    const button = within(rows[0] as HTMLElement).getByRole("button", { name: "Only this person: Sam Former" });
     expect(button).toHaveTextContent("Only this person");
     button.focus();
     await user.keyboard("{Enter}");
@@ -462,7 +482,7 @@ describe("Audit log: only this person", () => {
     stubAudit("admin", (url) => (url.searchParams.get("person") === "9" ? { events: [], next_before: null } : { events: [event(1, { actor_user_id: 9, actor_name: null, actor_email: null })], next_before: null }));
     renderApp("/audit");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Only events by Person 9" }));
+    await user.click(await screen.findByRole("button", { name: "Only this person: Person 9" }));
     expect(await screen.findByText("Only Person 9")).toBeInTheDocument();
     expect(await screen.findByText("No events match these filters.")).toBeInTheDocument();
   });
@@ -471,7 +491,7 @@ describe("Audit log: only this person", () => {
     stubAudit("admin", (url) => (url.searchParams.has("person") ? refused(500, null) : { events: [former(1)], next_before: null }));
     renderApp("/audit");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Only events by Sam Former" }));
+    await user.click(await screen.findByRole("button", { name: "Only this person: Sam Former" }));
     expect(await screen.findByText("Could not load the audit log.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove the person filter Sam Former" })).toBeInTheDocument();
   });
