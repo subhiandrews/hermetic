@@ -171,16 +171,100 @@ def test_a_password_in_a_link_nested_in_a_stored_url_is_masked_and_what_follows_
 ) -> None:
     from urllib.parse import quote
 
-    link = "http://me@corp.example:Pw!$+@% x9@h/p"
+    link = "http://me@corp.example:Pw!$+@% x9&k7mq@h/p"  # a raw `&` splits a query there
     nested = quote(link, safe="") if encode else link
     url = f"http://svc/a?next={nested}&email=me@corp.example"
     exchange = credential_exchanges(1)[0].model_copy(update={"url": url})
     record = make_record("r", results=[make_result("failed", exchanges=[exchange])])
     masked = mask_record(record)
     stored = masked.results[0].exchanges[0].url
-    assert "Pw" not in stored and "x9" not in stored
+    assert not any(marker in stored for marker in ("Pw", "x9", "k7mq"))
     assert "email=me%40corp.example" in stored
     assert mask_record(masked) == masked  # idempotent
+
+
+def test_a_password_with_a_raw_ampersand_in_a_bare_fragment_is_masked() -> None:
+    url = "http://svc/a#http://u:pa55&w0rd@h/p"
+    exchange = credential_exchanges(1)[0].model_copy(update={"url": url})
+    stored = (
+        mask_record(make_record("r", results=[make_result("failed", exchanges=[exchange])]))
+        .results[0]
+        .exchanges[0]
+        .url
+    )
+    assert "pa55" not in stored and "w0rd" not in stored
+
+
+def test_a_url_with_thousands_of_nested_links_is_refused_quickly() -> None:
+    url = "http://svc/x?" + "&".join(f"a=//:{i:09d}@" for i in range(150_000))  # about 3 MB
+    exchange = credential_exchanges(1)[0].model_copy(update={"url": url})
+    record = make_record("r", results=[make_result("failed", exchanges=[exchange], curl=None)])
+    started = time.perf_counter()
+    with pytest.raises(Unmaskable):
+        mask_record(record)
+    assert time.perf_counter() - started < 1.0
+    target = make_record("r", target=url)
+    started = time.perf_counter()
+    with pytest.raises(Unmaskable):
+        mask_record(target)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_a_url_with_thousands_of_secret_parameters_is_refused_while_learning() -> None:
+    url = "http://svc/x?" + "&".join(f"sig=v{i:09d}" for i in range(100_000))
+    exchange = credential_exchanges(1)[0].model_copy(update={"url": url})
+    record = make_record("r", results=[make_result("failed", exchanges=[exchange], curl=None)])
+    started = time.perf_counter()
+    with pytest.raises(Unmaskable):
+        mask_record(record)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_a_location_header_and_a_curl_url_with_too_many_credentials_refuse_the_record() -> None:
+    url = "http://svc/x?" + "&".join(f"sig=v{i:09d}" for i in range(3000))
+    exchange = credential_exchanges(1)[0].model_copy(update={"response_headers": {"Location": url}})
+    with pytest.raises(Unmaskable):
+        mask_record(make_record("r", results=[make_result("failed", exchanges=[exchange])]))
+
+
+def test_credentials_that_grow_past_the_count_across_urls_refuse_the_record_at_once() -> None:
+    exchanges = [
+        credential_exchanges(1)[0].model_copy(update={"url": f"http://svc/x?sig=v{i:05d}"})
+        for i in range(2 * MAX_SECRETS + 1)
+    ]
+    with pytest.raises(Unmaskable):
+        mask_record(make_record("r", results=[make_result("failed", exchanges=exchanges)]))
+
+
+def test_a_url_of_long_values_refuses_the_record_while_it_is_read() -> None:
+    url = "http://svc/x?" + "&".join(f"sig={i}" + "v" * 4000 for i in range(40))
+    exchange = credential_exchanges(1)[0].model_copy(update={"url": url})
+    with pytest.raises(Unmaskable):
+        mask_record(make_record("r", results=[make_result("failed", exchanges=[exchange])]))
+
+
+def test_a_url_a_cli_masked_is_returned_equal_but_for_the_placeholder_in_its_query() -> None:
+    """The one difference between the CLI's masking and the server's: a raw `[REDACTED]` in a
+    URL query (what masking a nested link's password leaves) is stored percent-encoded, as the
+    server's own masking writes it. Nothing else of the record changes."""
+    raw = "http://svc/a?next=http%3A%2F%2Fu%3A[REDACTED]%40h&x=1"
+    exchange = credential_exchanges(1)[0].model_copy(
+        update={"url": raw, "request_headers": {"Authorization": REDACTED}}
+    )
+    record = make_record("r", results=[make_result("failed", exchanges=[exchange], curl=None)])
+    masked = mask_record(record)
+    stored = masked.results[0].exchanges[0].url
+    assert stored == "http://svc/a?next=http%3A%2F%2Fu%3A%5BREDACTED%5D%40h&x=1"
+    assert masked == record.model_copy(
+        update={
+            "results": [
+                record.results[0].model_copy(
+                    update={"exchanges": [exchange.model_copy(update={"url": stored})]}
+                )
+            ]
+        }
+    )
+    assert mask_record(masked) == masked
 
 
 @pytest.mark.parametrize(

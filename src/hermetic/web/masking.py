@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import re
 import shlex
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from hermetic.contract.coverage import Axis, CodeCoverage, FileCoverage, SpecCoverage
@@ -55,6 +55,7 @@ from hermetic.redact import (
     REDACTED,
     PatternTooDeep,
     Secrets,
+    TooManySecrets,
     capture_body,
     is_sensitive_header,
     redact_headers,
@@ -266,6 +267,29 @@ def _exchanges(record: RunRecord) -> Iterator[Exchange]:
         yield outage.request
 
 
+def _url_secrets(url: str) -> Secrets:
+    """`url_secrets`, refusing a URL that alone would learn more than a record may hold."""
+    try:
+        return url_secrets(url, 2 * MAX_SECRETS, MAX_SECRET_CHARS)
+    except TooManySecrets:
+        raise Unmaskable("a URL of the record holds too many credentials to mask") from None
+
+
+def _header_secrets(headers: Mapping[str, str]) -> Secrets:
+    try:
+        return secret_values(headers, 2 * MAX_SECRETS, MAX_SECRET_CHARS)
+    except TooManySecrets:
+        raise Unmaskable("a header of the record holds too many credentials to mask") from None
+
+
+def _check_size(secrets: Secrets) -> None:
+    """Refuse a record as soon as what it has made the learning pass hold is over the count
+    limit, before more is added (the check after learning is on the distinct values). A URL's
+    own length is limited by `_url_secrets`, and all together by `_within_limits`."""
+    if len(secrets.credentials) + len(secrets.learned) > 2 * MAX_SECRETS:
+        raise Unmaskable("the record holds too many distinct credentials to mask")
+
+
 def _curl_secrets(kind: str, value: str) -> Secrets:
     """What a curl option's value holds that must not appear anywhere else in the record."""
     found = Secrets()
@@ -290,16 +314,17 @@ def _curl_secrets(kind: str, value: str) -> Secrets:
     elif kind == _HEADER:
         name, colon, text = value.partition(":")
         if colon and not _PLACEHOLDER.fullmatch(text.strip()):
-            found.update(secret_values({name.strip(): text.strip()}))
+            found.update(_header_secrets({name.strip(): text.strip()}))
     else:  # an address
-        found.update(url_secrets(value if _URL.match(value) else "//" + value))
+        found.update(_url_secrets(value if _URL.match(value) else "//" + value))
     return found
 
 
 def _learn(record: RunRecord) -> Secrets:
     """Every credential the record shows itself: values of credential headers and cookies,
     passwords in URLs, and the values of secret-looking fields of bodies."""
-    secrets = url_secrets(record.target)
+    secrets = _url_secrets(record.target)
+    _check_size(secrets)
     # What the bodies are as the masker scans them (re-serialised, as `capture_body` writes
     # them) against what the record holds of them, for the work budget.
     scanned = raw = 0
@@ -326,10 +351,12 @@ def _learn(record: RunRecord) -> Secrets:
                 learn_body(value)
             else:  # a credential only the command shows is still one wherever else it appears
                 secrets.update(_curl_secrets(kind, value))
+                _check_size(secrets)
     for exchange in _exchanges(record):
-        secrets.update(secret_values(exchange.request_headers))
-        secrets.update(secret_values(exchange.response_headers))
-        secrets.update(url_secrets(exchange.url))
+        secrets.update(_header_secrets(exchange.request_headers))
+        secrets.update(_header_secrets(exchange.response_headers))
+        secrets.update(_url_secrets(exchange.url))
+        _check_size(secrets)
         for body in (exchange.request_body, exchange.response_body):
             if body:  # the bodies learn the secret fields' values into `secrets`
                 learn_body(body)

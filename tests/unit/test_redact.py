@@ -226,7 +226,9 @@ def test_url_secrets_read_a_percent_encoded_link_nested_in_a_query() -> None:
     assert url_secrets("//me@corp.example:pw2@h").credentials == {"pw2"}
 
 
-NESTED_PASSWORD = "Pw!$+@% x9"  # every character a client encodes in a link inside a query
+# Every character a client encodes in a link inside a query, a raw `&` (which splits a query
+# there) and an `@` (which may end the password or be inside it).
+NESTED_PASSWORD = "Pw!$+@% x9&k7mq"
 
 
 def nested_links(password: str) -> dict[str, str]:
@@ -242,9 +244,16 @@ def nested_links(password: str) -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize("client", ["quote", "quote_plus", "encodeURIComponent", "raw"])
-@pytest.mark.parametrize("place", ["query", "fragment", "bare fragment"])
-@pytest.mark.parametrize("after", ["", "&email=me@corp.example", "&email=me%40corp&a=b@c"])
+NESTED_CASES = [
+    (client, place, after)
+    for client in ("quote", "quote_plus", "encodeURIComponent", "raw")
+    for place in ("query", "fragment", "bare fragment")
+    for after in ("", "&email=me@corp.example", "&email=me%40corp&a=b@c")
+    if not (place == "bare fragment" and after)  # a fragment with no parameter is the link alone
+]
+
+
+@pytest.mark.parametrize(("client", "place", "after"), NESTED_CASES)
 def test_a_password_of_a_nested_link_is_masked_in_the_stored_url_in_any_encoding(
     client: str, place: str, after: str
 ) -> None:
@@ -253,15 +262,50 @@ def test_a_password_of_a_nested_link_is_masked_in_the_stored_url_in_any_encoding
     nested = nested_links(NESTED_PASSWORD)[client]
     suffix = {"query": f"?next={nested}{after}", "fragment": f"#back={nested}{after}"}
     url = "http://svc/a" + suffix.get(place, f"#{nested}")
-    if place == "bare fragment" and after:
-        return  # a fragment with no parameter is the link alone
     found = url_secrets(url)
-    assert all("x9" in value for value in found.credentials)  # the password, in its forms, alone
+    assert NESTED_PASSWORD in found.credentials
     stored = mask_secrets(redact_url(url), found)
-    assert "Pw" not in stored and "x9" not in stored
+    assert not any(marker in stored for marker in ("Pw", "x9", "k7mq"))
     assert REDACTED in unquote(stored)
     assert mask_secrets(stored, found) == stored  # idempotent
-    assert ("email=me" in stored) == bool(after)  # what follows the link is kept
+    if after:
+        assert "email=me" in stored  # what follows the link is kept
+
+
+@pytest.mark.parametrize("place", ["?next=", "#"])
+def test_a_raw_ampersand_in_a_nested_password_is_learned_whole_and_in_pieces(place: str) -> None:
+    from hermetic.redact import url_secrets
+
+    found = url_secrets(f"http://svc/a{place}http://u:pa55&w0rd@h")
+    assert {"pa55&w0rd", "pa55", "w0rd"} <= found.credentials
+
+
+def test_every_reading_of_a_nested_password_is_learned() -> None:
+    from hermetic.redact import mask_secrets, redact_url, url_secrets
+
+    url = "http://svc/a?next=http://u:pw-m4rker@h and x@y&z=1"
+    found = url_secrets(url)
+    assert {"pw-m4rker", "pw-m4rker@h and x"} <= found.credentials
+    stored = mask_secrets(redact_url(url), found)
+    assert "pw-m4rker" not in stored and "z=1" in stored
+    assert "pw-m4rker" not in mask_secrets("echo: pw-m4rker and pw-m4rker@h and x", found)
+
+
+def test_nested_readings_are_capped_per_link_and_per_url() -> None:
+    from hermetic.redact import MAX_NESTED_ENDS, MAX_NESTED_PASSWORDS, TooManySecrets, url_secrets
+
+    ats = "".join(f"a{i}@" for i in range(MAX_NESTED_ENDS + 5))
+    found = url_secrets(f"http://h/p?next=//u:{ats}h").credentials
+    assert "a0" in found and "a0@a1@a2@a3@a4@a5@a6@a7" in found
+    assert not any(f"a{MAX_NESTED_ENDS}" in value for value in found)  # the first eight only
+    many = "&".join(f"a=//:p{i:04d}@" for i in range(MAX_NESTED_PASSWORDS + 1))
+    assert len(url_secrets(f"http://h/p?{many}").credentials) <= 16 * MAX_NESTED_PASSWORDS
+    with pytest.raises(TooManySecrets):
+        url_secrets(f"http://h/p?{many}", max_values=10_000)
+    with pytest.raises(TooManySecrets):  # the values, or their length together
+        url_secrets("http://h/p?" + "&".join(f"sig=v{i}" for i in range(20)), max_values=10)
+    with pytest.raises(TooManySecrets):
+        url_secrets("http://h/p?sig=" + "v" * 100, max_chars=50)
 
 
 def test_settle_url_writes_the_placeholder_as_a_second_pass_reads_it() -> None:

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping
+import sys
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
@@ -154,18 +155,21 @@ def _maskable(secrets: MaskWith) -> set[str]:
     return {s for s in secrets if len(s) >= MIN_MASKED_LENGTH}
 
 
-def secret_values(headers: Mapping[str, str]) -> Secrets:
+def secret_values(
+    headers: Mapping[str, str], max_values: int | None = None, max_chars: int = sys.maxsize
+) -> Secrets:
     """Raw values of the sensitive headers, plus the credential after a scheme word.
 
     `Authorization: Bearer abc` yields both the whole value and `abc`, so free text that
     quotes only the token can still be masked. These are credentials; the query values of a
-    `Location` URL are learned (see `url_secrets`).
+    `Location` URL are learned (see `url_secrets`, whose limits `max_values` and `max_chars`
+    apply to each URL).
     """
     found = Secrets()
     for name, value in headers.items():
         lowered = name.lower()
         if lowered in _URL_HEADERS:
-            found.update(url_secrets(value))
+            found.update(url_secrets(value, max_values, max_chars))
         elif is_sensitive_header(name) and value:
             found.credentials.add(value)
             _, _, credential = value.partition(" ")
@@ -389,10 +393,42 @@ def _mask_params(encoded: str) -> str:
 # text before any `?` or `#`: what follows is read one parameter at a time (below), because a
 # password may hold `&` and `=` in an authority, but never ends at one in a query.
 USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:?#]*:([^/\s?#]+)@")
-# A link inside one decoded parameter (`next=http://u:pw@h`): `&` has already split the
-# parameters, so one left in the text was `%26` (part of the password), and so can be a space
-# (`%20` or `+`).
-_NESTED_PASSWORD = re.compile(r"//[^/\s:?#]*:([^/?#\r\n]+)@")
+# A link nested in a query or fragment (`next=http://u:pw@h`). What is the password is not
+# decidable from the text: `&`, spaces and `@` may all be inside it or after it. So every
+# reading is learned: the text between the first `:` after `//` and each `@` that follows
+# before a `/`, `?` or `#` (a wrong one only masks more). `&` is not a boundary here.
+_NESTED_START = re.compile(r"//[^/\s:?#]*:")
+_NESTED_REGION = re.compile(r"[^/?#\r\n]*")
+MAX_NESTED_ENDS = 8  # `@` readings of one link
+MAX_NESTED_PASSWORDS = 64  # distinct password readings of one URL
+
+
+class TooManySecrets(ValueError):
+    """A URL would make `url_secrets` learn more than the caller allows."""
+
+
+def _nested_passwords(text: str) -> Iterator[str]:
+    """Every reading of the password of each link in `text`, at most `MAX_NESTED_ENDS` a link.
+    A match starts at `//` and stops at the next `/`, so the cost is linear in the text."""
+    for link in _NESTED_START.finditer(text):
+        start = link.end()
+        region = _NESTED_REGION.match(text, start)
+        assert region is not None  # it matches the empty string at worst
+        end, at = region.end(), start
+        for _ in range(MAX_NESTED_ENDS):
+            at = text.find("@", at, end)
+            if at < 0:
+                break
+            if at > start:
+                password = text[start:at]
+                yield password
+                # A raw `&` in a query splits the stored URL there (`redact_url` reads
+                # parameters), so the password is stored in pieces: each is learned too.
+                if "&" in password:
+                    yield from (piece for piece in password.split("&") if piece)
+            at += 1
+
+
 _URI_SAFE = "!'()*~"  # what JavaScript's `encodeURIComponent` leaves unescaped, besides letters
 
 
@@ -417,13 +453,34 @@ def _nested_forms(password: str) -> set[str]:
     return forms
 
 
-def url_secrets(url: str) -> Secrets:
+def url_secrets(url: str, max_values: int | None = None, max_chars: int = sys.maxsize) -> Secrets:
     """The userinfo password (a credential) and the secret-looking query and fragment values
-    (learned: a test chooses them, as it does a body's) of a URL."""
+    (learned: a test chooses them, as it does a body's) of a URL.
+
+    A link nested in a query or fragment value has its password read every way it can be (see
+    `_nested_passwords`), over the whole query and fragment and per `&`-separated parameter, as
+    written and decoded, each in every form the stored URL can hold it. `max_values` (None: no
+    limit) is the most values to learn, and `max_chars` their length together: more raises
+    `TooManySecrets` as soon as it is reached, and so do more than `MAX_NESTED_PASSWORDS`
+    readings (without a limit, the readings after those are not learned).
+    """
     found = Secrets()
+    chars = 0
+
+    def add(into: set[str], values: Iterable[str]) -> None:
+        nonlocal chars
+        for value in values:
+            if value not in into:
+                into.add(value)
+                chars += len(value)
+                count = len(found.credentials) + len(found.learned)
+                if chars > max_chars or (max_values is not None and count > max_values):
+                    raise TooManySecrets("a URL holds too many values to learn")
+
     # Read from the text, not the parse: also an address `urlsplit` rejects.
-    found.credentials.update(
-        m.group(1) for m in USER_PASSWORD.finditer(url.partition("#")[0].partition("?")[0])
+    add(
+        found.credentials,
+        (m.group(1) for m in USER_PASSWORD.finditer(url.partition("#")[0].partition("?")[0])),
     )
     try:
         parts = urlsplit(url)
@@ -433,19 +490,42 @@ def url_secrets(url: str) -> Secrets:
     else:
         query, fragment = parts.query, parts.fragment
         if parts.password:
-            found.credentials.add(parts.password)
+            add(found.credentials, [parts.password])
+    seen: set[str] = set()
+
+    def texts() -> Iterator[str]:
+        # A link nested in a value is percent-encoded by clients
+        # (`?next=http%3A%2F%2Fu%3Apw%40h`), and read once decoded; as written too, for one that
+        # is kept as written (a fragment with no parameter). The whole first, so a password with
+        # a raw `&` is read whole; then each parameter, which reads one cleanly.
+        for encoded in (query, fragment):
+            yield encoded
+            yield unquote_plus(encoded)
+        for encoded in (query, fragment):
+            for pair in encoded.split("&"):
+                yield pair
+                yield unquote_plus(pair)
+
+    for text in texts():
+        stop = False
+        for password in _nested_passwords(text):
+            if password in seen:
+                continue
+            if len(seen) >= MAX_NESTED_PASSWORDS:
+                if max_values is not None:
+                    raise TooManySecrets("a URL holds too many nested passwords to learn")
+                stop = True
+                break
+            seen.add(password)
+            add(found.credentials, _nested_forms(password))
+        if stop:
+            break
     for encoded in (query, fragment):
         for pair in encoded.split("&"):
-            # A link nested in a value is percent-encoded by clients
-            # (`?next=http%3A%2F%2Fu%3Apw%40h`), and a password in it is read once decoded; as
-            # written too, for one that is kept as written (a fragment with no parameter).
-            for text in (pair, unquote_plus(pair)):
-                for m in _NESTED_PASSWORD.finditer(text):
-                    found.credentials |= _nested_forms(m.group(1))
             key, _, raw = pair.partition("=")
             if raw and _is_sensitive_key(unquote_plus(key)):
                 # Both forms: error text quotes the encoded URL, a test quotes the decoded value.
-                found.learned |= {raw, unquote_plus(raw)}
+                add(found.learned, (raw, unquote_plus(raw)))
     return found
 
 
