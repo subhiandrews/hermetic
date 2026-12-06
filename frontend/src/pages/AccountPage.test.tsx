@@ -113,7 +113,11 @@ describe("Account: who sees what", () => {
     expect(screen.queryByRole("region", { name: "Shared API token" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Ownership" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Transfer ownership" })).not.toBeInTheDocument();
-    expect(touched(calls, "/api/settings") || touched(calls, "/api/members")).toBe(false);
+    expect(touched(calls, "/api/members")).toBe(false);
+    // An Admin reads the shared token setting (for the notice) but never changes it; a Developer never asks.
+    if (role === "admin") await waitFor(() => expect(touched(calls, "/api/settings/legacy-token")).toBe(true));
+    else expect(touched(calls, "/api/settings")).toBe(false);
+    expect(sentTo(calls, "PUT", "/api/settings/legacy-token")).toHaveLength(0);
   });
 
   it("shows the Owner everything, with billing marked as not available", async () => {
@@ -712,5 +716,57 @@ describe("Account: everyone's tokens (Admin and Owner)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Revoke token" }));
     await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("Your role no longer allows this."));
     expect(screen.getByRole("row", { name: /deploy/ })).toBeInTheDocument();
+  });
+});
+
+describe("Account: the shared token notice (Admin)", () => {
+  const NOTICE = "Shared API token in use";
+
+  it("tells an Admin it is in use, with no switch and no write", async () => {
+    const { calls } = stubAccount("admin");
+    renderApp("/account");
+    const notice = await screen.findByRole("region", { name: NOTICE });
+    expect(notice).toHaveTextContent("Runs recorded with it have no person attached.");
+    expect(notice).toHaveTextContent("deprecated in favour of personal tokens");
+    expect(notice).toHaveTextContent("only the Owner can turn it off");
+    expect(within(notice).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Shared API token" })).not.toBeInTheDocument();
+    expect(sentTo(calls, "PUT", "/api/settings/legacy-token")).toHaveLength(0);
+  });
+
+  it.each([
+    ["the server has no shared token", { configured: false, enabled: true, accepted: false, deprecated: true as const }],
+    ["the Owner turned it off", { configured: true, enabled: false, accepted: false, deprecated: true as const }],
+  ])("says nothing to an Admin when %s", async (_name, legacy) => {
+    const { world, calls } = stubAccount("admin");
+    world.legacy = legacy;
+    renderApp("/account");
+    await screen.findByRole("region", { name: "Personal API tokens" });
+    await waitFor(() => expect(touched(calls, "/api/settings/legacy-token")).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("region", { name: NOTICE })).not.toBeInTheDocument());
+  });
+
+  it("says nothing, and no error, when the setting cannot be read", async () => {
+    const { calls } = stubAccount("admin", { "GET /api/settings/legacy-token": () => refused(500, null) });
+    renderApp("/account");
+    await screen.findByRole("region", { name: "Personal API tokens" });
+    await waitFor(() => expect(touched(calls, "/api/settings/legacy-token")).toBe(true));
+    expect(screen.queryByRole("region", { name: NOTICE })).not.toBeInTheDocument();
+    expect(screen.queryByText("Could not load the shared token setting.")).not.toBeInTheDocument();
+  });
+
+  it.each(["viewer", "developer"] as const)("does not show a %s the notice or ask for the setting", async (role) => {
+    const { calls } = stubAccount(role);
+    renderApp("/account");
+    await screen.findByRole("heading", { level: 1, name: "Account" });
+    expect(screen.queryByRole("region", { name: NOTICE })).not.toBeInTheDocument();
+    expect(touched(calls, "/api/settings")).toBe(false);
+  });
+
+  it("leaves the Owner with the switch only, not the notice", async () => {
+    stubAccount("owner");
+    renderApp("/account");
+    expect(await screen.findByRole("region", { name: "Shared API token" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: NOTICE })).not.toBeInTheDocument();
   });
 });

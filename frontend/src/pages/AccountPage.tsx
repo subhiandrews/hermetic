@@ -383,6 +383,24 @@ function LegacySection({ onNotice }: { onNotice: (text: string | null) => void }
   );
 }
 
+/** Admin: a read-only notice while the shared HERMETIC_API_TOKEN still records runs (the server has
+ * one and the Owner has left it on). It says nothing otherwise, and also nothing while loading or
+ * when the setting cannot be read: a notice that cannot be checked is not worth an error. The
+ * Owner's switch is in LegacySection. */
+function LegacyNotice() {
+  const setting = useQuery({ queryKey: ["account", "legacy-token"], queryFn: ({ signal }) => account.legacyToken(signal) });
+  if (!setting.data?.configured || !setting.data.enabled) return null;
+  return (
+    <section className="card stack-6" aria-labelledby="legacy-notice-title">
+      <h2 id="legacy-notice-title">Shared API token in use</h2>
+      <p className="muted">
+        This server still accepts the shared <code>HERMETIC_API_TOKEN</code>. Runs recorded with it have no person attached. It is
+        deprecated in favour of personal tokens, and only the Owner can turn it off.
+      </p>
+    </section>
+  );
+}
+
 /** Owner only: hand the workspace to an Admin, with the dialog the Members page uses. */
 function OwnershipSection({ onTransferred }: { onTransferred: (to: string) => void }) {
   const queryClient = useQueryClient();
@@ -485,6 +503,7 @@ export function AccountPage() {
       {session.can("developer") ? <TokensSection onNotice={setNotice} /> : null}
       {session.can("admin") ? <EveryoneTokensSection onNotice={setNotice} /> : null}
       {session.role === "owner" ? <LegacySection onNotice={setNotice} /> : null}
+      {session.role === "admin" ? <LegacyNotice /> : null}
       {session.role === "owner" ? (
         <OwnershipSection
           onTransferred={(text) => {
