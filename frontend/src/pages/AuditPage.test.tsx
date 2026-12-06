@@ -443,6 +443,7 @@ describe("Audit log: only this person", () => {
     await user.selectOptions(screen.getByLabelText("Person"), "Anyone");
     expect(screen.queryByText("Only Sam Former")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Person")).toHaveDisplayValue("Anyone");
+    expect(listCalls(calls).at(-1)).toBe("/api/audit?person=99&limit=50"); // not applied yet
     await user.click(screen.getByRole("button", { name: "Apply filters" }));
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?limit=50"));
   });
