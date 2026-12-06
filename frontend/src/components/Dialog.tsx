@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 const FOCUSABLE =
@@ -49,25 +49,41 @@ export function Dialog({
     };
   }, []);
 
-  function onKeyDown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      if (!working.current) close.current();
-      return;
+  // On the document, not the box: a confirm button that disables itself while busy drops focus to
+  // the page, and the dialog must still see Escape and Tab then.
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        if (!working.current) close.current();
+        return;
+      }
+      if (event.key !== "Tab" || !box.current) return;
+      const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const head = items[0];
+      const tail = items[items.length - 1];
+      if (!head || !tail) return event.preventDefault();
+      if (!box.current.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? tail : head).focus();
+      } else if (event.shiftKey && (document.activeElement === head || document.activeElement === box.current)) {
+        event.preventDefault();
+        tail.focus();
+      } else if (!event.shiftKey && document.activeElement === tail) {
+        event.preventDefault();
+        head.focus();
+      }
     }
-    if (event.key !== "Tab" || !box.current) return;
-    const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    const head = items[0];
-    const tail = items[items.length - 1];
-    if (!head || !tail) return event.preventDefault();
-    if (event.shiftKey && (document.activeElement === head || document.activeElement === box.current)) {
-      event.preventDefault();
-      tail.focus();
-    } else if (!event.shiftKey && document.activeElement === tail) {
-      event.preventDefault();
-      head.focus();
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // When a request ends and focus was lost to the page, bring it back into the dialog.
+  useEffect(() => {
+    if (!busy && box.current && !box.current.contains(document.activeElement)) {
+      (box.current.querySelector<HTMLElement>("[data-autofocus]") ?? box.current).focus();
     }
-  }
+  }, [busy]);
 
   return createPortal(
     <div className="scrim">
@@ -79,7 +95,6 @@ export function Dialog({
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
-        onKeyDown={onKeyDown}
       >
         <div className="stack-6">
           <h2 id={titleId}>{title}</h2>

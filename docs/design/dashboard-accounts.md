@@ -60,7 +60,7 @@ The logo, the role-aware header, and the Register, Verify email, Sign in and Res
 - Verification does not sign anyone in, so the "You are all set" screen offers "Continue to sign in" (the board said "Continue to the dashboard"), and says only that the address is confirmed: the server's reply names no workspace.
 - The throttled sign-in message shows the time from the server's `Retry-After`, not a fixed "15 minutes after 5 attempts", and is the same for every address.
 - Setup mode adds a banner to the dashboard ("Anyone can see and record until the Owner registers", with a Register link); Register also asks for the setup code and is disabled, with the reason beside it, when the server cannot send mail.
-- The header draws only the links a role may use. Members, Audit log and the Account entry arrive with their screens; the one place that lists header links is `frontend/src/lib/nav.ts`.
+- The header draws only the links a role may use. Audit log and the Account entry arrive with their screens (Members is in Phase 3b); the one place that lists header links is `frontend/src/lib/nav.ts`.
 
 ### Shipped in Phase 3b (accept invitation, Members and its dialogs)
 

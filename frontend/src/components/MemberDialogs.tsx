@@ -65,6 +65,10 @@ export function InviteDialog({ onClose, onSent }: { onClose: () => void; onSent:
       } else if (serverFieldErrors(failure).email) {
         setError(serverFieldErrors(failure).email ?? null);
         setAttempt((count) => count + 1);
+      } else if (failure instanceof ApiError && failure.status === 422) {
+        // The server keeps list positions in `loc`, so a bad address arrives without a field name.
+        setError("One of these addresses or the role is not valid. Check the list and try again.");
+        setAttempt((count) => count + 1);
       } else setProblem(memberFailureText(failure));
     } finally {
       setBusy(false);
@@ -332,10 +336,17 @@ export function TransferDialog({
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   useFocusFirstError(form, attempt);
-  // The list refetches while the dialog is open: a chosen Admin who is gone falls back to the first one left.
-  const target = admins.find((admin) => admin.user_id === chosen) ?? admins[0];
+  const [lost, setLost] = useState(false);
+  // The list refetches while the dialog is open. A chosen Admin who is gone is never replaced by
+  // someone else: the choice and the typed password are cleared and the Owner picks again.
+  const target = admins.find((admin) => admin.user_id === chosen);
+  if (!target && chosen !== 0) {
+    setChosen(0);
+    setPassword("");
+    setLost(true);
+  }
 
-  if (!target) {
+  if (admins.length === 0) {
     return (
       <Dialog kind="alertdialog" title="Transfer ownership" onClose={onClose}>
         <Note kind="warn">
@@ -389,10 +400,18 @@ export function TransferDialog({
           <select
             id="transfer-to"
             className="input"
-            value={target.user_id}
+            value={target?.user_id ?? 0}
             aria-describedby="transfer-to-hint"
-            onChange={(event) => setChosen(Number(event.target.value))}
+            onChange={(event) => {
+              setChosen(Number(event.target.value));
+              setLost(false);
+            }}
           >
+            {target ? null : (
+              <option value={0} disabled>
+                Choose an Admin
+              </option>
+            )}
             {admins.map((admin) => (
               <option key={admin.user_id} value={admin.user_id}>
                 {personName(admin)} ({admin.email})
@@ -412,13 +431,14 @@ export function TransferDialog({
           onChange={(event) => setPassword(event.target.value)}
           error={passwordError}
         />
-        <Note kind="warn">You cannot undo this yourself. {personName(target)} would have to transfer it back.</Note>
+        {lost ? <Note kind="warn">The Admin you chose is no longer an Admin. Pick the new owner again and re-enter your password.</Note> : null}
+        {target ? <Note kind="warn">You cannot undo this yourself. {personName(target)} would have to transfer it back.</Note> : null}
         {problem ? <Alert kind="bad">{problem}</Alert> : null}
         <DialogActions>
           <button type="button" className="btn" data-autofocus onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-danger" disabled={busy}>
+          <button type="submit" className="btn btn-danger" disabled={busy || !target}>
             {busy ? "Transferring…" : "Transfer ownership"}
           </button>
         </DialogActions>

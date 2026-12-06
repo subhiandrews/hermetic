@@ -241,6 +241,22 @@ describe("Members: the role menu and the change dialog", () => {
     expect(sentTo(calls, "PATCH", "/api/members/3")).toHaveLength(0);
   });
 
+  it("still closes on Escape and traps Tab after focus has been lost to the page", async () => {
+    stubMembers("admin");
+    renderApp("/members");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Role of Marco Silva: Developer" }));
+    await user.click(screen.getByRole("option", { name: /^Viewer/ }));
+    const dialog = screen.getByRole("alertdialog");
+    (document.activeElement as HTMLElement).blur();
+    expect(document.body).toHaveFocus();
+    await user.keyboard("{Tab}");
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
   it("keeps Tab inside the dialog", async () => {
     stubMembers("admin");
     renderApp("/members");
