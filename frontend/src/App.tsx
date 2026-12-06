@@ -1,11 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Routes } from "react-router-dom";
 import { ApiError } from "./api/client";
+import { RequireSession } from "./auth/guards";
+import { SessionProvider } from "./auth/session";
 import { Layout } from "./components/Layout";
 import { HistoryPage } from "./pages/HistoryPage";
+import { RegisterPage } from "./pages/RegisterPage";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { RunPage } from "./pages/RunPage";
 import { ServicesPage } from "./pages/ServicesPage";
+import { SignInPage } from "./pages/SignInPage";
 import { TestPage } from "./pages/TestPage";
+import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 
 export function makeQueryClient(): QueryClient {
   return new QueryClient({
@@ -31,15 +37,28 @@ function NotFound() {
 export function App({ client }: { client: QueryClient }) {
   return (
     <QueryClientProvider client={client}>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route index element={<ServicesPage />} />
-          <Route path="services/:service" element={<HistoryPage />} />
-          <Route path="services/:service/runs/:runId" element={<RunPage />} />
-          <Route path="services/:service/runs/:runId/test" element={<TestPage />} />
-          <Route path="*" element={<NotFound />} />
-        </Route>
-      </Routes>
+      <SessionProvider>
+        <Routes>
+          {/* The signed-out screens: no dashboard frame, no session needed. */}
+          <Route path="register" element={<RegisterPage />} />
+          <Route path="verify-email" element={<VerifyEmailPage />} />
+          <Route path="sign-in" element={<SignInPage />} />
+          <Route path="reset-password" element={<ResetPasswordPage />} />
+          {/* The dashboard: for whoever may read it (signed in, or the install is open). A page that
+              needs a role goes inside <Route element={<RequireRole least="admin" />}>, and its link
+              goes in NAV_ITEMS (src/lib/nav.ts). */}
+          <Route element={<Layout />}>
+            <Route element={<RequireSession />}>
+              <Route index element={<ServicesPage />} />
+              <Route path="services/:service" element={<HistoryPage />} />
+              <Route path="services/:service/runs/:runId" element={<RunPage />} />
+              <Route path="services/:service/runs/:runId/test" element={<TestPage />} />
+            </Route>
+            {/* Outside the session guard: an address that is no page reveals nothing. */}
+            <Route path="*" element={<NotFound />} />
+          </Route>
+        </Routes>
+      </SessionProvider>
     </QueryClientProvider>
   );
 }

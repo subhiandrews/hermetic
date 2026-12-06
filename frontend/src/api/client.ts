@@ -1,13 +1,94 @@
-import type { Cause, FailedCurls, ResultsPage, RunCanary, RunCoverage, RunSummary, ServiceSummary, TestResult, TestStatus } from "./types";
+import type {
+  AuthStatus,
+  Cause,
+  FailedCurls,
+  Me,
+  Message,
+  ResultsPage,
+  RunCanary,
+  RunCoverage,
+  RunSummary,
+  ServiceSummary,
+  TestResult,
+  TestStatus,
+} from "./types";
+
+/** What went wrong, named by us from the status and the server's wording. The server sends only a
+ * status and a `detail` text, no machine code; `codeOf` is the one place that reads the wording. */
+export type ApiErrorCode =
+  | "unauthorized"
+  | "csrf"
+  | "forbidden"
+  | "unverified"
+  | "removed"
+  | "setup_code"
+  | "registration_closed"
+  | "no_accounts"
+  | "not_found"
+  | "bad_link"
+  | "validation"
+  | "throttled"
+  | "busy"
+  | "no_mail"
+  | "unknown";
+
+/** One problem of a 422: the field it is about (the last place in the server's `loc`) and why. */
+export interface FieldProblem {
+  field: string;
+  message: string;
+}
+
+const DETAIL_CODES: [string, ApiErrorCode][] = [
+  ["missing or wrong CSRF token", "csrf"],
+  ["verify your email first", "unverified"],
+  ["this account is no longer a member", "removed"],
+  ["the setup code is wrong", "setup_code"],
+  ["registration is closed", "registration_closed"],
+  ["accounts are not configured", "no_accounts"],
+  ["the server is busy", "busy"],
+  ["this server cannot send email", "no_mail"],
+];
+
+function codeOf(status: number, detail: string | null): ApiErrorCode {
+  const named = DETAIL_CODES.find(([start]) => detail?.startsWith(start));
+  if (named) return named[1];
+  if (status === 401) return "unauthorized";
+  if (status === 400) return "bad_link";
+  if (status === 403) return "forbidden";
+  if (status === 404) return "not_found";
+  if (status === 422) return "validation";
+  if (status === 429) return "throttled";
+  return "unknown";
+}
+
+function problemsOf(detail: unknown[]): FieldProblem[] {
+  return detail.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const { loc, msg } = item as { loc?: unknown; msg?: unknown };
+    const field = Array.isArray(loc) ? loc[loc.length - 1] : undefined;
+    return typeof field === "string" && typeof msg === "string" ? [{ field, message: msg }] : [];
+  });
+}
 
 /** The server answered, but not with success. `status` is the HTTP status; the message is ours. */
 export class ApiError extends Error {
   readonly status: number;
+  /** The server's `detail` text when it is a string (a reason written for the person, never data). */
+  readonly detail: string | null;
+  readonly code: ApiErrorCode;
+  /** The problems of a 422, by field. */
+  readonly problems: FieldProblem[];
+  /** Seconds the server asked the client to wait (`Retry-After`), if it did. */
+  readonly retryAfter: number | null;
 
-  constructor(status: number) {
+  constructor(status: number, detail: unknown = null, retryAfter: number | null = null) {
     super(status === 404 ? "not found" : `the server answered ${status}`);
     this.name = "ApiError";
     this.status = status;
+    this.detail = typeof detail === "string" ? detail : null;
+    this.problems = Array.isArray(detail) ? problemsOf(detail) : [];
+    this.retryAfter = retryAfter;
+    this.code = codeOf(status, this.detail);
   }
 }
 
@@ -16,10 +97,83 @@ export const RESULT_LIMIT = 100;
 
 const seg = encodeURIComponent;
 
+export const CSRF_COOKIE = "hermetic_csrf";
+export const CSRF_HEADER = "X-CSRF-Token";
+const SIGN_IN_PATH = "/api/auth/sign-in";
+
+/** The CSRF token the server put in its (script-readable) cookie, to be sent back in a header. */
+export function csrfToken(): string | null {
+  for (const part of document.cookie.split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name === CSRF_COOKIE && value.length > 0) return decodeURIComponent(value.join("="));
+  }
+  return null;
+}
+
+let onUnauthorized: (() => void) | null = null;
+
+/** Called when a request other than a sign-in attempt is answered 401. The session layer sets it. */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
+async function failure(response: Response): Promise<ApiError> {
+  let detail: unknown = null;
+  try {
+    detail = ((await response.json()) as { detail?: unknown }).detail ?? null;
+  } catch {
+    // Not JSON (a proxy's page): the status alone says what happened.
+  }
+  const wait = Number(response.headers.get("Retry-After"));
+  return new ApiError(response.status, detail, Number.isFinite(wait) && wait > 0 ? wait : null);
+}
+
+/** The status route hands out the CSRF cookie when the browser has none. */
+async function refreshCsrf(): Promise<void> {
+  try {
+    await fetch("/api/auth/status", { credentials: "same-origin", headers: { Accept: "application/json" } });
+  } catch {
+    // The request that needed the token fails by itself, with its own error.
+  }
+}
+
+async function send(method: string, path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  const unsafe = method !== "GET";
+  const attempt = (): Promise<Response> => {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const token = unsafe ? csrfToken() : null;
+    if (token) headers[CSRF_HEADER] = token;
+    return fetch(path, {
+      method,
+      headers,
+      credentials: "same-origin",
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    });
+  };
+  if (unsafe && !csrfToken()) await refreshCsrf();
+  let response = await attempt();
+  if (unsafe && response.status === 403 && (await failure(response.clone())).code === "csrf") {
+    // A stale or missing double-submit token (the cookie is replaced with every session): get a
+    // fresh one and try once more. Any other 403 is answered as it is.
+    await refreshCsrf();
+    response = await attempt();
+  }
+  if (!response.ok) {
+    const error = await failure(response);
+    if (response.status === 401 && path !== SIGN_IN_PATH) onUnauthorized?.();
+    throw error;
+  }
+  return response;
+}
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, { headers: { Accept: "application/json" }, signal });
-  if (!response.ok) throw new ApiError(response.status);
-  return (await response.json()) as T;
+  return (await (await send("GET", path, undefined, signal)).json()) as T;
+}
+
+async function post<T>(path: string, body: unknown = {}): Promise<T> {
+  return (await (await send("POST", path, body)).json()) as T;
 }
 
 export interface ResultsQuery {
@@ -55,4 +209,25 @@ export const api = {
       `/api/services/${seg(service)}/runs/${seg(runId)}/curls${cause ? `?cause=${cause}` : ""}`,
       signal,
     ),
+};
+
+export interface RegisterBody {
+  email: string;
+  password: string;
+  workspace: string;
+  setup_code: string;
+}
+
+/** The account routes. Passwords travel only in a JSON body, never in a URL. */
+export const auth = {
+  status: (signal?: AbortSignal) => get<AuthStatus>("/api/auth/status", signal),
+  session: (signal?: AbortSignal) => get<Me>("/api/auth/session", signal),
+  register: (body: RegisterBody) => post<Message>("/api/auth/register", body),
+  verifyEmail: (token: string) => post<Message>("/api/auth/verify-email", { token }),
+  resendVerification: (email: string) => post<Message>("/api/auth/resend-verification", { email }),
+  signIn: (email: string, password: string) => post<Me>(SIGN_IN_PATH, { email, password }),
+  signOut: () => post<Message>("/api/auth/sign-out"),
+  requestReset: (email: string) => post<Message>("/api/auth/password-reset", { email }),
+  confirmReset: (token: string, password: string) =>
+    post<Message>("/api/auth/password-reset/confirm", { token, password }),
 };

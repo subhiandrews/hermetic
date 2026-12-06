@@ -8,4 +8,5 @@ afterEach(() => {
   vi.unstubAllGlobals();
   document.documentElement.removeAttribute("data-theme");
   window.localStorage.clear();
+  document.cookie = "hermetic_csrf=; Max-Age=0; path=/";
 });

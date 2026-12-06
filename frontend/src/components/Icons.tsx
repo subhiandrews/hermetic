@@ -70,9 +70,3 @@ export const MoonIcon = ({ size = 16 }: IconProps) => (
     <path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z" />
   </Svg>
 );
-export const LogoIcon = ({ size = 16 }: IconProps) => (
-  <Svg size={size} strokeWidth={2.2}>
-    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-    <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
-  </Svg>
-);
