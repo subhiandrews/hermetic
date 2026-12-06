@@ -62,6 +62,7 @@ from hermetic.redact import (
     redact_url,
     secret_values,
     secrets_pattern,
+    settle_url,
     trie_fanout,
     url_secrets,
     whole_pattern,
@@ -487,7 +488,7 @@ class _Masker:
         return None if value is None else self.prose(value)
 
     def url(self, value: str) -> str:
-        return self.plain(redact_url(value))
+        return settle_url(self.plain(redact_url(value)))
 
     def locator(self, value: str) -> str:
         """A `KIND:WHERE` the run was told to read from: a URL keeps nothing but its address."""

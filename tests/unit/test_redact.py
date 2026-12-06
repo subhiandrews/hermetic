@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import unquote
 
 import pytest
 
@@ -223,6 +224,55 @@ def test_url_secrets_read_a_percent_encoded_link_nested_in_a_query() -> None:
         assert url_secrets(f"http://svc/a?next={nested}").credentials == {"pw-m4rker"}
         assert url_secrets(f"http://svc/a#back={nested}").credentials == {"pw-m4rker"}
     assert url_secrets("//me@corp.example:pw2@h").credentials == {"pw2"}
+
+
+NESTED_PASSWORD = "Pw!$+@% x9"  # every character a client encodes in a link inside a query
+
+
+def nested_links(password: str) -> dict[str, str]:
+    """The same link nested in a query, as three clients write it, and unencoded."""
+    from urllib.parse import quote, quote_plus
+
+    link = f"http://me@corp.example:{password}@h/p"
+    return {
+        "quote": quote(link, safe=""),
+        "quote_plus": quote_plus(link),
+        "encodeURIComponent": quote(link, safe="!'()*~"),
+        "raw": link,
+    }
+
+
+@pytest.mark.parametrize("client", ["quote", "quote_plus", "encodeURIComponent", "raw"])
+@pytest.mark.parametrize("place", ["query", "fragment", "bare fragment"])
+@pytest.mark.parametrize("after", ["", "&email=me@corp.example", "&email=me%40corp&a=b@c"])
+def test_a_password_of_a_nested_link_is_masked_in_the_stored_url_in_any_encoding(
+    client: str, place: str, after: str
+) -> None:
+    from hermetic.redact import mask_secrets, redact_url, url_secrets
+
+    nested = nested_links(NESTED_PASSWORD)[client]
+    suffix = {"query": f"?next={nested}{after}", "fragment": f"#back={nested}{after}"}
+    url = "http://svc/a" + suffix.get(place, f"#{nested}")
+    if place == "bare fragment" and after:
+        return  # a fragment with no parameter is the link alone
+    found = url_secrets(url)
+    assert all("x9" in value for value in found.credentials)  # the password, in its forms, alone
+    stored = mask_secrets(redact_url(url), found)
+    assert "Pw" not in stored and "x9" not in stored
+    assert REDACTED in unquote(stored)
+    assert mask_secrets(stored, found) == stored  # idempotent
+    assert ("email=me" in stored) == bool(after)  # what follows the link is kept
+
+
+def test_settle_url_writes_the_placeholder_as_a_second_pass_reads_it() -> None:
+    from hermetic.redact import redact_url, settle_url
+
+    masked = "http://svc/a?next=http%3A%2F%2Fu%3A[REDACTED]%40h&x=1"
+    settled = settle_url(masked)
+    assert settled == "http://svc/a?next=http%3A%2F%2Fu%3A%5BREDACTED%5D%40h&x=1"
+    assert settle_url(settled) == settled == redact_url(settled)
+    host = "http://[REDACTED].svc/x"  # not a URL a second pass can read: kept as it is
+    assert settle_url(host) == host
 
 
 def test_url_secrets_include_the_encoded_form() -> None:

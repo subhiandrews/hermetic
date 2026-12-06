@@ -9,7 +9,16 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
 from typing import Any, NamedTuple
-from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
+from urllib.parse import (
+    parse_qsl,
+    quote,
+    quote_plus,
+    unquote,
+    unquote_plus,
+    urlencode,
+    urlsplit,
+    urlunsplit,
+)
 
 REDACTED = "[REDACTED]"
 MAX_BODY_CHARS = 64 * 1024
@@ -376,18 +385,46 @@ def _mask_params(encoded: str) -> str:
 
 # `user:password@` in an address `urlsplit` may reject (read from the text, not parsed).
 # The user part may hold `@` (an email address), as `web.masking`'s user-info pattern reads it;
-# it ends at the first colon, so the match stays linear in the authority.
+# it ends at the first colon, so the match stays linear in the authority. It is read from the
+# text before any `?` or `#`: what follows is read one parameter at a time (below), because a
+# password may hold `&` and `=` in an authority, but never ends at one in a query.
 USER_PASSWORD = re.compile(r"(?:^|//)[^/\s:?#]*:([^/\s?#]+)@")
-_NESTED_PASSWORD = re.compile(r"//[^/\s:?#]*:([^/\s?#]+)@")  # in a link inside a query value
+# A link inside one decoded parameter (`next=http://u:pw@h`): `&` has already split the
+# parameters, so one left in the text was `%26` (part of the password), and so can be a space
+# (`%20` or `+`).
+_NESTED_PASSWORD = re.compile(r"//[^/\s:?#]*:([^/?#\r\n]+)@")
+_URI_SAFE = "!'()*~"  # what JavaScript's `encodeURIComponent` leaves unescaped, besides letters
+
+
+def _lower_hex(text: str) -> str:
+    return re.sub(r"%[0-9A-F]{2}", lambda m: m.group().lower(), text)
+
+
+def _nested_forms(password: str) -> set[str]:
+    """Every form a password read from a decoded nested link can have in the stored URL:
+    `redact_url` re-encodes a query value (`quote_plus`), a fragment with no parameter is kept
+    as the client wrote it (`quote`, or `encodeURIComponent`, with either case of hex), and
+    the link's own user info may have been encoded once more before the whole was."""
+    forms: set[str] = set()
+    for base in (password, unquote(password)):
+        for form in (
+            base,
+            quote(base, safe=""),
+            quote_plus(base),
+            quote(base, safe=_URI_SAFE),
+        ):
+            forms |= {form, _lower_hex(form)}
+    return forms
 
 
 def url_secrets(url: str) -> Secrets:
     """The userinfo password (a credential) and the secret-looking query and fragment values
     (learned: a test chooses them, as it does a body's) of a URL."""
     found = Secrets()
-    # Read from the text, not the parse: also a link nested in a query (`?next=http://u:pw@x`),
-    # and an address `urlsplit` rejects.
-    found.credentials.update(m.group(1) for m in USER_PASSWORD.finditer(url))
+    # Read from the text, not the parse: also an address `urlsplit` rejects.
+    found.credentials.update(
+        m.group(1) for m in USER_PASSWORD.finditer(url.partition("#")[0].partition("?")[0])
+    )
     try:
         parts = urlsplit(url)
     except ValueError:  # a malformed URL (`[bad`): read the query and fragment from the text
@@ -398,15 +435,33 @@ def url_secrets(url: str) -> Secrets:
         if parts.password:
             found.credentials.add(parts.password)
     for encoded in (query, fragment):
-        # A link nested in a value is percent-encoded by clients (`?next=http%3A%2F%2Fu%3Apw%40h`)
-        decoded = unquote_plus(encoded)
-        found.credentials.update(m.group(1) for m in _NESTED_PASSWORD.finditer(decoded))
         for pair in encoded.split("&"):
+            # A link nested in a value is percent-encoded by clients
+            # (`?next=http%3A%2F%2Fu%3Apw%40h`), and a password in it is read once decoded; as
+            # written too, for one that is kept as written (a fragment with no parameter).
+            for text in (pair, unquote_plus(pair)):
+                for m in _NESTED_PASSWORD.finditer(text):
+                    found.credentials |= _nested_forms(m.group(1))
             key, _, raw = pair.partition("=")
             if raw and _is_sensitive_key(unquote_plus(key)):
                 # Both forms: error text quotes the encoded URL, a test quotes the decoded value.
                 found.learned |= {raw, unquote_plus(raw)}
     return found
+
+
+UNPARSEABLE_URL = "<unparseable URL>"
+
+
+def settle_url(masked: str) -> str:
+    """A URL that was cleaned by `redact_url` and then had secrets masked in its text, in the
+    form masking it again gives.
+
+    A secret masked inside a query value (a nested link's password) leaves `[REDACTED]` as the
+    text has it, and `redact_url` writes the brackets encoded: it is applied once more, so a
+    URL that was masked once is the same when it is masked again.
+    """
+    again = redact_url(masked)
+    return masked if again == UNPARSEABLE_URL else again  # `[REDACTED]` in a host is not one
 
 
 def redact_url(url: str) -> str:
@@ -418,7 +473,7 @@ def redact_url(url: str) -> str:
     try:
         parts = urlsplit(url)
     except ValueError:  # too malformed to clean, so it is not shown
-        return "<unparseable URL>"
+        return UNPARSEABLE_URL
     return urlunsplit(
         parts._replace(
             netloc=parts.netloc.rpartition("@")[2],
