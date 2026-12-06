@@ -1461,6 +1461,9 @@ select.input {
 .table-tokens {
   min-width: 620px;
 }
+.table-everyone-tokens {
+  min-width: 780px;
+}
 .secret {
   display: block;
   padding: 12px 14px;
@@ -1486,6 +1489,24 @@ select.input {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+.filter-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 4px 4px 4px 10px;
+  font-size: 14px;
+  color: var(--primary-text);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: 8px;
+}
+.btn-only {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
 }
 .table-audit {
   min-width: 900px;

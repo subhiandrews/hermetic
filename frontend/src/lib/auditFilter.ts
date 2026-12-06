@@ -68,6 +68,13 @@ export function actorOf(event: AuditEvent): string {
   return event.actor_name?.trim() || event.actor_email || (event.actor_user_id === null ? "No person" : `Person ${event.actor_user_id}`);
 }
 
+/** The person a row's "Only this person" action filters by: null when no person did the event (the
+ * shared token, an unknown sign-in), which has no such action. The label is what the row shows, kept
+ * because a former member is not in the members list to look it up in. */
+export function personOf(event: AuditEvent): { id: number; label: string } | null {
+  return event.actor_user_id === null ? null : { id: event.actor_user_id, label: actorOf(event) };
+}
+
 /** The small facts of an event as `key: value` pairs, in the order the server sent them. Values that
  * are not text are shown as compact JSON. Text only: React escapes it. */
 export function detailPairs(detail: AuditEvent["detail"]): string[] {

@@ -245,6 +245,99 @@ function TokensSection({ onNotice }: { onNotice: (text: string | null) => void }
   );
 }
 
+/** Admin and Owner: other people's tokens, to revoke one that leaked or whose holder has moved on.
+ * The caller's own are left out: they are in "Personal API tokens" above, with the create button. */
+function EveryoneTokensSection({ onNotice }: { onNotice: (text: string | null) => void }) {
+  const queryClient = useQueryClient();
+  const session = useSession();
+  const list = useQuery({ queryKey: ["account", "tokens", "everyone"], queryFn: ({ signal }) => account.everyoneTokens(signal) });
+  const [revoking, setRevoking] = useState<Token | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (refocus.current && (!document.activeElement || document.activeElement === document.body)) {
+      heading.current?.focus();
+      refocus.current = false;
+    }
+  }, [list.data]);
+  const mine = session.me?.user.id;
+  const others = (list.data?.tokens ?? []).filter((token) => token.user_id !== mine);
+  const reload = () => void queryClient.invalidateQueries({ queryKey: ["account", "tokens"] });
+  const finish = (text: string) => {
+    refocus.current = true;
+    setRevoking(null);
+    onNotice(text);
+    reload();
+  };
+  return (
+    <section className="card stack-16" aria-labelledby="everyone-tokens-title">
+      <div className="stack-6">
+        <h2 id="everyone-tokens-title" ref={heading} tabIndex={-1}>
+          Everyone&apos;s tokens
+        </h2>
+        <p className="muted">Other people&apos;s personal tokens. Revoking one stops it at once and is written to the audit log with your name.</p>
+      </div>
+      {list.isPending ? <Loading what="everyone's tokens" /> : null}
+      {list.isError ? <ErrorNote error={list.error} what="everyone's tokens" onRetry={() => void list.refetch()} /> : null}
+      {list.data && others.length === 0 ? <p className="muted">Nobody else has a token.</p> : null}
+      {others.length > 0 ? (
+        <div className="table-wrap">
+          <table className="grid table-everyone-tokens" aria-label="Everyone's tokens">
+            <thead>
+              <tr>
+                <th scope="col">Person</th>
+                <th scope="col">Name</th>
+                <th scope="col">Starts with</th>
+                <th scope="col">Created</th>
+                <th scope="col">Last used</th>
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {others.map((token) => (
+                <tr key={token.id}>
+                  <td className="wrap">{token.owner_email}</td>
+                  <td>
+                    <b className="wrap">{token.name}</b>
+                  </td>
+                  <td>
+                    <code>{token.prefix}…</code>
+                  </td>
+                  <td className="muted">{formatWhen(token.created_at)}</td>
+                  <td className="muted">{token.last_used_at ? timeAgo(token.last_used_at) : "Never"}</td>
+                  <td>
+                    <div className="cell-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-label={`Revoke the token ${token.name} of ${token.owner_email}`}
+                        onClick={() => setRevoking(token)}
+                      >
+                        Revoke
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {revoking ? (
+        <RevokeTokenDialog
+          token={revoking}
+          owner={revoking.owner_email}
+          onClose={() => setRevoking(null)}
+          onDone={() => finish(`The token “${revoking.name}” of ${revoking.owner_email} was revoked. It no longer works.`)}
+          onGone={() => finish(`The token “${revoking.name}” of ${revoking.owner_email} was already gone.`)}
+        />
+      ) : null}
+    </section>
+  );
+}
+
 /** Owner only: whether the shared HERMETIC_API_TOKEN may still record runs. */
 function LegacySection({ onNotice }: { onNotice: (text: string | null) => void }) {
   const queryClient = useQueryClient();
@@ -286,6 +379,24 @@ function LegacySection({ onNotice }: { onNotice: (text: string | null) => void }
           }}
         />
       ) : null}
+    </section>
+  );
+}
+
+/** Admin: a read-only notice while the shared HERMETIC_API_TOKEN still records runs (the server has
+ * one and the Owner has left it on). It says nothing otherwise, and also nothing while loading or
+ * when the setting cannot be read: a notice that cannot be checked is not worth an error. The
+ * Owner's switch is in LegacySection. */
+function LegacyNotice() {
+  const setting = useQuery({ queryKey: ["account", "legacy-token"], queryFn: ({ signal }) => account.legacyToken(signal) });
+  if (!setting.data?.configured || !setting.data.enabled) return null;
+  return (
+    <section className="card stack-6" aria-labelledby="legacy-notice-title">
+      <h2 id="legacy-notice-title">Shared API token in use</h2>
+      <p className="muted">
+        This server still accepts the shared <code>HERMETIC_API_TOKEN</code>. Runs recorded with it have no person attached. It is
+        deprecated in favour of personal tokens, and only the Owner can turn it off.
+      </p>
     </section>
   );
 }
@@ -390,7 +501,9 @@ export function AccountPage() {
       <ProfileSection />
       <PasswordSection />
       {session.can("developer") ? <TokensSection onNotice={setNotice} /> : null}
+      {session.can("admin") ? <EveryoneTokensSection onNotice={setNotice} /> : null}
       {session.role === "owner" ? <LegacySection onNotice={setNotice} /> : null}
+      {session.role === "admin" ? <LegacyNotice /> : null}
       {session.role === "owner" ? (
         <OwnershipSection
           onTransferred={(text) => {

@@ -5,7 +5,7 @@ import { Alert, TextField, useFocusFirstError } from "../components/Form";
 import { personName } from "../components/MemberDialogs";
 import { ErrorNote, Loading } from "../components/Parts";
 import { exportFailureText } from "../lib/accountText";
-import { actorOf, detailPairs, filterOf, KNOWN_ACTIONS, NO_DRAFT, type AuditDraft } from "../lib/auditFilter";
+import { actorOf, detailPairs, filterOf, KNOWN_ACTIONS, NO_DRAFT, personOf, type AuditDraft } from "../lib/auditFilter";
 import { saveBlob } from "../lib/download";
 import { formatStarted, plural } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
@@ -19,6 +19,8 @@ export function AuditPage() {
   const [draft, setDraft] = useState<AuditDraft>(NO_DRAFT);
   const [applied, setApplied] = useState<AuditFilter>({});
   const [problem, setProblem] = useState<{ field: "action" | "dates"; message: string } | null>(null);
+  // A person picked from a row. A former member is not in the members list, so their name comes from the row.
+  const [only, setOnly] = useState<{ id: number; label: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [exportProblem, setExportProblem] = useState<string | null>(null);
@@ -46,7 +48,27 @@ export function AuditPage() {
     setApplied(result.filter);
   }
 
+  /** Apply the form with its person set to `who` (or removed), as pressing Apply would: the table
+   * and the form always agree, and an unapplied edit that does not validate is reported, not dropped. */
+  function applyWith(person: { id: number; label: string } | null) {
+    const next = { ...draft, person: person ? String(person.id) : "" };
+    const result = filterOf(next);
+    if ("problem" in result) {
+      setProblem({ field: result.field, message: result.problem });
+      return setAttempt((count) => count + 1);
+    }
+    setOnly(person);
+    setDraft(next);
+    setProblem(null);
+    setExported(null);
+    setExportProblem(null);
+    setApplied(result.filter);
+  }
+
+  const removePerson = () => applyWith(null);
+
   function clear() {
+    setOnly(null);
     setDraft(NO_DRAFT);
     setProblem(null);
     setExported(null);
@@ -72,6 +94,9 @@ export function AuditPage() {
   const rows = events.data?.pages.flatMap((page) => page.events) ?? [];
   const filtered = Object.keys(applied).length > 0;
   const set = (field: keyof AuditDraft) => (event: { target: { value: string } }) => setDraft({ ...draft, [field]: event.target.value });
+  const isMember = (id: string) => (people.data?.members ?? []).some((person) => String(person.user_id) === id);
+  // Shown beside the picker while the chosen person is not one of its options.
+  const chip = only && draft.person === String(only.id) && !isMember(draft.person) ? only : null;
 
   return (
     <>
@@ -95,7 +120,15 @@ export function AuditPage() {
       <form ref={form} className="card filters" onSubmit={apply} noValidate aria-label="Filters">
         <div className="field">
           <label htmlFor="audit-person">Person</label>
-          <select id="audit-person" className="input" value={draft.person} onChange={set("person")}>
+          <select
+            id="audit-person"
+            className="input"
+            value={chip ? "" : draft.person}
+            onChange={(event) => {
+              setOnly(null);
+              set("person")(event);
+            }}
+          >
             <option value="">Anyone</option>
             {(people.data?.members ?? []).map((person) => (
               <option key={person.user_id} value={person.user_id}>
@@ -103,6 +136,14 @@ export function AuditPage() {
               </option>
             ))}
           </select>
+          {chip ? (
+            <div className="filter-chip">
+              <span className="wrap">Only {chip.label}</span>
+              <button type="button" className="btn" aria-label={`Remove the person filter ${chip.label}`} onClick={removePerson}>
+                Remove
+              </button>
+            </div>
+          ) : null}
         </div>
         <TextField
           id="audit-action"
@@ -159,7 +200,9 @@ export function AuditPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((event) => (
+                  {rows.map((event) => {
+                    const who = personOf(event);
+                    return (
                     <tr key={event.id}>
                       <td className="nowrap">
                         <time dateTime={event.at} title={event.at}>
@@ -169,6 +212,16 @@ export function AuditPage() {
                       <td>
                         <span className="wrap">{actorOf(event)}</span>
                         {event.actor_name && event.actor_email ? <span className="small muted wrap block">{event.actor_email}</span> : null}
+                        {who ? (
+                          <button
+                            type="button"
+                            className="btn btn-only"
+                            aria-label={`Only this person: ${actorOf(event)}`}
+                            onClick={() => applyWith(who)}
+                          >
+                            Only this person
+                          </button>
+                        ) : null}
                       </td>
                       <td>
                         <code>{event.action}</code>
@@ -189,7 +242,8 @@ export function AuditPage() {
                       </td>
                       <td className="muted wrap">{event.source_ip ?? "None"}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
