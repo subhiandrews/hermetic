@@ -129,7 +129,7 @@ export function MembersPage() {
   const [dialog, setDialog] = useState<Dialogs | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [resending, setResending] = useState<number | null>(null);
+  const [resending, setResending] = useState<ReadonlySet<number>>(new Set()); // every invitation being sent again
   const heading = useRef<HTMLHeadingElement>(null);
   // After a change that removes the control that opened the dialog (a removed person's row, a revoked
   // invitation, the Owner's Transfer button), focus would fall to the page: put it on the heading.
@@ -169,7 +169,7 @@ export function MembersPage() {
   async function resend(invitation: Invitation) {
     setNotice(null);
     setProblem(null);
-    setResending(invitation.id);
+    setResending((now) => new Set(now).add(invitation.id));
     try {
       await members.resend(invitation.id);
       setNotice(`Invitation sent again to ${invitation.email}. The earlier link no longer works.`);
@@ -178,7 +178,11 @@ export function MembersPage() {
       setProblem(memberFailureText(failure));
       if (isRefusal(failure)) reload();
     } finally {
-      setResending(null);
+      setResending((now) => {
+        const left = new Set(now);
+        left.delete(invitation.id);
+        return left;
+      });
     }
   }
 
@@ -327,10 +331,10 @@ export function MembersPage() {
                           type="button"
                           className="btn btn-sm"
                           aria-label={`Resend the invitation to ${invitation.email}`}
-                          disabled={resending === invitation.id}
+                          disabled={resending.has(invitation.id)}
                           onClick={() => void resend(invitation)}
                         >
-                          {resending === invitation.id ? "Sending…" : "Resend"}
+                          {resending.has(invitation.id) ? "Sending…" : "Resend"}
                         </button>
                         <button
                           type="button"

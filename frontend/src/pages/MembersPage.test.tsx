@@ -548,6 +548,17 @@ describe("Members: invite people", () => {
     expect(field).toHaveFocus();
   });
 
+  it("names the right address when one typed address starts with another", async () => {
+    stubMembers("admin", { "POST /api/invitations": () => refused(409, "marco@acme.example.uk is already a member") });
+    renderApp("/members");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Invite people" }));
+    const field = screen.getByLabelText("Email addresses");
+    await user.type(field, "marco@acme.example, marco@acme.example.uk");
+    await user.click(screen.getByRole("button", { name: "Send 2 invitations" }));
+    await waitFor(() => expect(field).toHaveAccessibleDescription(/marco@acme.example.uk is already in the workspace/));
+  });
+
   it("passes on how to set up mail when the server cannot send it", async () => {
     stubMembers("admin", { "POST /api/invitations": () => refused(503, "this server cannot send email: set HERMETIC_SMTP_HOST") });
     renderApp("/members");
@@ -578,6 +589,14 @@ describe("Members: transfer ownership", () => {
     expect(sentTo(calls, "POST", "/api/members/transfer-ownership")).toHaveLength(0);
     await user.keyboard("{Escape}");
     expect(open).toHaveFocus();
+  });
+
+  it("promises nothing the product does not have yet", async () => {
+    stubMembers("owner");
+    renderApp("/members");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Transfer ownership" }));
+    expect(screen.getByRole("alertdialog", { name: "Transfer ownership" })).not.toHaveTextContent(/billing/i);
   });
 
   it("says what to do when no Admin exists", async () => {

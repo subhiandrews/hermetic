@@ -59,7 +59,7 @@ export function InviteDialog({ onClose, onSent }: { onClose: () => void; onSent:
       onSent(sent.invitations);
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "already_member") {
-        const taken = emails.find((email) => failure.detail?.startsWith(email));
+        const taken = emails.find((email) => failure.detail?.startsWith(`${email} is already`));
         setError(`${taken ?? "One of these people"} is already in the workspace. Take them off the list; nothing was sent.`);
         setAttempt((count) => count + 1);
       } else if (serverFieldErrors(failure).email) {
@@ -332,7 +332,8 @@ export function TransferDialog({
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   useFocusFirstError(form, attempt);
-  const target = admins.find((admin) => admin.user_id === chosen);
+  // The list refetches while the dialog is open: a chosen Admin who is gone falls back to the first one left.
+  const target = admins.find((admin) => admin.user_id === chosen) ?? admins[0];
 
   if (!target) {
     return (
@@ -378,7 +379,7 @@ export function TransferDialog({
     <Dialog
       kind="alertdialog"
       title="Transfer ownership"
-      description="The new owner can see billing and account information. You become an Admin. Only one person can own the workspace."
+      description="The new owner takes over the workspace and its account settings. You become an Admin. Only one person can own the workspace."
       onClose={onClose}
       busy={busy}
     >
@@ -388,7 +389,7 @@ export function TransferDialog({
           <select
             id="transfer-to"
             className="input"
-            value={chosen}
+            value={target.user_id}
             aria-describedby="transfer-to-hint"
             onChange={(event) => setChosen(Number(event.target.value))}
           >
