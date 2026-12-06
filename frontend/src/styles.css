@@ -1432,3 +1432,75 @@ select.input {
   flex-direction: column;
   gap: 10px;
 }
+
+/* Account and the audit log */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin: 0;
+}
+.facts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.facts dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+.form-narrow {
+  max-width: 440px;
+}
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.table-tokens {
+  min-width: 620px;
+}
+.secret {
+  display: block;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font: 13px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+  align-items: end;
+  padding: 16px;
+}
+.filters .alert {
+  grid-column: 1 / -1;
+}
+.filters-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.table-audit {
+  min-width: 900px;
+}
+.detail-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nowrap {
+  white-space: nowrap;
+}
+.block {
+  display: block;
+}

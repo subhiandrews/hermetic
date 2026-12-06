@@ -81,6 +81,10 @@ jobs:
     timeout-minutes: 20
     env:
       COMPOSE: docker compose -f docker/docker-compose.dashboard.yml
+      # The accounts flow (frontend/e2e/team.spec.ts) reads the emailed links and the setup code from
+      # the backend's log, so this throwaway stack prints mail there. Never do this on a real install.
+      HERMETIC_LOG_MAIL_LINKS: "true"
+      HERMETIC_PUBLIC_URL: http://localhost:8080
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,6 +114,7 @@ jobs:
         env:
           E2E_BASE_URL: http://localhost:8080
           E2E_API_TOKEN: ${{ env.HERMETIC_API_TOKEN }}
+          E2E_COMPOSE_FILE: ${{ github.workspace }}/docker/docker-compose.dashboard.yml
         run: npm run e2e
       - name: Stack logs
         if: failure()

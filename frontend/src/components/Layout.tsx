@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { useSession } from "../auth/session";
-import { isHere, NAV_ITEMS } from "../lib/nav";
+import { ACCOUNT_ITEM, isHere, NAV_ITEMS } from "../lib/nav";
 import { RoleBadge } from "./Badges";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -72,6 +72,9 @@ function AccountMenu() {
             <span className="small muted wrap">{me.workspace.name}</span>
             <RoleBadge role={me.role} />
           </div>
+          <Link to={ACCOUNT_ITEM.to} className="btn" onClick={() => setOpen(false)}>
+            {ACCOUNT_ITEM.label}
+          </Link>
           <button
             type="button"
             className="btn"
