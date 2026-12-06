@@ -194,6 +194,7 @@ export function refused(
   headers: Record<string, string> | ApiErrorCode = {},
   code?: ApiErrorCode | null,
 ): Response {
+  if (typeof headers === "string" && code !== undefined) throw new Error("refused(): pass the code once, as the third or the fourth argument");
   const [sentHeaders, named] = typeof headers === "string" ? [{}, headers] : [headers, code];
   const body = named === null ? { detail } : { detail, code: named ?? codeOfStatus(status) };
   return new Response(JSON.stringify(body), { status, headers: sentHeaders });

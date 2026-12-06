@@ -1042,7 +1042,7 @@ export interface components {
             code: components["schemas"]["ErrorCode"];
             /**
              * Detail
-             * @description Why, written for a person and free to change: never match on it. A 422 lists its problems as `{loc, msg}` objects instead.
+             * @description Why, written for a person and free to change: never match on it. A 422 may list its problems as `{loc, msg}` objects instead, or give a string.
              */
             detail: string | {
                 [key: string]: unknown;

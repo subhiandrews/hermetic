@@ -70,8 +70,8 @@ export function InviteDialog({
       onSent(sent.invitations);
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "already_member") {
-        const members = new Set(memberEmails.map((email) => email.toLowerCase()));
-        const taken = emails.find((email) => members.has(email.toLowerCase()));
+        const listed = new Set(memberEmails.map((email) => email.toLowerCase()));
+        const taken = emails.find((email) => listed.has(email.toLowerCase()));
         setError(`${taken ?? "One of these people"} is already in the workspace. Take them off the list; nothing was sent.`);
         setAttempt((count) => count + 1);
       } else if (serverFieldErrors(failure).email) {

@@ -122,7 +122,7 @@ class ErrorBody(BaseModel):
 
     detail: str | list[dict[str, Any]] = Field(
         description="Why, written for a person and free to change: never match on it. A 422 "
-        "lists its problems as `{loc, msg}` objects instead."
+        "may list its problems as `{loc, msg}` objects instead, or give a string."
     )
     code: ErrorCode = Field(
         description="What kind of error, stable across releases. Match on this, not on "
@@ -383,7 +383,8 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
-        # The same `{loc, msg}` problems as the hand-read bodies, and never the input.
+        # The same `{loc, msg}` problems as the hand-read bodies, and never the input. `loc` is not
+        # masked as body._where does: no route validates a client-keyed dict through FastAPI today.
         problems = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
         return JSONResponse(error_body(problems, ErrorCode.validation), status_code=422)
 

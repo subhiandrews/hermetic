@@ -4,7 +4,7 @@ An error body is `{"detail": ...}` plus `"code"`: a stable snake_case name from 
 `ErrorCode` set. Clients match on `code`, never on the wording of `detail`, which is written for
 a person and may change. The code is assigned in one place: a route raises `Refusal` with the
 specific code where one exists, and `error_code` gives anything else a generic code from its
-status. The handlers in `create_app` call `error_body`, so every error answer carries one.
+status. The handlers in `create_app` call `error_body`, so every JSON error answer carries one (the Host guard's plain-text 421 has no body to put it in).
 """
 
 from __future__ import annotations
