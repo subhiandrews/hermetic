@@ -39,7 +39,7 @@ A person has exactly one role in a workspace.
 Rules that always hold:
 
 - A workspace has exactly one Owner. The Owner is whoever registered it, until they transfer it to an Admin (they become an Admin). The Owner role is granted only by that transfer: the role menu offers Admin, Developer and Viewer, never Owner.
-- Nobody removes themselves: the Owner must transfer ownership first, and an Admin asks another Admin or the Owner. The Owner cannot be demoted, removed or leave. An Admin cannot change or remove the Owner, and cannot grant Owner.
+- Nobody removes themselves through the members list. Anyone but the Owner can leave from Account, confirming their password (sessions and personal tokens end, their past runs and audit events stay, an Admin can invite them again); the Owner must transfer ownership first. The Owner cannot be demoted, removed or leave. An Admin cannot change or remove the Owner, and cannot grant Owner.
 - Because one Owner always exists, the workspace always has someone who can manage it, so there is no separate "last Admin" rule; a request that breaks any rule above is refused with the reason shown.
 - A control a role can never use is absent; a control the role normally has but cannot use now is disabled, with the reason beside it.
 
@@ -83,7 +83,7 @@ Rules that always hold:
 - Each recorded run is attributed in the audit log ("recorded run X on service Y via token Z").
 
 **Audit trail.** As an Owner or Admin I review what happened.
-- Events: account created, sign-in locked, invite sent, accepted, revoked, role changed, member removed, ownership transferred, token created and revoked, run recorded, export performed.
+- Events: account created, sign-in locked, invite sent, accepted, revoked, role changed, member removed, member left, ownership transferred, token created and revoked, run recorded, export performed.
 - Filter by person, action and date; export CSV and JSON of everything matching the filters (the export is itself an event). In the CSV, any cell that starts with `=`, `+`, `-`, `@`, tab or carriage return is prefixed with a single quote, so a name chosen by a user cannot run as a spreadsheet formula.
 - No user can edit or delete an entry; only the retention job removes them, after 400 days by default (configurable). They hold names, roles, ids, the email an invitation went to, and the source IP of the request; never passwords, tokens or response bodies. A failed sign-in for an address with no account stores the source IP and no email. IP addresses and emails are personal data: the retention applies to them, and removing a person does not delete their past entries (it is the audit trail).
 - A run recorded with the legacy shared token has no person or token: its `run.recorded` event names the actor as "legacy shared token" and leaves `recorded_by` and `via_token` empty. There is one small event per run (no bodies); if volume becomes a problem, run events can get a shorter retention than account events.

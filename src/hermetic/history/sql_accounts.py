@@ -51,6 +51,7 @@ TOUCH_EVERY = timedelta(seconds=60)  # a session's last-seen time is written at 
 _HINT = "is the database initialised? run `hermetic db upgrade`"
 OWNER_PROTECTED = "the Owner cannot be changed or removed: transfer ownership first"
 SELF_REMOVAL = "you cannot remove yourself: ask another Admin or the Owner"
+OWNER_CANNOT_LEAVE = "the Owner cannot leave the workspace: transfer ownership first"
 GRANT_OWNER = "Owner is granted only by transferring ownership"
 NOT_ADMIN = "only an Admin or the Owner can do this"
 NOT_DEVELOPER = "only a Developer, an Admin or the Owner can do this"
@@ -206,6 +207,38 @@ def _revoke_issued(
             ),
             now,
         )
+
+
+def _end_membership(
+    session: Session,
+    org_id: int,
+    target: MembershipRow,
+    actor_user_id: int,
+    now: datetime,
+    source_ip: str | None,
+    action: str,
+    token_reason: str,
+) -> None:
+    """Take a person out of the workspace, whether an Admin removed them or they left: end their
+    sessions, revoke what they issued and their tokens, delete the membership and write the
+    event. The person, their audit events and the runs they recorded stay; their access goes."""
+    user_id = target.user_id
+    session.execute(delete(SessionRow).where(SessionRow.user_id == user_id))
+    _revoke_issued(session, org_id, user_id, actor_user_id, now, source_ip)
+    _revoke_tokens_of(session, org_id, user_id, actor_user_id, now, source_ip, token_reason)
+    session.delete(target)
+    _audit(
+        session,
+        AuditEntry(
+            action,
+            actor_user_id=actor_user_id,
+            org_id=org_id,
+            target=f"user:{user_id}",
+            detail={"role": target.role},
+            source_ip=source_ip,
+        ),
+        now,
+    )
 
 
 def _open_invitation(session: Session, org_id: int, invitation_id: int) -> InvitationRow:
@@ -942,24 +975,33 @@ class SqlAccountStore:
                 raise MemberRuleError("owner_protected", OWNER_PROTECTED)
             if user_id == actor_user_id:
                 raise MemberRuleError("forbidden", SELF_REMOVAL)
-            # The person, their audit events and the runs they recorded stay; their access goes.
-            session.execute(delete(SessionRow).where(SessionRow.user_id == user_id))
-            _revoke_issued(session, org_id, user_id, actor_user_id, now, source_ip)
-            _revoke_tokens_of(
-                session, org_id, user_id, actor_user_id, now, source_ip, "owner removed"
-            )
-            session.delete(target)
-            _audit(
+            _end_membership(
                 session,
-                AuditEntry(
-                    "member.removed",
-                    actor_user_id=actor_user_id,
-                    org_id=org_id,
-                    target=f"user:{user_id}",
-                    detail={"role": target.role},
-                    source_ip=source_ip,
-                ),
+                org_id,
+                target,
+                actor_user_id,
                 now,
+                source_ip,
+                "member.removed",
+                "owner removed",
+            )
+
+    def leave(
+        self,
+        *,
+        org_id: int,
+        user_id: int,
+        now: datetime,
+        source_ip: str | None,
+    ) -> None:
+        with _accounts("leave the workspace"), Session(self._engine) as session, session.begin():
+            target = _lock(session, org_id, {user_id}).get(user_id)
+            if target is None:
+                raise MemberRuleError("not_found", "there is no such member")
+            if Role(target.role) is Role.owner:
+                raise MemberRuleError("owner_protected", OWNER_CANNOT_LEAVE)
+            _end_membership(
+                session, org_id, target, user_id, now, source_ip, "member.left", "member left"
             )
 
     def transfer_ownership(

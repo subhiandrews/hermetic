@@ -631,6 +631,19 @@ class Accounts:
             )
         )
 
+    async def leave(self, context: SessionContext, password: str, source_ip: str | None) -> None:
+        """The person's own password first (a wrong one is a failed sign-in), then the same
+        removal an Admin would do, with the person as the actor. The store refuses the Owner."""
+        await self._confirm_password(context, password, source_ip)
+        await self._rules(
+            lambda: self.store.leave(
+                org_id=context.org_id,
+                user_id=context.user.id,
+                now=self.clock(),
+                source_ip=source_ip,
+            )
+        )
+
     async def transfer_ownership(
         self, context: SessionContext, user_id: int, password: str, source_ip: str | None
     ) -> None:

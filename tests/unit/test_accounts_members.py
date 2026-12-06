@@ -16,6 +16,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from hermetic.history.sql_models import (
+    ApiTokenRow,
     InvitationRow,
     MembershipRow,
     RunRow,
@@ -923,6 +924,7 @@ def test_new_routes_need_the_csrf_header(env: Env, owner: Person) -> None:
         ("DELETE", f"/api/invitations/{pending['id']}", None),
         ("PATCH", f"/api/members/{user_id(env, OWNER)}", {"role": "viewer"}),
         ("DELETE", "/api/members/999999", None),
+        ("POST", "/api/members/leave", {"password": PASSWORD}),
         ("POST", "/api/members/transfer-ownership", {"user_id": 1, "password": PASSWORD}),
         ("POST", "/api/invitations/accept", {"token": "t", "name": "n", "password": PASSWORD}),
         ("POST", "/api/invitations/preview", {"token": "t"}),
@@ -955,6 +957,7 @@ def test_a_server_without_a_database_answers_404_for_every_new_route(tmp_path: P
         ("GET", "/api/members"),
         ("PATCH", "/api/members/1"),
         ("DELETE", "/api/members/1"),
+        ("POST", "/api/members/leave"),
         ("POST", "/api/members/transfer-ownership"),
         ("POST", "/api/invitations"),
         ("POST", "/api/invitations/1/resend"),
@@ -1020,3 +1023,132 @@ def test_an_invitation_sent_again_belongs_to_whoever_sent_it_last(env: Env, owne
     assert open_invitations(env) == 1  # the first Admin's removal leaves the second one's link
     assert owner.call("DELETE", f"/api/members/{user_id(env, second.email)}").status_code == 200
     assert accept_status(env, token) == 400
+
+
+# --- leaving the workspace ---
+
+
+def tokens_of(env: Env, email: str) -> list[ApiTokenRow]:
+    with Session(make_engine(env.location)) as session:
+        return list(
+            session.scalars(
+                select(ApiTokenRow).where(ApiTokenRow.user_id == user_id(env, email))
+            ).all()
+        )
+
+
+def test_a_member_leaves_and_loses_every_way_in_but_leaves_their_history(
+    env: Env, owner: Person
+) -> None:
+    admin = join(env, owner, "admin@example.test", "admin")
+    me = user_id(env, admin.email)
+    secret = admin.call("POST", "/api/tokens", {"name": "ci"}).json()["secret"]
+    pending = invite(env, admin, "friend@example.test", "viewer")
+    second = Person(env, admin.email)  # a second session
+    env.runs.save(make_record("r1"))
+    left = admin.call("POST", "/api/members/leave", {"password": PASSWORD})
+    assert left.status_code == 200 and left.json() == {
+        "detail": "you left the workspace: you are signed out everywhere"
+    }
+    assert "hermetic_session" not in admin.client.cookies or not admin.client.cookies.get(
+        "hermetic_session"
+    )
+    for browser in (admin, second):  # every session ended
+        assert browser.call("GET", "/api/auth/session").status_code in (401, 403)
+    assert admin.email not in roles(env)
+    assert accept_status(env, pending) == 400  # the invitation they issued is revoked
+    (token,) = tokens_of(env, admin.email)
+    assert token.revoked_at is not None
+    assert (
+        env.client.post(
+            "/api/services/s/runs",
+            content=b"{}",
+            headers={"authorization": f"Bearer {secret}"},
+        ).status_code
+        == 401
+    )
+    assert env.sign_in(admin.email).status_code == 403  # a removed account is told so
+    with Session(make_engine(env.location)) as session:
+        assert session.get(UserRow, me) is not None  # the person stays, so their history does
+    (event,) = [e for e in env.audit() if e[0] == "member.left"]
+    assert event[1] == me and event[3] == {"role": "admin"}
+    revoked = {a: d for a, _x, _i, d in env.audit() if a in {"token.revoked", "invite.revoked"}}
+    assert revoked["token.revoked"]["reason"] == "member left"
+    assert revoked["invite.revoked"]["email"] == "friend@example.test"
+    assert not [e for e in env.audit() if e[0] == "member.removed"]
+    # An Admin can invite them again, and the same account comes back.
+    again = accept(env, invite(env, owner, admin.email, "viewer"))
+    assert user_id(env, again.email) == me and roles(env)[admin.email] == "viewer"
+
+
+@pytest.mark.parametrize("role", ["developer", "viewer"])
+def test_every_role_but_the_owner_can_leave(env: Env, owner: Person, role: str) -> None:
+    person = join(env, owner, f"{role}@example.test", role)
+    assert person.call("POST", "/api/members/leave", {"password": PASSWORD}).status_code == 200
+    assert f"{role}@example.test" not in roles(env)
+    (event,) = by_action(env, "member.left")
+    assert event == {"role": role}
+
+
+def test_the_owner_cannot_leave_and_is_told_to_transfer_ownership(env: Env, owner: Person) -> None:
+    refused = owner.call("POST", "/api/members/leave", {"password": PASSWORD})
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "owner_protected"
+    assert "transfer ownership" in refused.json()["detail"]
+    assert roles(env)[OWNER] == "owner" and not by_action(env, "member.left")
+    assert owner.call("GET", "/api/auth/session").status_code == 200  # still signed in
+
+
+def test_a_wrong_password_does_not_leave_and_is_throttled_like_a_failed_sign_in(
+    env: Env, owner: Person
+) -> None:
+    dev = join(env, owner, "dev@example.test", "developer")
+    wrong = {"password": "wrong wrong wrong"}
+    replies = []
+    for _ in range(6):
+        replies.append(dev.call("POST", "/api/members/leave", wrong))
+        env.clock.advance(seconds=5)
+    assert replies[0].status_code == 403 and replies[0].json()["code"] == "wrong_password"
+    assert replies[-1].status_code == 429 and replies[-1].json()["code"] == "throttled"
+    right = dev.call("POST", "/api/members/leave", {"password": PASSWORD})
+    assert right.status_code == 429  # the same counter: the pause holds the right password too
+    assert dev.email in roles(env) and not by_action(env, "member.left")
+
+
+def test_someone_who_is_no_longer_a_member_cannot_leave_again(env: Env, owner: Person) -> None:
+    dev = join(env, owner, "dev@example.test", "developer")
+    owner.call("DELETE", f"/api/members/{user_id(env, dev.email)}")
+    assert dev.call("POST", "/api/members/leave", {"password": PASSWORD}).status_code in (401, 403)
+    assert not by_action(env, "member.left")
+
+
+def test_leaving_is_written_in_the_same_transaction_as_its_audit_event(
+    env: Env, owner: Person
+) -> None:
+    dev = join(env, owner, "dev@example.test", "developer")
+    with make_engine(env.location).begin() as connection:
+        connection.execute(text("DROP TABLE audit_events"))
+    assert dev.call("POST", "/api/members/leave", {"password": PASSWORD}).status_code == 500
+    assert dev.email in roles(env)
+    with Session(make_engine(env.location)) as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(SessionRow)
+                .where(SessionRow.user_id == user_id(env, dev.email))
+            )
+            or 0
+        ) >= 1
+
+
+def test_the_store_refuses_a_stranger_and_the_owner_directly(env: Env) -> None:
+    from hermetic.history.accounts import MemberRuleError
+
+    owner_id = env.store.user_by_email(OWNER).id  # type: ignore[union-attr]
+    common = {"org_id": 1, "now": env.clock(), "source_ip": None}
+    with pytest.raises(MemberRuleError) as stranger:
+        env.store.leave(user_id=99_999, **common)  # type: ignore[arg-type]
+    assert stranger.value.rule == "not_found"
+    with pytest.raises(MemberRuleError) as owner_refused:
+        env.store.leave(user_id=owner_id, **common)  # type: ignore[arg-type]
+    assert owner_refused.value.rule == "owner_protected"

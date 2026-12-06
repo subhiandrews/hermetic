@@ -374,6 +374,21 @@ class AccountStore(Protocol):
         the runs they recorded stay. Writes `member.removed`."""
         ...
 
+    def leave(
+        self,
+        *,
+        org_id: int,
+        user_id: int,
+        now: datetime,
+        source_ip: str | None,
+    ) -> None:
+        """A member leaves on their own: the same as removing them (sessions ended, the
+        invitations they issued and their tokens revoked, the membership deleted; their audit
+        events and runs stay), written as `member.left` with the person as actor. Never the
+        Owner (`owner_protected`: transfer ownership first); `not_found` for someone who is not
+        a member."""
+        ...
+
     def transfer_ownership(
         self,
         *,

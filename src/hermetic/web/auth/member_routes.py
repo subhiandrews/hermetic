@@ -23,6 +23,7 @@ from hermetic.web.auth.models import (
     InvitationPreviewOut,
     InvitedOut,
     InviteRequest,
+    LeaveRequest,
     Me,
     MemberOut,
     MembersOut,
@@ -30,8 +31,8 @@ from hermetic.web.auth.models import (
     PreviewInvitationRequest,
     TransferOwnershipRequest,
 )
-from hermetic.web.auth.network import client_ip
-from hermetic.web.auth.permissions import NO_ACCOUNTS, PUBLIC, declare, require
+from hermetic.web.auth.network import SESSION_COOKIE, clear_cookie, client_ip
+from hermetic.web.auth.permissions import AUTHENTICATED, NO_ACCOUNTS, PUBLIC, declare, require
 from hermetic.web.auth.routes import (
     NO_ACCOUNTS_RESPONSE,
     NO_MAIL_RESPONSES,
@@ -162,6 +163,32 @@ def add_member_routes(router: FastAPI) -> None:
         accounts = account_state(request)
         await accounts.remove_member(context, user_id, _source(request, accounts))
         return Message(detail="member removed: they are signed out everywhere")
+
+    @router.post(
+        "/api/members/leave",
+        tags=[TAG],
+        summary="Leave the workspace",
+        operation_id="leaveWorkspace",
+        responses=SESSION_RESPONSES
+        | _RULES
+        | _BODY
+        | _NOT_FOUND
+        | {429: NO_MAIL_RESPONSES[429], 503: {"description": "The server is busy: try again."}},
+        **declare(AUTHENTICATED, extra=body_schema(LeaveRequest)),
+    )
+    async def leave(request: Request, response: Response, context: Signed) -> Message:
+        """Any signed-in member except the Owner (403 `owner_protected`: transfer ownership
+        first). Needs the person's own password: a wrong one counts against the same throttle as
+        a wrong sign-in, with the change-password reply (403 `wrong_password`). Ends all their
+        sessions, revokes their personal tokens and the invitations they issued, and deletes
+        their membership, in one transaction; writes `member.left`. Their audit events and the
+        runs they recorded stay, and an Admin can invite them again. The session cookie is
+        cleared."""
+        accounts = account_state(request)
+        body = await parse_json(request, LeaveRequest)
+        await accounts.leave(context, body.password, _source(request, accounts))
+        clear_cookie(response, request, accounts, SESSION_COOKIE)
+        return Message(detail="you left the workspace: you are signed out everywhere")
 
     @router.post(
         "/api/members/transfer-ownership",

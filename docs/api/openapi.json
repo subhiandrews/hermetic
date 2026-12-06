@@ -1180,6 +1180,23 @@
         "title": "InvitedOut",
         "type": "object"
       },
+      "LeaveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "description": "The signed-in person's own, current password.",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "LeaveRequest",
+        "type": "object"
+      },
       "LegacyTokenOut": {
         "description": "The shared HERMETIC_API_TOKEN, which personal tokens replace.",
         "properties": {
@@ -4656,6 +4673,142 @@
           "accounts"
         ],
         "x-access": "admin"
+      }
+    },
+    "/api/members/leave": {
+      "post": {
+        "description": "Any signed-in member except the Owner (403 `owner_protected`: transfer ownership\nfirst). Needs the person's own password: a wrong one counts against the same throttle as\na wrong sign-in, with the change-password reply (403 `wrong_password`). Ends all their\nsessions, revokes their personal tokens and the invitations they issued, and deletes\ntheir membership, in one transaction; writes `member.left`. Their audit events and the\nruns they recorded stay, and an Admin can invite them again. The session cookie is\ncleared.",
+        "operationId": "leaveWorkspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No valid session: sign in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A role that is too low, a CSRF failure, or the Owner rules."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "accounts are not configured on this server: they need a database history; or there is no such member or open invitation."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The change breaks a rule: the message says which."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is larger than 64 KiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is not valid JSON of the shape this route takes."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After` seconds."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The server is busy: try again."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Leave the workspace",
+        "tags": [
+          "accounts"
+        ],
+        "x-access": "authenticated"
       }
     },
     "/api/members/transfer-ownership": {

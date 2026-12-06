@@ -43,7 +43,7 @@ class ErrorCode(StrEnum):
     busy = "busy"  # every password-hashing slot is taken: retry shortly
     no_mail = "no_mail"  # the server cannot send email
     wrong_password = "wrong_password"  # the current password is wrong
-    owner_protected = "owner_protected"  # the Owner cannot be changed or removed
+    owner_protected = "owner_protected"  # the Owner cannot be changed, removed or leave
     not_an_admin = "not_an_admin"  # ownership goes to an Admin only
     already_member = "already_member"  # the address belongs to a member
     limit = "limit"  # a person holds as many tokens as one may
