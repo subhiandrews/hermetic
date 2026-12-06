@@ -656,7 +656,7 @@ def test_the_owner_cannot_be_removed_or_leave_and_an_admin_cannot_remove_them(
     assert roles(env)[OWNER] == "owner" and owner.call("GET", "/api/members").status_code == 200
 
 
-def test_an_admin_can_remove_others_and_themselves_but_a_viewer_or_developer_cannot(
+def test_an_admin_can_remove_others_but_not_themselves_and_a_viewer_or_developer_cannot(
     env: Env, owner: Person
 ) -> None:
     admin = join(env, owner, "admin@example.test", "admin")
@@ -665,8 +665,13 @@ def test_an_admin_can_remove_others_and_themselves_but_a_viewer_or_developer_can
     assert viewer.call("DELETE", f"/api/members/{user_id(env, dev.email)}").status_code == 403
     assert dev.call("DELETE", f"/api/members/{user_id(env, viewer.email)}").status_code == 403
     assert admin.call("DELETE", f"/api/members/{user_id(env, viewer.email)}").status_code == 200
-    assert admin.call("DELETE", f"/api/members/{user_id(env, admin.email)}").status_code == 200
-    assert roles(env) == {OWNER: "owner", "d@example.test": "developer"}
+    assert admin.call("DELETE", f"/api/members/{user_id(env, admin.email)}").status_code == 403
+    assert owner.call("DELETE", f"/api/members/{user_id(env, OWNER)}").status_code == 403
+    assert roles(env) == {
+        OWNER: "owner",
+        "admin@example.test": "admin",
+        "d@example.test": "developer",
+    }
     assert owner.call("DELETE", "/api/members/999999").status_code == 404
 
 
