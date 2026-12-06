@@ -134,7 +134,13 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         elif self.path == "/slow":
             time.sleep(1)
-            self._reply(200, {"ok": True})
+            try:
+                self._reply(200, {"ok": True})
+            except (BrokenPipeError, ConnectionResetError):
+                # The test that asked for this route gave up first (that is what it tests), so
+                # nobody is left to read the answer. Without this the server thread prints a
+                # traceback into the log of every run that passes through here.
+                self.close_connection = True
         else:
             self._reply(200, {"ok": True})
 
