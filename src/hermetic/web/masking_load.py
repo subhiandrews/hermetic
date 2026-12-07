@@ -10,8 +10,9 @@ load run is laid out as a run record, `mask_record` masks that, and the pieces a
 - each command line (`profile.command`, a finding's `repro`) also rides as a result's `curl`, so
   the credentials in its option values (`-u user:secret`) are learned and then masked in the
   line's own text and everywhere else; one that cannot be read as a shell line is refused;
-- the value of an option named like a credential (`--token VALUE`) rides as the credential of a
-  request, so it is learned too, since curl's option table does not know such options;
+- the value of an option or variable named like a credential (`--token VALUE`, `API_TOKEN=VALUE`)
+  rides as the credential of a request, so it is learned too, since curl's option table does not
+  know such names. A tool's own short flags are not known: producers write secrets as variables;
 - the log excerpts ride on one more result.
 
 The keys of the per-second error classes are free text too and are masked the same way. The
@@ -23,14 +24,16 @@ here, with its final check that no credential is left.
 
 from __future__ import annotations
 
+import re
 import shlex
+from collections.abc import Iterator
 from typing import Any
 
 from pydantic import ValidationError
 
 from hermetic.contract.load import LoadRun
 from hermetic.contract.record import Exchange, RunRecord, TestResult
-from hermetic.redact import REDACTED, is_sensitive_header
+from hermetic.redact import REDACTED
 from hermetic.web.masking import Unmaskable, mask_record
 
 _IDENTITY = frozenset({"schema_version", "service", "load_id", "started_at", "finished_at"})
@@ -58,6 +61,20 @@ def _text_slots(node: Any, top: bool = True) -> list[tuple[Any, Any]]:
     return slots
 
 
+_CREDENTIAL_ENDINGS = (
+    "token",
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "apikey",
+    "credential",
+    "credentials",
+    "auth",
+    "cookie",
+)
+_KEY_KINDS = frozenset({"api", "secret", "access", "private", "subscription", "functions"})
+_PLACEHOLDER = re.compile(r"\$\{?\w+\}?")
 _COMMANDS = frozenset({"command", "repro"})  # shell command lines: their option values are learned
 
 
@@ -69,21 +86,43 @@ def _shell_line(text: str) -> bool:
     return True
 
 
-def _option_secrets(line: str) -> list[str]:
-    """The values of the options of a command line whose names say they hold a credential
-    (`--token VALUE`, `--password=VALUE`), which curl's own option table does not know. A
-    placeholder (`$TOKEN`) or an already masked value is not one."""
-    words = shlex.split(line)
-    found: list[str] = []
+def _names_credential(name: str) -> bool:
+    """Whether an option or variable name says its value is a credential: judged by its last
+    word, so `--api-key` and `API_TOKEN` are, and `--max-tokens` and `--sort-key` are not."""
+    words = re.split(r"[-_.]", name.lower())
+    if words[-1] == "key":
+        return len(words) == 1 or words[-2] in _KEY_KINDS
+    return words[-1].endswith(_CREDENTIAL_ENDINGS)
+
+
+def _assignments(words: list[str]) -> Iterator[tuple[str, str]]:
+    """(name, value) of a command line's `--name value`, `--name=value` and `NAME=value`."""
     for index, word in enumerate(words):
-        if not word.startswith("-"):
+        name, equals, value = word.partition("=")
+        if word.startswith("-"):
+            if not equals:
+                following = words[index + 1] if index + 1 < len(words) else ""
+                value = "" if following.startswith("-") else following  # another option
+            yield name.lstrip("-"), value
+        elif equals:
+            yield name, value
+        if equals and word.startswith("-") and "=" in value:  # `--env=API_TOKEN=value`
+            inner, _, text = value.partition("=")
+            yield inner, text
+
+
+def _option_secrets(line: str) -> list[str]:
+    """The credentials a command line names as such, which curl's own option table does not
+    know. A placeholder (`$TOKEN`), a number, a URL or an already masked value is not one.
+    Of `user:password` the password is a credential by itself too."""
+    found: list[str] = []
+    for name, value in _assignments(shlex.split(line)):
+        if not _names_credential(name) or _PLACEHOLDER.fullmatch(value) or "://" in value:
             continue
-        name, equals, value = word.lstrip("-").partition("=")
-        if not equals:
-            value = words[index + 1] if index + 1 < len(words) else ""
-        if is_sensitive_header(name) and value and not value.startswith(("$", "-")):
-            found.append(value)
-    return [v for v in found if REDACTED not in v]
+        for part in (value, value.partition(":")[2]):
+            if part and not part.isdigit() and REDACTED not in part:
+                found.append(part)
+    return found
 
 
 def _hint(value: str) -> TestResult:

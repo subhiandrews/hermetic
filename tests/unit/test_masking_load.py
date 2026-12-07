@@ -201,6 +201,11 @@ def test_a_command_line_keeps_what_prose_masking_masks_and_the_secret_is_masked_
         "hermetic load --token {s}",
         "k6 run --password={s} script.js",
         "hermetic load --api-key {s} --rate 5",
+        "hey --basic-auth admin:{s} http://localhost",
+        "API_TOKEN={s} k6 run script.js",
+        "k6 run -e API_TOKEN={s} script.js",
+        "k6 run --env=API_TOKEN={s} script.js",
+        "ab --credential user:{s} http://localhost",
     ],
 )
 def test_the_value_of_an_option_named_like_a_credential_is_masked(line: str) -> None:
@@ -222,3 +227,30 @@ def test_a_placeholder_or_a_masked_value_is_not_taken_for_a_credential() -> None
     )
     masked = mask_load(run)
     assert masked.findings[0].repro == 'hermetic load --token "$TOKEN" --password'
+    assert masked.findings[1].repro == "hermetic load --token [REDACTED] --x -y"
+
+
+def test_options_that_only_sound_like_credentials_leave_the_run_alone() -> None:
+    line = (
+        "k6 run --max-tokens 20480 --session-timeout 36000 --token-ttl 3600 --sort-key created_at "
+        "--no-auth http://localhost:8080 --password-file --retries=5 x"
+    )
+    detail = "20480 36000 3600 created_at http://localhost:8080"
+    run = _run(findings=[LoadFinding(kind="k", title="t", detail=detail, repro=line)])
+    masked = mask_load(run)
+    assert masked.findings[0].detail == detail and masked.findings[0].repro == line
+    assert masked.target == run.target
+
+
+@pytest.mark.parametrize(
+    ("value", "line"),
+    [
+        ("$ecr3tPw9x!q", "hermetic load --password '$ecr3tPw9x!q'"),
+        ("-Zq7Lm2ZxK9pR", "hermetic load --secret=-Zq7Lm2ZxK9pR"),
+    ],
+)
+def test_a_credential_that_starts_like_a_variable_or_an_option_is_masked(
+    value: str, line: str
+) -> None:
+    run = _run(findings=[LoadFinding(kind="k", title="t", detail=f"saw {value}", repro=line)])
+    assert value not in mask_load(run).model_dump_json()
