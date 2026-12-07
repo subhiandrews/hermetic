@@ -124,7 +124,7 @@ class LoadFinding(_Frozen):
     # The command that runs only the failing step: a shell line, as `LoadProfile.command`.
     repro: Text | None = None
     exemplar: int | None = None  # index into `LoadRun.exemplars`, when one shows it
-    confidence: Title | None = None  # a note, for a run cut short (see `partial`)
+    confidence: Title | None = None  # how sure it is, when it is not confirmed
 
 
 class LoadExemplar(_Frozen):
