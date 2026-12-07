@@ -113,14 +113,15 @@ def _assignments(words: list[str]) -> Iterator[tuple[str, str]]:
 
 def _option_secrets(line: str) -> list[str]:
     """The credentials a command line names as such, which curl's own option table does not
-    know. A placeholder (`$TOKEN`), a number, a URL or an already masked value is not one.
-    Of `user:password` the password is a credential by itself too."""
+    know. A placeholder (`$TOKEN`), a URL or an already masked value is not one.
+    Of `user:password` the password is a credential by itself too. This is best-effort: free-form
+    command lines cannot be read completely, so producers write secrets as variables."""
     found: list[str] = []
     for name, value in _assignments(shlex.split(line)):
         if not _names_credential(name) or _PLACEHOLDER.fullmatch(value) or "://" in value:
             continue
         for part in (value, value.partition(":")[2]):
-            if part and not part.isdigit() and REDACTED not in part:
+            if part and REDACTED not in part:
                 found.append(part)
     return found
 

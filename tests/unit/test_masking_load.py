@@ -247,6 +247,7 @@ def test_options_that_only_sound_like_credentials_leave_the_run_alone() -> None:
     [
         ("$ecr3tPw9x!q", "hermetic load --password '$ecr3tPw9x!q'"),
         ("-Zq7Lm2ZxK9pR", "hermetic load --secret=-Zq7Lm2ZxK9pR"),
+        ("84302917", "hermetic load --password 84302917"),
     ],
 )
 def test_a_credential_that_starts_like_a_variable_or_an_option_is_masked(
