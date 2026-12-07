@@ -10,26 +10,22 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from hermetic.contract.record import Exchange, LogExcerpt
+from hermetic.contract.service import SERVICE_PATTERN
 
-# `kind` is a plain string, not a Literal, so a new kind (`soak`, `concurrency`, `recovery`) is
-# an additive change that an older reader still parses. Known values:
-LOAD_KINDS = ("stress", "soak", "concurrency", "recovery")
-# Why a run ended. Also a plain string; known values:
-STOPPED_BECAUSE = (
-    "completed",  # the profile ran to its end
-    "budget",  # the time budget ran out
-    "breakpoint_found",  # the SLO broke and was confirmed: the answer was known
-    "drift_confirmed",  # a soak saw a conclusive slope
-    "outage",  # the service stopped answering
-    "interrupted",  # the user stopped it
-)
-MAX_SERIES = 3600  # one-second buckets kept; a run is timeboxed, so this is an hour at most
-MAX_SAMPLES = 7200  # resource samples kept
+# `kind` is a plain string, not a Literal, so a new kind is an additive change that an older reader
+# still parses. Known kinds: stress, soak, concurrency, recovery.
+# `stopped_because` is a plain string too. Known values: completed (the profile ran to its end),
+# budget (the time box ran out), breakpoint_found (the SLO broke and was confirmed),
+# drift_confirmed (a soak saw a conclusive slope), outage (the service stopped answering),
+# interrupted (the user stopped it).
+
+# Caps on the lists of one record. A producer cuts to them and counts what it left out in
+# `series_omitted`, `samples_omitted` and `findings_omitted`; a record past a cap is refused.
+MAX_SERIES = 3600  # one-second buckets; a run is timeboxed, so this is an hour at most
+MAX_SAMPLES = 7200
 MAX_FINDINGS = 50
 MAX_EXEMPLARS = 20
 MAX_LOG_EXCERPTS = 10
-DEFAULT_LOAD_LIMIT = 100  # a page of one service's load runs, unless the caller asks for another
-MAX_LOAD_LIMIT = 500
 
 
 class _Frozen(BaseModel):
@@ -111,7 +107,7 @@ class LoadRun(_Frozen):
 
     schema_version: int = 1
     load_id: str
-    service: str
+    service: str = Field(pattern=SERVICE_PATTERN)
     kind: str
     parent_run_id: str | None = None
     target: str
@@ -123,11 +119,11 @@ class LoadRun(_Frozen):
     partial: bool = False  # cut short, so the record is incomplete
     stopped_because: str = "completed"
     profile: LoadProfile
-    series: list[LoadBucket] = Field(default_factory=list)
-    samples: list[ResourceSample] = Field(default_factory=list)
-    findings: list[LoadFinding] = Field(default_factory=list)
-    exemplars: list[LoadExemplar] = Field(default_factory=list)
-    log_excerpts: list[LogExcerpt] = Field(default_factory=list)
+    series: list[LoadBucket] = Field(default_factory=list, max_length=MAX_SERIES)
+    samples: list[ResourceSample] = Field(default_factory=list, max_length=MAX_SAMPLES)
+    findings: list[LoadFinding] = Field(default_factory=list, max_length=MAX_FINDINGS)
+    exemplars: list[LoadExemplar] = Field(default_factory=list, max_length=MAX_EXEMPLARS)
+    log_excerpts: list[LogExcerpt] = Field(default_factory=list, max_length=MAX_LOG_EXCERPTS)
     # How much of each capped list was left out, so a reader knows the record is cut.
     series_omitted: int = 0
     samples_omitted: int = 0

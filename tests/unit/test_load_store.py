@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from hermetic.contract.load import (
+    MAX_FINDINGS,
     LoadBucket,
     LoadFinding,
     LoadProfile,
@@ -60,8 +63,8 @@ def test_the_load_run_sits_beside_the_service_runs(tmp_path: Path) -> None:
 
 def test_an_invalid_service_or_id_is_refused_on_save(tmp_path: Path) -> None:
     store = FileLoadStore(tmp_path)
-    with pytest.raises(LoadStoreError, match="service"):
-        store.save_load(_run(service="../x"))
+    with pytest.raises(LoadStoreError, match="service"):  # the model refuses it too: see below
+        store.save_load(_run().model_copy(update={"service": "../x"}))
     with pytest.raises(LoadStoreError, match="load id"):
         store.save_load(_run("../x"))
     assert not list(tmp_path.iterdir())
@@ -142,3 +145,43 @@ def test_the_summary_names_the_first_finding_and_the_best_clean_second() -> None
 def test_a_summary_without_series_or_findings() -> None:
     summary = summarize_load(_run())
     assert (summary.peak_rps, summary.first_finding, summary.findings) == (0, None, 0)
+
+
+def test_the_model_refuses_a_service_that_cannot_be_a_directory_name() -> None:
+    with pytest.raises(ValidationError):
+        _run(service="../x")
+
+
+def test_the_model_refuses_a_list_past_its_cap() -> None:
+    too_many = [LoadFinding(kind="k", title="t")] * (MAX_FINDINGS + 1)
+    with pytest.raises(ValidationError):
+        _run(findings=too_many)
+
+
+def test_a_list_skips_a_stray_and_a_vanished_file(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path)
+    store.save_load(_run("a"))
+    directory = tmp_path / "pets" / "loads"
+    (directory / "index.json").write_text("{}")  # not a valid load id
+    (directory / "my run.json").write_text("{}")
+    (directory / "gone.json").symlink_to(directory / "nowhere")  # listed, then unreadable
+    assert [s.load_id for s in store.list_loads(limit=10)] == ["a"]
+
+
+def test_a_list_parses_only_the_newest_files_it_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FileLoadStore(tmp_path)
+    for n in range(5):
+        store.save_load(_run(f"r{n}", started_at=f"2026-12-06T10:00:0{n}+00:00"))
+        os.utime(tmp_path / "pets" / "loads" / f"r{n}.json", (1000 + n, 1000 + n))
+    read: list[str] = []
+    original = FileLoadStore.get_load
+
+    def spy(self: FileLoadStore, service: str, load_id: str) -> LoadRun:
+        read.append(load_id)
+        return original(self, service, load_id)
+
+    monkeypatch.setattr(FileLoadStore, "get_load", spy)
+    assert [s.load_id for s in store.list_loads(limit=2)] == ["r4", "r3"]
+    assert read == ["r4", "r3"]

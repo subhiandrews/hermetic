@@ -50,18 +50,33 @@ class FileLoadStore:
             raise LoadStoreError(f"load run {load_id} is corrupt: {exc}") from exc
 
     def list_loads(self, service: str | None = None, *, limit: int) -> Summaries:
+        """Newest first. Only the `limit` most recently written files are parsed (a file that
+        cannot be read does not count), so the cost follows the page, not the history. A run
+        saved again as it goes on is written last, which is what "recent" means here."""
         services = self._service_names() if service is None else [service]
+        files = [
+            (self._mtime(path), name, path.stem)
+            for name in services
+            if is_valid_service(name)
+            for path in (self._root / name / LOADS_DIR).glob("*.json")
+        ]
         found: Summaries = []
-        for name in services:
-            if not is_valid_service(name):
+        for _, name, load_id in sorted(files, reverse=True):
+            if len(found) >= limit:
+                break
+            try:
+                found.append(summarize_load(self.get_load(name, load_id)))
+            except (LoadStoreError, LoadNotFoundError):  # corrupt, stray or vanished: skipped
                 continue
-            for load_id in self._load_ids(name):
-                try:
-                    found.append(summarize_load(self.get_load(name, load_id)))
-                except LoadStoreError:  # a corrupt file is skipped, not fatal
-                    continue
         found.sort(key=lambda s: (s.started_at, s.load_id), reverse=True)
-        return found[:limit]
+        return found
+
+    @staticmethod
+    def _mtime(path: Path) -> int:
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:  # vanished since the directory was listed
+            return 0
 
     def _service_names(self) -> Names:
         try:
@@ -69,7 +84,3 @@ class FileLoadStore:
         except OSError:  # no history yet
             return []
         return sorted(p.name for p in entries if p.is_dir() and is_valid_service(p.name))
-
-    def _load_ids(self, service: str) -> Names:
-        # A missing directory gives no files, not an error.
-        return sorted(p.stem for p in (self._root / service / LOADS_DIR).glob("*.json"))
