@@ -188,10 +188,15 @@ def outage_summary(outage: Outage) -> str:
 def axis_line(label: str, axis: Axis) -> str:
     """One line for an axis of the spec coverage: `Operations: 3 of 4 (75%)`. The html report
     uses the same words."""
+    # A stored axis can break its counts (see `axis_problem`); they are clamped as `percent` is,
+    # so a line never reads "-3 of 2" or "5 of 2"; a negative count of what is not shown is
+    # left out.
+    total = max(axis.total, 0)
+    covered = min(max(axis.covered, 0), total)
     share = percent(axis)
     shown = "" if share is None else f" ({share:g}%)"
-    unknown = f", {axis.unknown} not shown by the record" if axis.unknown else ""
-    return f"{label}: {axis.covered} of {axis.total}{shown}{unknown}"
+    noted = f", {axis.unknown} not shown by the record" if axis.unknown > 0 else ""
+    return f"{label}: {covered} of {total}{shown}{noted}"
 
 
 def coverage_axes(coverage: SpecCoverage) -> list[tuple[str, Axis]]:
@@ -211,7 +216,7 @@ def coverage_axes(coverage: SpecCoverage) -> list[tuple[str, Axis]]:
 
 def uncovered_note(axis: Axis) -> str:
     """The uncovered items an axis lists, and how many more it holds."""
-    more = f" and {axis.uncovered_omitted} more" if axis.uncovered_omitted else ""
+    more = f" and {axis.uncovered_omitted} more" if axis.uncovered_omitted > 0 else ""
     return ", ".join(axis.uncovered) + more
 
 

@@ -125,6 +125,49 @@ def test_html_has_a_spec_coverage_section_with_the_recorded_text_escaped() -> No
     assert "<b>" not in page and "<i>" not in page
 
 
+def out_of_range_record() -> RunRecord:
+    """A run stored before the ingest route checked its axes: the counts are out of range."""
+    return make_record(
+        "r2",
+        spec_coverage={
+            "operations": {"covered": 5, "total": 2},
+            "responses": {"covered": -1, "total": 2},
+            "parameters": {"covered": 0, "total": -2},
+            "parameters_by_location": {"query": {"covered": 10**400, "total": 1}},
+            "body_fields": {"covered": 1, "total": 3, "unknown": -3, "uncovered_omitted": -2},
+            "security": {"covered": 0, "total": 2, "uncovered": ["key"], "uncovered_omitted": -1},
+        },
+    )
+
+
+EXPECTED_OUT_OF_RANGE = [
+    "Operations: 2 of 2 (100%)",
+    "Documented responses: 0 of 2 (0%)",
+    "Parameters: 0 of 0",
+    "Parameters in query: 1 of 1 (100%)",
+    "Request body fields: 1 of 3 (33.3%)",
+    "Security schemes tried without a credential: 0 of 2 (0%)",
+]
+
+
+def test_markdown_clamps_a_stored_axis_that_is_out_of_range() -> None:
+    section = render_markdown(out_of_range_record()).split("## Spec coverage")[1]
+    for line in EXPECTED_OUT_OF_RANGE:
+        assert "- " + line.replace("(", r"\(").replace(")", r"\)") in section
+    assert "-" not in section.replace("- ", "").replace("-\\>", "")
+    assert "more" not in section and "not shown" not in section and "0000" not in section
+    assert "Not covered, security schemes tried without a credential: key" in section
+
+
+def test_html_clamps_a_stored_axis_that_is_out_of_range() -> None:
+    section = render_html(out_of_range_record()).split("<h2>Spec coverage</h2>")[1]
+    for line in EXPECTED_OUT_OF_RANGE:
+        assert f"<li>{line}</li>" in section
+    assert "-" not in section
+    assert "more" not in section and "not shown" not in section and "0000" not in section
+    assert "Not covered, security schemes tried without a credential: key</p>" in section
+
+
 def test_html_for_a_clean_run_has_no_failure_section() -> None:
     page = render_html(make_record())
     assert "Failures" not in page and "Suite changes" not in page
