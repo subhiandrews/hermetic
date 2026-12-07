@@ -62,7 +62,7 @@ function AxisLine({ row }: { row: AxisRow }) {
         {row.hint ? <span className="small muted">{row.hint}</span> : null}
         {unknown > 0 ? <span className="small muted">{unknown} could not be told</span> : null}
       </div>
-      <Uncovered items={axis.uncovered ?? []} omitted={axis.uncovered_omitted ?? 0} label="Not covered" />
+      <Uncovered items={axis.uncovered ?? []} omitted={Math.max(axis.uncovered_omitted ?? 0, 0)} label="Not covered" />
     </li>
   );
 }
@@ -106,7 +106,7 @@ function SpecSection({ spec }: { spec: SpecCoverage | null | undefined }) {
       </ul>
       <Uncovered
         items={spec.undocumented ?? []}
-        omitted={spec.undocumented_omitted ?? 0}
+        omitted={Math.max(spec.undocumented_omitted ?? 0, 0)}
         label="Answered with a status the spec does not declare"
       />
     </section>

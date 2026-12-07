@@ -227,7 +227,7 @@ def _spec_coverage(coverage: SpecCoverage) -> list[str]:
         if axis.uncovered:
             lines += ["", f"Not covered, {label.lower()}: {_escape(uncovered_note(axis))}"]
     if coverage.undocumented:
-        more = coverage.undocumented_omitted
+        more = max(coverage.undocumented_omitted, 0)  # a stored count can be out of range
         names = ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
         lines += ["", f"Answered with a status the spec does not declare: {_escape(names)}"]
     return lines

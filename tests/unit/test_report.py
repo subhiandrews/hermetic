@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from importlib.metadata import EntryPoint
 from pathlib import Path
 
@@ -136,6 +137,8 @@ def out_of_range_record() -> RunRecord:
             "parameters_by_location": {"query": {"covered": 10**400, "total": 1}},
             "body_fields": {"covered": 1, "total": 3, "unknown": -3, "uncovered_omitted": -2},
             "security": {"covered": 0, "total": 2, "uncovered": ["key"], "uncovered_omitted": -1},
+            "undocumented": ["GET /pets -> 418"],
+            "undocumented_omitted": -2,
         },
     )
 
@@ -154,18 +157,20 @@ def test_markdown_clamps_a_stored_axis_that_is_out_of_range() -> None:
     section = render_markdown(out_of_range_record()).split("## Spec coverage")[1]
     for line in EXPECTED_OUT_OF_RANGE:
         assert "- " + line.replace("(", r"\(").replace(")", r"\)") in section
-    assert "-" not in section.replace("- ", "").replace("-\\>", "")
+    assert not re.search(r"-\d", section)  # no negative number
     assert "more" not in section and "not shown" not in section and "0000" not in section
     assert "Not covered, security schemes tried without a credential: key" in section
+    assert "does not declare: GET /pets -\\> 418" in section
 
 
 def test_html_clamps_a_stored_axis_that_is_out_of_range() -> None:
     section = render_html(out_of_range_record()).split("<h2>Spec coverage</h2>")[1]
     for line in EXPECTED_OUT_OF_RANGE:
         assert f"<li>{line}</li>" in section
-    assert "-" not in section
+    assert not re.search(r"-\d", section)  # no negative number
     assert "more" not in section and "not shown" not in section and "0000" not in section
     assert "Not covered, security schemes tried without a credential: key</p>" in section
+    assert "does not declare: GET /pets -&gt; 418</p>" in section
 
 
 def test_html_for_a_clean_run_has_no_failure_section() -> None:
