@@ -1,6 +1,6 @@
 import { useRunCoverage } from "../api/hooks";
 import type { CoverageAxis, SpecCoverage } from "../api/types";
-import { axisPercent } from "../lib/format";
+import { axisCounts, axisPercent } from "../lib/format";
 import { CodeCoverageSection } from "./CodeCoverageSection";
 import { ErrorNote, Loading } from "./Parts";
 
@@ -49,13 +49,14 @@ function Uncovered({ items, omitted, label }: { items: string[]; omitted: number
 function AxisLine({ row }: { row: AxisRow }) {
   const { axis } = row;
   const percent = axisPercent(axis);
+  const counts = axisCounts(axis);
   const unknown = axis.unknown ?? 0;
   return (
     <li className="cov-row">
       <div className="cov-head">
         <span className="strong">{row.label}</span>
         <span className="tabular">
-          {axis.covered} of {axis.total}
+          {counts.covered} of {counts.total}
         </span>
         <span className="tabular strong">{percent === null ? "none declared" : `${percent}%`}</span>
         {row.hint ? <span className="small muted">{row.hint}</span> : null}

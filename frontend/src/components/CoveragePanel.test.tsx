@@ -15,6 +15,26 @@ function stub(body: () => unknown) {
 }
 
 describe("the coverage panel of a run", () => {
+  it("shows a stored axis that is out of range within its bounds, never as -1 of 2 or 5 of 2", async () => {
+    stub(() =>
+      coverage({
+        operations: axis({ covered: 5, total: 2 }),
+        responses: axis({ covered: -1, total: 2 }),
+        parameters: axis({ covered: 1, total: -2 }),
+      }),
+    );
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    const panel = await screen.findByRole("region", { name: "Spec coverage" });
+    const text = within(panel)
+      .getAllByRole("listitem")
+      .filter((item) => item.className === "cov-row")
+      .map((row) => row.textContent);
+    expect(text[0]).toContain("Operations2 of 2100%");
+    expect(text[1]).toContain("Responses0 of 20%");
+    expect(text[2]).toContain("Parameters0 of 0none declared");
+    expect(panel.textContent).not.toMatch(/-\d/);
+  });
+
   it("shows each axis as covered of total with its percent and what was left out", async () => {
     const calls = stub(() =>
       coverage({
