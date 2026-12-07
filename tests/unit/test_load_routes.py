@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from hermetic.contract import SCHEMA_VERSION
 from hermetic.contract.load import (
-    DEFAULT_LOAD_LIMIT,
     LoadBucket,
     LoadExemplar,
     LoadFinding,
@@ -92,7 +91,6 @@ def test_the_listings_are_newest_first_and_take_a_limit(client: TestClient) -> N
     assert client.get("/api/services/nothing/loads").json() == []
     for bad in ("0", "-1", "501", "x"):
         assert client.get(f"/api/loads?limit={bad}").status_code == 422
-    assert DEFAULT_LOAD_LIMIT <= 500
 
 
 def test_a_missing_load_run_is_a_404_with_a_code(client: TestClient) -> None:

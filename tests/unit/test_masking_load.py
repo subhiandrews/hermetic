@@ -172,9 +172,24 @@ def test_option_values_of_a_repro_and_a_command_line_are_masked() -> None:
     assert SECRET not in masked.model_dump_json()
 
 
-def test_a_repro_that_is_not_a_command_line_is_masked_as_prose() -> None:
+def test_a_repro_that_is_not_a_command_line_is_refused() -> None:
+    run = _run(findings=[LoadFinding(kind="k", title="t", repro=f"it's {SECRET} \"open")])
+    with pytest.raises(Unmaskable):
+        mask_load(run)
+
+
+def test_a_command_line_keeps_what_prose_masking_masks_and_the_secret_is_masked_elsewhere() -> None:
     run = _run(
-        findings=[LoadFinding(kind="k", title="t", repro=f"it's {SECRET} \"open")],
-        exemplars=[LoadExemplar(reason="x", exchange=_exchange())],  # learns the credential
+        findings=[
+            LoadFinding(
+                kind="k",
+                title="t",
+                detail=f"the password {SECRET} was echoed",
+                repro=f"TOKEN=Bearer-{SECRET} curl -u admin:{SECRET} http://localhost:8080/pets",
+            )
+        ]
     )
-    assert SECRET not in mask_load(run).model_dump_json()
+    masked = mask_load(run)
+    assert SECRET not in masked.model_dump_json()
+    repro = masked.findings[0].repro or ""
+    assert repro.startswith("TOKEN=")  # the line is still a command line

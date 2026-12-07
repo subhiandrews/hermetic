@@ -85,7 +85,9 @@ _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
         "description": (
             "The body is not a valid load run, the run's `service` differs from the address, "
             "the `load_id` is not valid, its `schema_version` is newer than the server's, or it "
-            "holds more distinct credentials than the server can mask. For a bad record "
+            "holds more distinct credentials than the server can mask, has an id or time that "
+            "holds a credential, has a command line that cannot be read, or no longer fits its "
+            "limits once masked. For a bad record "
             "`detail` lists `{loc, msg}` problems (never the input); otherwise it is a message."
         ),
         "model": ErrorBody,

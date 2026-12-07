@@ -7,6 +7,9 @@ load run is laid out as a run record, `mask_record` masks that, and the pieces a
 - every free-text string becomes the message of one result, so a credential learned anywhere
   (an exchange's headers, a log line) is masked in a finding's text too;
 - each exemplar becomes a failed result carrying its exchange and curl;
+- each command line (`profile.command`, a finding's `repro`) also rides as a result's `curl`, so
+  the credentials in its option values (`-u user:secret`) are learned and then masked in the
+  line's own text and everywhere else; one that cannot be read as a shell line is refused;
 - the log excerpts ride on one more result.
 
 The keys of the per-second error classes are free text too and are masked the same way. The
@@ -52,13 +55,13 @@ def _text_slots(node: Any, top: bool = True) -> list[tuple[Any, Any]]:
     return slots
 
 
-_COMMANDS = frozenset({"command", "repro"})  # shell command lines: masked word by word as curl
+_COMMANDS = frozenset({"command", "repro"})  # shell command lines: their option values are learned
 
 
 def _shell_line(text: str) -> bool:
     try:
         shlex.split(text)
-    except ValueError:  # not a command line that parses: it is masked as prose only
+    except ValueError:
         return False
     return True
 
@@ -90,7 +93,9 @@ def mask_load(run: LoadRun) -> LoadRun:
         _result(f"exemplar-{n}", "failed", exchanges=[e.exchange], curl=e.curl)
         for n, e in enumerate(run.exemplars)
     ]
-    commands = [(c, k) for c, k in slots if k in _COMMANDS and _shell_line(c[k])]
+    commands = [(c, k) for c, k in slots if k in _COMMANDS]
+    if not all(_shell_line(c[k]) for c, k in commands):  # its credentials could not be learned
+        raise Unmaskable("a command line of the load run cannot be read to mask it")
     results += [_result(f"command-{n}", "failed", curl=c[k]) for n, (c, k) in enumerate(commands)]
     results.append(_result("logs", "failed", logs=run.log_excerpts))
     masked = mask_record(
@@ -120,9 +125,6 @@ def mask_load(run: LoadRun) -> LoadRun:
     for exemplar, result in zip(data["exemplars"], exemplars, strict=True):
         exemplar["exchange"] = result.exchanges[0].model_dump(mode="python")
         exemplar["curl"] = result.curl
-    first = len(texts) + len(run.exemplars)
-    for (container, key), result in zip(commands, masked.results[first:-1], strict=True):
-        container[key] = result.curl  # the command line, its option values masked
     data["log_excerpts"] = [e.model_dump(mode="python") for e in masked.results[-1].logs]
     data["target"] = masked.target
     data["tool_version"] = masked.tool_version
