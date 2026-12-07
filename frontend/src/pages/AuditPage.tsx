@@ -125,7 +125,9 @@ export function AuditPage() {
             className="input"
             value={draft.person}
             onChange={(event) => {
-              setOnly(null);
+              // Keep a picked member's name, so they still have one if they are removed while this page is open.
+              const picked = (people.data?.members ?? []).find((person) => String(person.user_id) === event.target.value);
+              setOnly(picked ? { id: picked.user_id, label: personName(picked) } : null);
               set("person")(event);
             }}
           >

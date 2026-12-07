@@ -57,6 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  focusManager.setFocused(undefined); // a test that toggled it leaves it alone for the next, even when it fails
   setCsrfCookie(null);
   Reflect.deleteProperty(URL, "createObjectURL");
   Reflect.deleteProperty(URL, "revokeObjectURL");
@@ -207,7 +208,6 @@ describe("Audit log: pages", () => {
     await waitFor(() => expect(loads).toBeGreaterThan(1));
     expect(screen.queryByText("Could not load older events. Try again.")).not.toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Audit events" })).toBeInTheDocument();
-    act(() => focusManager.setFocused(undefined));
   });
 });
 
@@ -497,18 +497,17 @@ describe("Audit log: only this person", () => {
       focusManager.setFocused(false);
       focusManager.setFocused(true); // the tab regains focus: the members list is fetched again
     });
-    await waitFor(() => expect(within(select).queryByRole("option", { name: "Priya Nair" })).not.toBeInTheDocument());
-    expect(select).toHaveDisplayValue("Person 2");
-    expect(select).not.toHaveDisplayValue("Anyone");
-    expect(within(select).getByRole("option", { name: "Person 2" })).toBeDisabled();
+    // The refresh drops her from the members, so her option is now the disabled one (she is no longer a choice).
+    await waitFor(() => expect(within(select).getByRole("option", { name: "Priya Nair" })).toBeDisabled());
+    // They keep the name they were picked under, shown as that option and a chip, and never read "Anyone".
+    expect(select).toHaveDisplayValue("Priya Nair");
     expect(within(select).getByRole("option", { name: "Anyone" })).not.toBeDisabled();
-    expect(screen.queryByText("Only Person 2")).not.toBeInTheDocument(); // no chip: it was not picked from a row
+    expect(screen.getByText("Only Priya Nair")).toBeInTheDocument();
     // Choosing Anyone is a change that filters on Apply.
     await user.selectOptions(select, "Anyone");
     expect(select).toHaveDisplayValue("Anyone");
     await user.click(screen.getByRole("button", { name: "Apply filters" }));
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?limit=50"));
-    act(() => focusManager.setFocused(undefined));
   });
 
   it("offers nothing on a row no person caused, and the action is keyboard reachable", async () => {
