@@ -288,3 +288,21 @@ def test_the_model_refuses_free_text_and_small_lists_past_their_limits() -> None
 def test_the_model_refuses_a_number_a_database_cannot_keep(value: float) -> None:
     with pytest.raises(ValidationError):
         LoadBucket(second=0, p99_ms=value)
+
+
+def test_a_non_finite_exemplar_duration_and_a_long_load_id_are_refused() -> None:
+    body = _run().model_dump(mode="python")
+    exchange: dict[str, object] = {
+        "method": "GET",
+        "url": "http://x",
+        "request_headers": {},
+        "request_body": None,
+        "status_code": 200,
+        "response_headers": {},
+        "response_body": None,
+        "duration_ms": float("nan"),
+    }
+    with pytest.raises(ValidationError):
+        LoadRun.model_validate({**body, "exemplars": [{"reason": "r", "exchange": exchange}]})
+    with pytest.raises(ValidationError):
+        LoadRun.model_validate({**body, "load_id": "a" * 129})

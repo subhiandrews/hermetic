@@ -55,16 +55,26 @@ def _open_load_database(location: str) -> LoadStore:
         return SqlLoadStore(location)
 
 
+def _location_kind(location: str) -> str:
+    """What an address names, for both openers: `database`, `http` or `directory`."""
+    if is_database_url(location):
+        return "database"
+    if location.lower().startswith(("http://", "https://")):
+        return "http"
+    if "://" in location:  # another database: make_engine refuses the scheme without quoting it
+        return "database"
+    return "directory"
+
+
 def open_load_store(location: Path | str) -> LoadStore:
     """The load-run store beside the run store at `location`: the same addresses `open_store`
     takes. Callers depend on LoadStore, not the class."""
     where = str(location)
-    if is_database_url(where):
+    kind = _location_kind(where)
+    if kind == "database":
         return _open_load_database(where)
-    if where.lower().startswith(("http://", "https://")):
+    if kind == "http":
         return HttpLoadStore(where, token=os.environ.get(API_TOKEN_ENV) or None)
-    if "://" in where:  # another database: make_engine refuses the scheme without quoting it
-        return _open_load_database(where)
     return FileLoadStore(Path(location))
 
 
@@ -73,12 +83,11 @@ def open_store(location: Path | str) -> RunStore:
     server's address (http:// or https://) or a history directory. Callers depend on RunStore,
     not the class. A server's API token comes from the HERMETIC_API_TOKEN environment variable."""
     where = str(location)
-    if is_database_url(where):
+    kind = _location_kind(where)
+    if kind == "database":
         return _open_database(where)
-    if where.lower().startswith(("http://", "https://")):
+    if kind == "http":
         return HttpRunStore(where, token=os.environ.get(API_TOKEN_ENV) or None)
-    if "://" in where:  # another database: make_engine refuses the scheme without quoting it
-        return _open_database(where)
     return FileRunStore(Path(location))
 
 

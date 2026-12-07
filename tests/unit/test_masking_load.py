@@ -155,3 +155,26 @@ def test_a_credential_in_the_service_is_refused() -> None:
     run = _run(service=secret, exemplars=[LoadExemplar(reason="x", exchange=exchange)])
     with pytest.raises(Unmaskable):
         mask_load(run)
+
+
+def test_option_values_of_a_repro_and_a_command_line_are_masked() -> None:
+    run = _run(
+        findings=[
+            LoadFinding(
+                kind="k",
+                title="t",
+                repro=f"curl -u admin:{SECRET} http://localhost:8080/pets",
+            )
+        ],
+        profile=LoadProfile(shape="ramp", command=f"hermetic load --cert crt:{SECRET}"),
+    )
+    masked = mask_load(run)
+    assert SECRET not in masked.model_dump_json()
+
+
+def test_a_repro_that_is_not_a_command_line_is_masked_as_prose() -> None:
+    run = _run(
+        findings=[LoadFinding(kind="k", title="t", repro=f"it's {SECRET} \"open")],
+        exemplars=[LoadExemplar(reason="x", exchange=_exchange())],  # learns the credential
+    )
+    assert SECRET not in mask_load(run).model_dump_json()

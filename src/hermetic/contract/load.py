@@ -7,9 +7,10 @@ record changes additively with defaults, like `RunRecord`.
 
 from __future__ import annotations
 
+import math
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from hermetic.contract.record import Exchange, LogExcerpt
 from hermetic.contract.service import SERVICE_PATTERN
@@ -38,6 +39,7 @@ MAX_KIND = 32
 MAX_STOPPED_BECAUSE = 32
 MAX_STARTED_AT = 40
 MAX_PARENT_RUN_ID = 128
+MAX_LOAD_ID = 128
 NAME_PATTERN = r"^[a-z][a-z0-9_]*$"  # a kind or a stop reason: a word, so not a place for free text
 RUN_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"  # as `is_valid_run_id` reads an id
 # Free text is bounded so one record has a size, not only a number of items.
@@ -131,12 +133,20 @@ class LoadExemplar(_Frozen):
     curl: Text | None = None
     at_second: int | None = None
 
+    @field_validator("exchange")
+    @classmethod
+    def _finite(cls, exchange: Exchange) -> Exchange:
+        # Exchange allows NaN; a load run does not (it would be stored as null and unreadable).
+        if not math.isfinite(exchange.duration_ms):
+            raise ValueError("duration_ms must be a finite number")
+        return exchange
+
 
 class LoadRun(_Frozen):
     """One non-functional run."""
 
     schema_version: int = 1
-    load_id: str
+    load_id: str = Field(max_length=MAX_LOAD_ID)
     service: str = Field(pattern=SERVICE_PATTERN)
     kind: str = Field(max_length=MAX_KIND, pattern=NAME_PATTERN)
     parent_run_id: str | None = Field(

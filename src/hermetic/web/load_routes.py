@@ -16,6 +16,7 @@ from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Security
 from fastapi import Path as PathParam
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -35,16 +36,17 @@ from hermetic.contract.load import (
     summarize_load,
 )
 from hermetic.contract.record import Exchange, LineMark, LogExcerpt
-from hermetic.history.load_store import LoadStore, LoadStoreError
+from hermetic.history.load_store import LoadNotFoundError, LoadStore, LoadStoreError
 from hermetic.history.store import is_valid_run_id
 from hermetic.web.app import ErrorBody
 from hermetic.web.auth.permissions import DASHBOARD_READ, INGEST, declare
 from hermetic.web.auth.service import IngestActor
 from hermetic.web.body import read_limited
+from hermetic.web.errors import ErrorCode, error_body
 from hermetic.web.masking import Unmaskable
 from hermetic.web.masking_load import mask_load
 
-MAX_LOAD_BYTES = 10 * 1024 * 1024  # a capped load run is far below this
+MAX_LOAD_BYTES = 10 * 1024 * 1024  # the caps bound a run's lists, not its bytes: this does
 TAG = "loads"
 _logger = logging.getLogger("hermetic.web")
 _SERVICE = PathParam(description="The service name.")
@@ -120,6 +122,10 @@ def add_load_routes(
     authorize: Callable[[Request], Awaitable[IngestActor | None]],
     bearer: HTTPBearer,
 ) -> None:
+    @app.exception_handler(LoadNotFoundError)
+    async def load_not_found(request: Request, exc: LoadNotFoundError) -> JSONResponse:
+        return JSONResponse(error_body("load run not found", ErrorCode.not_found), status_code=404)
+
     save_lock = threading.Lock()  # a file store writes a file: two saves at once must not race
 
     def save(run: LoadRun) -> None:

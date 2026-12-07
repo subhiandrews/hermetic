@@ -99,6 +99,7 @@ def test_a_missing_load_run_is_a_404_with_a_code(client: TestClient) -> None:
     for path in ("/api/services/pets/loads/nope", "/api/services/Bad/loads/r1"):
         response = client.get(path)
         assert response.status_code == 404 and response.json()["code"] == "not_found"
+        assert response.json()["detail"] == "load run not found"
 
 
 def test_sending_a_load_run_needs_the_token(tmp_path: Path, client: TestClient) -> None:

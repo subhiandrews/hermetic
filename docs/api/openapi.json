@@ -1606,6 +1606,7 @@
             "type": "string"
           },
           "load_id": {
+            "maxLength": 128,
             "title": "Load Id",
             "type": "string"
           },

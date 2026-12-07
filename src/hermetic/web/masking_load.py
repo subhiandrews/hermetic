@@ -18,6 +18,7 @@ here, with its final check that no credential is left.
 
 from __future__ import annotations
 
+import shlex
 from typing import Any
 
 from pydantic import ValidationError
@@ -51,6 +52,17 @@ def _text_slots(node: Any, top: bool = True) -> list[tuple[Any, Any]]:
     return slots
 
 
+_COMMANDS = frozenset({"command", "repro"})  # shell command lines: masked word by word as curl
+
+
+def _shell_line(text: str) -> bool:
+    try:
+        shlex.split(text)
+    except ValueError:  # not a command line that parses: it is masked as prose only
+        return False
+    return True
+
+
 def _result(test_id: str, status: str, **fields: Any) -> TestResult:
     return TestResult.model_validate(
         {
@@ -78,6 +90,8 @@ def mask_load(run: LoadRun) -> LoadRun:
         _result(f"exemplar-{n}", "failed", exchanges=[e.exchange], curl=e.curl)
         for n, e in enumerate(run.exemplars)
     ]
+    commands = [(c, k) for c, k in slots if k in _COMMANDS and _shell_line(c[k])]
+    results += [_result(f"command-{n}", "failed", curl=c[k]) for n, (c, k) in enumerate(commands)]
     results.append(_result("logs", "failed", logs=run.log_excerpts))
     masked = mask_record(
         RunRecord(
@@ -106,6 +120,9 @@ def mask_load(run: LoadRun) -> LoadRun:
     for exemplar, result in zip(data["exemplars"], exemplars, strict=True):
         exemplar["exchange"] = result.exchanges[0].model_dump(mode="python")
         exemplar["curl"] = result.curl
+    first = len(texts) + len(run.exemplars)
+    for (container, key), result in zip(commands, masked.results[first:-1], strict=True):
+        container[key] = result.curl  # the command line, its option values masked
     data["log_excerpts"] = [e.model_dump(mode="python") for e in masked.results[-1].logs]
     data["target"] = masked.target
     data["tool_version"] = masked.tool_version
