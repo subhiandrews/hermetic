@@ -19,7 +19,7 @@ describe("the coverage panel of a run", () => {
     stub(() =>
       coverage({
         operations: axis({ covered: 5, total: 2 }),
-        responses: axis({ covered: -1, total: 2 }),
+        responses: axis({ covered: -1, total: 2, unknown: 99 }),
         parameters: axis({ covered: 1, total: -2 }),
         body_fields: axis({ covered: 0, total: 2, uncovered_omitted: -2 }),
         undocumented_omitted: -3,
@@ -33,6 +33,7 @@ describe("the coverage panel of a run", () => {
       .map((row) => row.textContent);
     expect(text[0]).toContain("Operations2 of 2100%");
     expect(text[1]).toContain("Responses0 of 20%");
+    expect(text[1]).toContain("2 could not be told");
     expect(text[2]).toContain("Parameters0 of 0none declared");
     expect(panel.textContent).not.toMatch(/-\d/); // not in the counts, nor as "Not covered (-2)" or "-3 more"
   });

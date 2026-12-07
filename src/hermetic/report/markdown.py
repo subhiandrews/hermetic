@@ -189,13 +189,14 @@ def axis_line(label: str, axis: Axis) -> str:
     """One line for an axis of the spec coverage: `Operations: 3 of 4 (75%)`. The html report
     uses the same words."""
     # A stored axis can break its counts (see `axis_problem`); they are clamped as `percent` is,
-    # so a line never reads "-3 of 2" or "5 of 2"; a negative count of what is not shown is
-    # left out.
+    # so a line never reads "-3 of 2" or "5 of 2"; `unknown` is held within `total` too, and
+    # left out when that leaves nothing.
     total = max(axis.total, 0)
     covered = min(max(axis.covered, 0), total)
     share = percent(axis)
     shown = "" if share is None else f" ({share:g}%)"
-    noted = f", {axis.unknown} not shown by the record" if axis.unknown > 0 else ""
+    unknown = min(axis.unknown, total)
+    noted = f", {unknown} not shown by the record" if unknown > 0 else ""
     return f"{label}: {covered} of {total}{shown}{noted}"
 
 
@@ -220,6 +221,12 @@ def uncovered_note(axis: Axis) -> str:
     return ", ".join(axis.uncovered) + more
 
 
+def undocumented_note(coverage: SpecCoverage) -> str:
+    """The undocumented statuses a record lists, and how many more it holds."""
+    more = max(coverage.undocumented_omitted, 0)  # a stored count can be out of range
+    return ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
+
+
 def _spec_coverage(coverage: SpecCoverage) -> list[str]:
     lines = ["", "## Spec coverage", ""]
     lines += [f"- {_escape(axis_line(label, axis))}" for label, axis in coverage_axes(coverage)]
@@ -227,8 +234,7 @@ def _spec_coverage(coverage: SpecCoverage) -> list[str]:
         if axis.uncovered:
             lines += ["", f"Not covered, {label.lower()}: {_escape(uncovered_note(axis))}"]
     if coverage.undocumented:
-        more = max(coverage.undocumented_omitted, 0)  # a stored count can be out of range
-        names = ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
+        names = undocumented_note(coverage)
         lines += ["", f"Answered with a status the spec does not declare: {_escape(names)}"]
     return lines
 

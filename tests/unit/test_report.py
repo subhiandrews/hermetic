@@ -136,7 +136,13 @@ def out_of_range_record() -> RunRecord:
             "parameters": {"covered": 0, "total": -2},
             "parameters_by_location": {"query": {"covered": 10**400, "total": 1}},
             "body_fields": {"covered": 1, "total": 3, "unknown": -3, "uncovered_omitted": -2},
-            "security": {"covered": 0, "total": 2, "uncovered": ["key"], "uncovered_omitted": -1},
+            "security": {
+                "covered": 0,
+                "total": 2,
+                "unknown": 10**400,
+                "uncovered": ["key"],
+                "uncovered_omitted": -1,
+            },
             "undocumented": ["GET /pets -> 418"],
             "undocumented_omitted": -2,
         },
@@ -149,7 +155,7 @@ EXPECTED_OUT_OF_RANGE = [
     "Parameters: 0 of 0",
     "Parameters in query: 1 of 1 (100%)",
     "Request body fields: 1 of 3 (33.3%)",
-    "Security schemes tried without a credential: 0 of 2 (0%)",
+    "Security schemes tried without a credential: 0 of 2 (0%), 2 not shown by the record",
 ]
 
 
@@ -158,7 +164,8 @@ def test_markdown_clamps_a_stored_axis_that_is_out_of_range() -> None:
     for line in EXPECTED_OUT_OF_RANGE:
         assert "- " + line.replace("(", r"\(").replace(")", r"\)") in section
     assert not re.search(r"-\d", section)  # no negative number
-    assert "more" not in section and "not shown" not in section and "0000" not in section
+    assert "more" not in section and "0000" not in section
+    assert section.count("not shown") == 1  # a negative `unknown` is left out
     assert "Not covered, security schemes tried without a credential: key" in section
     assert "does not declare: GET /pets -\\> 418" in section
 
@@ -168,7 +175,8 @@ def test_html_clamps_a_stored_axis_that_is_out_of_range() -> None:
     for line in EXPECTED_OUT_OF_RANGE:
         assert f"<li>{line}</li>" in section
     assert not re.search(r"-\d", section)  # no negative number
-    assert "more" not in section and "not shown" not in section and "0000" not in section
+    assert "more" not in section and "0000" not in section
+    assert section.count("not shown") == 1  # a negative `unknown` is left out
     assert "Not covered, security schemes tried without a credential: key</p>" in section
     assert "does not declare: GET /pets -&gt; 418</p>" in section
 
