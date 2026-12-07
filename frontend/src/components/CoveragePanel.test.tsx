@@ -18,7 +18,7 @@ describe("the coverage panel of a run", () => {
   it("shows a stored axis that is out of range within its bounds, never as -1 of 2 or 5 of 2", async () => {
     stub(() =>
       coverage({
-        operations: axis({ covered: 5, total: 2 }),
+        operations: axis({ covered: 5, total: 2, unknown: 5 }),
         responses: axis({ covered: -1, total: 2, unknown: 99 }),
         parameters: axis({ covered: 1, total: -2 }),
         body_fields: axis({ covered: 0, total: 2, uncovered_omitted: -2 }),
@@ -32,6 +32,7 @@ describe("the coverage panel of a run", () => {
       .filter((item) => item.className === "cov-row")
       .map((row) => row.textContent);
     expect(text[0]).toContain("Operations2 of 2100%");
+    expect(text[0]).not.toContain("could not be told");
     expect(text[1]).toContain("Responses0 of 20%");
     expect(text[1]).toContain("2 could not be told");
     expect(text[2]).toContain("Parameters0 of 0none declared");

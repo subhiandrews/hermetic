@@ -189,13 +189,13 @@ def axis_line(label: str, axis: Axis) -> str:
     """One line for an axis of the spec coverage: `Operations: 3 of 4 (75%)`. The html report
     uses the same words."""
     # A stored axis can break its counts (see `axis_problem`); they are clamped as `percent` is,
-    # so a line never reads "-3 of 2" or "5 of 2"; `unknown` is held within `total` too, and
-    # left out when that leaves nothing.
+    # so a line never reads "-3 of 2" or "5 of 2"; `unknown` is held within what `covered` leaves
+    # of `total`, and left out when that is nothing.
     total = max(axis.total, 0)
     covered = min(max(axis.covered, 0), total)
     share = percent(axis)
     shown = "" if share is None else f" ({share:g}%)"
-    unknown = min(axis.unknown, total)
+    unknown = min(axis.unknown, total - covered)
     noted = f", {unknown} not shown by the record" if unknown > 0 else ""
     return f"{label}: {covered} of {total}{shown}{noted}"
 

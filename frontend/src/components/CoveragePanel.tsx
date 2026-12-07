@@ -51,7 +51,7 @@ function AxisLine({ row }: { row: AxisRow }) {
   const { axis } = row;
   const percent = axisPercent(axis);
   const counts = axisCounts(axis);
-  const unknown = Math.min(axis.unknown ?? 0, counts.total);
+  const unknown = Math.min(axis.unknown ?? 0, counts.total - counts.covered);
   return (
     <li className="cov-row">
       <div className="cov-head">
