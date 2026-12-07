@@ -28,6 +28,8 @@ MAX_SAMPLES = 7200
 MAX_FINDINGS = 50
 MAX_EXEMPLARS = 20
 MAX_LOG_EXCERPTS = 10
+DEFAULT_LOAD_LIMIT = 100  # a page of load runs, unless the caller asks for another size
+MAX_LOAD_LIMIT = 500
 
 
 # Widths of the `load_runs` columns the stores keep these in: a longer value would be refused by
