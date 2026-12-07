@@ -17,7 +17,7 @@ function ProfileSection() {
   const { me } = useSession();
   if (!me) return null;
   return (
-    <section className="card stack-16" aria-labelledby="profile-title">
+    <section className="card card-section stack-16" aria-labelledby="profile-title">
       <h2 id="profile-title">Profile</h2>
       <dl className="facts">
         <div>
@@ -95,7 +95,7 @@ function PasswordSection() {
   }
 
   return (
-    <section className="card" aria-labelledby="password-title">
+    <section className="card card-section" aria-labelledby="password-title">
       <form ref={form} className="stack-16 form-narrow" onSubmit={(event) => void submit(event)} noValidate>
         <div className="stack-6">
           <h2 id="password-title">Change password</h2>
@@ -150,7 +150,7 @@ function TokensSection({ onNotice }: { onNotice: (text: string | null) => void }
   const close = () => setDialog(null);
 
   return (
-    <section className="card stack-16" aria-labelledby="tokens-title">
+    <section className="card card-section stack-16" aria-labelledby="tokens-title">
       <div className="head-row">
         <div className="stack-6">
           <h2 id="tokens-title" ref={heading} tabIndex={-1}>
@@ -199,7 +199,7 @@ function TokensSection({ onNotice }: { onNotice: (text: string | null) => void }
                     <div className="cell-actions">
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn"
                         aria-label={`Revoke the token ${token.name}`}
                         onClick={() => setDialog({ kind: "revoke", token })}
                       >
@@ -270,7 +270,7 @@ function EveryoneTokensSection({ onNotice }: { onNotice: (text: string | null) =
     reload();
   };
   return (
-    <section className="card stack-16" aria-labelledby="everyone-tokens-title">
+    <section className="card card-section stack-16" aria-labelledby="everyone-tokens-title">
       <div className="stack-6">
         <h2 id="everyone-tokens-title" ref={heading} tabIndex={-1}>
           Everyone&apos;s tokens
@@ -311,7 +311,7 @@ function EveryoneTokensSection({ onNotice }: { onNotice: (text: string | null) =
                     <div className="cell-actions">
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn"
                         aria-label={`Revoke the token ${token.name} of ${token.owner_email}`}
                         onClick={() => setRevoking(token)}
                       >
@@ -345,7 +345,7 @@ function LegacySection({ onNotice }: { onNotice: (text: string | null) => void }
   const [asking, setAsking] = useState(false);
   const data = setting.data;
   return (
-    <section className="card stack-16" aria-labelledby="legacy-title">
+    <section className="card card-section stack-16" aria-labelledby="legacy-title">
       <div className="stack-6">
         <h2 id="legacy-title">Shared API token</h2>
         <p className="muted">
@@ -391,7 +391,7 @@ function LegacyNotice() {
   const setting = useQuery({ queryKey: ["account", "legacy-token"], queryFn: ({ signal }) => account.legacyToken(signal) });
   if (!setting.data?.configured || !setting.data.enabled) return null;
   return (
-    <section className="card stack-6" aria-labelledby="legacy-notice-title">
+    <section className="card card-section stack-6" aria-labelledby="legacy-notice-title">
       <h2 id="legacy-notice-title">Shared API token in use</h2>
       <p className="muted">
         This server still accepts the shared <code>HERMETIC_API_TOKEN</code>. Runs recorded with it have no person attached. It is
@@ -409,7 +409,7 @@ function OwnershipSection({ onTransferred }: { onTransferred: (to: string) => vo
   const [dialog, setDialog] = useState<{ kind: "transfer" } | { kind: "refused"; reason: string } | null>(null);
   const admins = (list.data?.members ?? []).filter((person) => person.role === "admin");
   return (
-    <section className="card stack-16" aria-labelledby="ownership-title">
+    <section className="card card-section stack-16" aria-labelledby="ownership-title">
       <div className="stack-6">
         <h2 id="ownership-title">Ownership</h2>
         <p className="muted">
@@ -452,7 +452,7 @@ function LeaveSection() {
   const session = useSession();
   const [asking, setAsking] = useState(false);
   return (
-    <section className="card stack-16" aria-labelledby="leave-title">
+    <section className="card card-section stack-16" aria-labelledby="leave-title">
       <div className="stack-6">
         <h2 id="leave-title">Leave workspace</h2>
         <p className="muted">

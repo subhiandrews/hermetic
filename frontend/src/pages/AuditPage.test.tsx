@@ -27,12 +27,14 @@ function person(user_id: number, email: string, name: string | null, role: Role)
 
 type Page = { events: AuditEvent[]; next_before: number | null };
 
-function stubAudit(role: Role, pages: (url: URL) => Page | Response, exporter?: (url: URL) => Response) {
+function stubAudit(role: Role, pages: (url: URL) => Page | Response, exporter?: (url: URL) => Response, without?: () => number | null) {
   setCsrfCookie("tok");
   const calls = stubApi({
     ...authRoutes(role),
     "/api/members": () => ({
-      members: [person(7, "dana@acme.example", "Dana Reyes", role), person(2, "priya@acme.example", "Priya Nair", "admin"), person(3, "marco@acme.example", null, "developer")],
+      members: [person(7, "dana@acme.example", "Dana Reyes", role), person(2, "priya@acme.example", "Priya Nair", "admin"), person(3, "marco@acme.example", null, "developer")].filter(
+        (member) => member.user_id !== without?.(),
+      ),
       invitations: [],
     }),
     "/api/audit/export": (url) => exporter?.(url) ?? new Response("id,at\n1,2026\n", { status: 200, headers: { "Content-Type": "text/csv" } }),
@@ -55,6 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  focusManager.setFocused(undefined); // a test that toggled it leaves it alone for the next, even when it fails
   setCsrfCookie(null);
   Reflect.deleteProperty(URL, "createObjectURL");
   Reflect.deleteProperty(URL, "revokeObjectURL");
@@ -205,7 +208,6 @@ describe("Audit log: pages", () => {
     await waitFor(() => expect(loads).toBeGreaterThan(1));
     expect(screen.queryByText("Could not load older events. Try again.")).not.toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Audit events" })).toBeInTheDocument();
-    act(() => focusManager.setFocused(undefined));
   });
 });
 
@@ -477,6 +479,35 @@ describe("Audit log: only this person", () => {
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=2&limit=50"));
     expect(screen.getByLabelText("Person")).toHaveValue("2");
     expect(screen.queryByText("Only Priya Nair")).not.toBeInTheDocument();
+  });
+
+  it("keeps a picked member selected, not Anyone, when they are removed while the page is open", async () => {
+    let removed: number | null = null;
+    const calls = stubAudit("admin", log, undefined, () => removed);
+    renderApp("/audit");
+    const user = userEvent.setup();
+    await screen.findByRole("table", { name: "Audit events" });
+    const select = screen.getByLabelText("Person");
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(4));
+    await user.selectOptions(select, "Priya Nair");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=2&limit=50"));
+    removed = 2;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true); // the tab regains focus: the members list is fetched again
+    });
+    // The refresh drops her from the members, so her option is now the disabled one (she is no longer a choice).
+    await waitFor(() => expect(within(select).getByRole("option", { name: "Priya Nair" })).toBeDisabled());
+    // They keep the name they were picked under, shown as that option and a chip, and never read "Anyone".
+    expect(select).toHaveDisplayValue("Priya Nair");
+    expect(within(select).getByRole("option", { name: "Anyone" })).not.toBeDisabled();
+    expect(screen.getByText("Only Priya Nair")).toBeInTheDocument();
+    // Choosing Anyone is a change that filters on Apply.
+    await user.selectOptions(select, "Anyone");
+    expect(select).toHaveDisplayValue("Anyone");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?limit=50"));
   });
 
   it("offers nothing on a row no person caused, and the action is keyboard reachable", async () => {

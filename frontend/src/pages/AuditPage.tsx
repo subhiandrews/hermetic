@@ -125,15 +125,19 @@ export function AuditPage() {
             className="input"
             value={draft.person}
             onChange={(event) => {
-              setOnly(null);
+              // Keep a picked member's name, so they still have one if they are removed while this page is open.
+              const picked = (people.data?.members ?? []).find((person) => String(person.user_id) === event.target.value);
+              setOnly(picked ? { id: picked.user_id, label: personName(picked) } : null);
               set("person")(event);
             }}
           >
             <option value="">Anyone</option>
-            {/* A former member is selected here, so choosing "Anyone" is a change; like any pick, it filters on Apply. */}
-            {chip ? (
-              <option value={String(chip.id)} disabled>
-                {chip.label}
+            {/* Whoever is selected but not a member (a former member from a row, or a picked member removed since)
+                is a disabled option, so the picker never reads "Anyone" while the filter holds an id. Choosing
+                "Anyone" is then a change; like any pick, it filters on Apply. */}
+            {draft.person !== "" && !isMember(draft.person) ? (
+              <option value={draft.person} disabled>
+                {only && String(only.id) === draft.person ? only.label : `Person ${draft.person}`}
               </option>
             ) : null}
             {(people.data?.members ?? []).map((person) => (

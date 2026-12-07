@@ -275,7 +275,7 @@ export function MembersPage() {
                       {person.role === "owner" || you ? null : (
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="btn"
                           aria-label={`Remove ${name}`}
                           onClick={() => setDialog({ kind: "remove", person })}
                         >
@@ -329,7 +329,7 @@ export function MembersPage() {
                       <div className="cell-actions">
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="btn"
                           aria-label={`Resend the invitation to ${invitation.email}`}
                           disabled={resending.has(invitation.id)}
                           onClick={() => void resend(invitation)}
@@ -338,7 +338,7 @@ export function MembersPage() {
                         </button>
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="btn"
                           aria-label={`Revoke the invitation to ${invitation.email}`}
                           onClick={() => setDialog({ kind: "revoke", invitation })}
                         >
