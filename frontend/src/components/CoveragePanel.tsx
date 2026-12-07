@@ -1,6 +1,6 @@
 import { useRunCoverage } from "../api/hooks";
 import type { CoverageAxis, SpecCoverage } from "../api/types";
-import { axisPercent } from "../lib/format";
+import { axisCounts, axisPercent } from "../lib/format";
 import { CodeCoverageSection } from "./CodeCoverageSection";
 import { ErrorNote, Loading } from "./Parts";
 
@@ -27,7 +27,8 @@ function axisRows(spec: SpecCoverage): AxisRow[] {
   return rows;
 }
 
-function Uncovered({ items, omitted, label }: { items: string[]; omitted: number; label: string }) {
+function Uncovered({ items, omitted: stored, label }: { items: string[]; omitted: number; label: string }) {
+  const omitted = Math.max(stored, 0); // a stored count can be out of range
   if (items.length === 0 && omitted === 0) return null;
   return (
     <details className="cov-uncovered">
@@ -49,13 +50,14 @@ function Uncovered({ items, omitted, label }: { items: string[]; omitted: number
 function AxisLine({ row }: { row: AxisRow }) {
   const { axis } = row;
   const percent = axisPercent(axis);
-  const unknown = axis.unknown ?? 0;
+  const counts = axisCounts(axis);
+  const unknown = Math.min(axis.unknown ?? 0, counts.total - counts.covered);
   return (
     <li className="cov-row">
       <div className="cov-head">
         <span className="strong">{row.label}</span>
         <span className="tabular">
-          {axis.covered} of {axis.total}
+          {counts.covered} of {counts.total}
         </span>
         <span className="tabular strong">{percent === null ? "none declared" : `${percent}%`}</span>
         {row.hint ? <span className="small muted">{row.hint}</span> : null}

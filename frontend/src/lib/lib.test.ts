@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { copyText } from "./clipboard";
-import { axisPercent, formatMs, formatStarted, formatWhen, passRate, timeAgo } from "./format";
+import { axisCounts, axisPercent, formatMs, formatStarted, formatWhen, passRate, timeAgo } from "./format";
 import { causeTag, causeWords, groupByCause } from "./causes";
 import { chooseTheme, currentTheme, savedTheme } from "./theme";
 import { result, run } from "../test/helpers";
@@ -113,6 +113,13 @@ describe("axisPercent", () => {
     expect(axisPercent({ covered: 1, total: 3 })).toBe("33.3");
     expect(axisPercent({ covered: 2, total: 2 })).toBe("100");
     expect(axisPercent({ covered: 0, total: 0 })).toBeNull();
+  });
+
+  it("keeps a stored out-of-range axis's counts within bounds", () => {
+    expect(axisCounts({ covered: 5, total: 2 })).toEqual({ covered: 2, total: 2 });
+    expect(axisCounts({ covered: -1, total: 2 })).toEqual({ covered: 0, total: 2 });
+    expect(axisCounts({ covered: 1, total: -2 })).toEqual({ covered: 0, total: 0 });
+    expect(axisCounts({ covered: 3, total: 4 })).toEqual({ covered: 3, total: 4 });
   });
 
   it("keeps a stored out-of-range axis within 0 to 100", () => {

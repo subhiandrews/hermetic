@@ -32,6 +32,7 @@ from hermetic.report.markdown import (
     outages_heading,
     single_request,
     uncovered_note,
+    undocumented_note,
 )
 from hermetic.report.sinks import SinkContext
 
@@ -65,8 +66,7 @@ def _spec_coverage(coverage: SpecCoverage) -> str:
                 f"<p>Not covered, {escape(label.lower())}: {escape(uncovered_note(axis))}</p>"
             )
     if coverage.undocumented:
-        more = coverage.undocumented_omitted
-        names = ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
+        names = undocumented_note(coverage)
         parts.append(f"<p>Answered with a status the spec does not declare: {escape(names)}</p>")
     return "".join(parts)
 

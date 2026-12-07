@@ -95,6 +95,13 @@ export function timeUntil(iso: string, now: Date = new Date()): string {
   return `in ${plural(Math.floor(left / DAY), "day")}`;
 }
 
+/** An axis's counts as a stored run may hold them out of range: never negative, and `covered` never
+ * above `total`, as the share is clamped and as the reports print them. */
+export function axisCounts(axis: { covered: number; total: number }): { covered: number; total: number } {
+  const total = Math.max(axis.total, 0);
+  return { covered: Math.min(Math.max(axis.covered, 0), total), total };
+}
+
 /** The covered share of an axis, one decimal ("62.5"); null when the spec declares none of it. */
 export function axisPercent(axis: { covered: number; total: number }): string | null {
   if (axis.total <= 0) return null;

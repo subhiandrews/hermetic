@@ -188,10 +188,16 @@ def outage_summary(outage: Outage) -> str:
 def axis_line(label: str, axis: Axis) -> str:
     """One line for an axis of the spec coverage: `Operations: 3 of 4 (75%)`. The html report
     uses the same words."""
+    # A stored axis can break its counts (see `axis_problem`); they are clamped as `percent` is,
+    # so a line never reads "-3 of 2" or "5 of 2"; `unknown` is held within what `covered` leaves
+    # of `total`, and left out when that is nothing.
+    total = max(axis.total, 0)
+    covered = min(max(axis.covered, 0), total)
     share = percent(axis)
     shown = "" if share is None else f" ({share:g}%)"
-    unknown = f", {axis.unknown} not shown by the record" if axis.unknown else ""
-    return f"{label}: {axis.covered} of {axis.total}{shown}{unknown}"
+    unknown = min(axis.unknown, total - covered)
+    noted = f", {unknown} not shown by the record" if unknown > 0 else ""
+    return f"{label}: {covered} of {total}{shown}{noted}"
 
 
 def coverage_axes(coverage: SpecCoverage) -> list[tuple[str, Axis]]:
@@ -211,8 +217,14 @@ def coverage_axes(coverage: SpecCoverage) -> list[tuple[str, Axis]]:
 
 def uncovered_note(axis: Axis) -> str:
     """The uncovered items an axis lists, and how many more it holds."""
-    more = f" and {axis.uncovered_omitted} more" if axis.uncovered_omitted else ""
+    more = f" and {axis.uncovered_omitted} more" if axis.uncovered_omitted > 0 else ""
     return ", ".join(axis.uncovered) + more
+
+
+def undocumented_note(coverage: SpecCoverage) -> str:
+    """The undocumented statuses a record lists, and how many more it holds."""
+    more = max(coverage.undocumented_omitted, 0)  # a stored count can be out of range
+    return ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
 
 
 def _spec_coverage(coverage: SpecCoverage) -> list[str]:
@@ -222,8 +234,7 @@ def _spec_coverage(coverage: SpecCoverage) -> list[str]:
         if axis.uncovered:
             lines += ["", f"Not covered, {label.lower()}: {_escape(uncovered_note(axis))}"]
     if coverage.undocumented:
-        more = coverage.undocumented_omitted
-        names = ", ".join(coverage.undocumented) + (f" and {more} more" if more else "")
+        names = undocumented_note(coverage)
         lines += ["", f"Answered with a status the spec does not declare: {_escape(names)}"]
     return lines
 
