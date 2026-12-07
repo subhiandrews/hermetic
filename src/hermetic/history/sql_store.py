@@ -57,7 +57,7 @@ from hermetic.service import is_valid_service
 Summaries = list[RunSummary]  # aliases: `list` is shadowed by the method inside the class
 Services = list[ServiceSummary]
 
-_HINT = "is the database initialised? run `hermetic db upgrade`"
+HINT = "is the database initialised? run `hermetic db upgrade`"
 _RUN_COLUMNS = (
     "schema_version",
     "run_id",
@@ -129,18 +129,18 @@ def _database(action: str) -> Iterator[None]:
     try:
         yield
     except SQLAlchemyError as exc:
-        raise RunStoreError(f"cannot {action} ({type(exc).__name__}): {_HINT}") from None
+        raise RunStoreError(f"cannot {action} ({type(exc).__name__}): {HINT}") from None
 
 
-def _scrub(value: Any) -> Any:
+def scrub(value: Any) -> Any:
     """`value` without NUL characters, which PostgreSQL cannot store in text or JSON. A response
     body that held one is kept, with U+FFFD in its place, rather than the run being lost."""
     if isinstance(value, str):
         return value.replace("\x00", "�")
     if isinstance(value, dict):
-        return {_scrub(key): _scrub(item) for key, item in value.items()}
+        return {scrub(key): scrub(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [_scrub(item) for item in value]
+        return [scrub(item) for item in value]
     return value
 
 
@@ -223,6 +223,26 @@ def _summaries() -> Select[Any]:
     )
 
 
+def find_service(session: Session, name: str) -> int | None:
+    return session.scalar(select(ServiceRow.id).where(ServiceRow.name == name))
+
+
+def ensure_service(session: Session, name: str, org_id: int | None) -> int:
+    """The id of the service, filed now if it is new. Shared by the run and load stores."""
+    found = find_service(session, name)
+    if found is not None:
+        return found
+    try:
+        with session.begin_nested():
+            row = ServiceRow(name=name, org_id=org_id)
+            session.add(row)
+        return row.id
+    except IntegrityError:  # another writer filed the service between our look and our insert
+        found = session.scalar(select(ServiceRow.id).where(ServiceRow.name == name))
+        assert found is not None
+        return found
+
+
 class SqlRunStore:
     def __init__(self, location: str) -> None:
         self._engine = make_engine(location)
@@ -236,7 +256,7 @@ class SqlRunStore:
     def _save(self, record: RunRecord, attribution: Attribution | None) -> None:
         if not is_valid_run_id(record.run_id):
             raise RunStoreError(f"invalid run id: {record.run_id!r}")
-        data = _scrub(record.model_dump(mode="json"))
+        data = scrub(record.model_dump(mode="json"))
         summary = summarize(record)
         with (
             _database(f"write run {record.run_id}"),
@@ -244,7 +264,7 @@ class SqlRunStore:
             session.begin(),
         ):
             org_id = session.scalar(select(OrgRow.id).order_by(OrgRow.id).limit(1))
-            service_id = self._ensure_service(session, record.service, org_id)
+            service_id = ensure_service(session, record.service, org_id)
             replaced = self._delete_run(
                 session,
                 service_id,
@@ -477,23 +497,6 @@ class SqlRunStore:
                 found.append(
                     ServiceSummary(service=name, runs=runs, latest=recent[0], recent=recent)
                 )
-            return found
-
-    def _find_service(self, session: Session, name: str) -> int | None:
-        return session.scalar(select(ServiceRow.id).where(ServiceRow.name == name))
-
-    def _ensure_service(self, session: Session, name: str, org_id: int | None) -> int:
-        found = self._find_service(session, name)
-        if found is not None:
-            return found
-        try:
-            with session.begin_nested():
-                row = ServiceRow(name=name, org_id=org_id)
-                session.add(row)
-            return row.id
-        except IntegrityError:  # another writer filed the service between our look and our insert
-            found = session.scalar(select(ServiceRow.id).where(ServiceRow.name == name))
-            assert found is not None
             return found
 
     def _delete_run(

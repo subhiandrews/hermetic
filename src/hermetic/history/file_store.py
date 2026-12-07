@@ -44,7 +44,7 @@ def _check_run_id(run_id: str) -> None:
         raise RunStoreError(f"invalid run id: {run_id!r}")
 
 
-def _write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str) -> None:
     """Write via a temp file in the same directory so a crash never leaves a torn file."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -71,7 +71,7 @@ class _ServiceDir:
         try:
             self._root.mkdir(parents=True, exist_ok=True)
             summaries = [s for s in self._read_index() if s.run_id != record.run_id]
-            _write_atomic(self._root / f"{record.run_id}.json", record.model_dump_json(indent=2))
+            write_atomic(self._root / f"{record.run_id}.json", record.model_dump_json(indent=2))
             summaries.append(summarize(record))
             self._write_index(summaries)
         except OSError as exc:
@@ -156,7 +156,7 @@ class _ServiceDir:
         return self._summaries_of(self._run_ids())
 
     def _write_index(self, summaries: Summaries) -> None:
-        _write_atomic(self._root / INDEX_NAME, json.dumps(_INDEX.dump_python(summaries), indent=2))
+        write_atomic(self._root / INDEX_NAME, json.dumps(_INDEX.dump_python(summaries), indent=2))
 
 
 class FileRunStore:

@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from hermetic.history import FileRunStore
+from hermetic.history.file_load_store import FileLoadStore
 from hermetic.web import create_app
 
 SPEC_PATH = Path(__file__).resolve().parent.parent / "docs" / "api" / "openapi.json"
@@ -21,7 +22,8 @@ SPEC_PATH = Path(__file__).resolve().parent.parent / "docs" / "api" / "openapi.j
 def render() -> str:
     """The spec as the committed file holds it: sorted keys, two spaces, a final newline."""
     with tempfile.TemporaryDirectory() as directory:
-        spec = create_app(FileRunStore(Path(directory)), ingest_token="x").openapi()
+        root = Path(directory)
+        spec = create_app(FileRunStore(root), ingest_token="x", loads=FileLoadStore(root)).openapi()
     return json.dumps(spec, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 

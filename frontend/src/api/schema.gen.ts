@@ -365,6 +365,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/loads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the newest load runs of every service
+         * @description Load run summaries across all services, newest first, capped at `limit`.
+         */
+        get: operations["listLoads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/members": {
         parameters: {
             query?: never;
@@ -496,6 +516,54 @@ export interface paths {
          *     is not paginated.
          */
         get: operations["listServices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/services/{service}/loads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a service's load runs
+         * @description The service's load run summaries, newest first, capped at `limit`. An unknown
+         *     service gives an empty list.
+         */
+        get: operations["listServiceLoads"];
+        put?: never;
+        /**
+         * Send a load run to the server
+         * @description Store a load run under `service`. Needs `Authorization: Bearer <token>`. The record's
+         *     `service` must equal the address and its `load_id` must be valid. Credentials in it are
+         *     masked before it is stored. Answers with the run's summary.
+         */
+        post: operations["ingestLoad"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/services/{service}/loads/{load_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a whole load run
+         * @description The full record: the series, the findings with their repro steps, the exemplar
+         *     requests and the service's log lines.
+         */
+        get: operations["getLoad"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1324,6 +1392,242 @@ export interface components {
             test_id: string;
         };
         /**
+         * LoadBucket
+         * @description One second of traffic.
+         */
+        LoadBucket: {
+            /**
+             * Completed
+             * @default 0
+             */
+            completed?: number;
+            /** Errors */
+            errors?: {
+                [key: string]: number;
+            };
+            /**
+             * In Flight
+             * @default 0
+             */
+            in_flight?: number;
+            /** P50 Ms */
+            p50_ms?: number | null;
+            /** P95 Ms */
+            p95_ms?: number | null;
+            /** P99 Ms */
+            p99_ms?: number | null;
+            /** Second */
+            second: number;
+            /**
+             * Sent
+             * @default 0
+             */
+            sent?: number;
+            /**
+             * Target Rps
+             * @default 0
+             */
+            target_rps?: number;
+        };
+        /**
+         * LoadExemplar
+         * @description One request kept in full because it shows a failure or the slowest case. Masked.
+         */
+        LoadExemplar: {
+            /** At Second */
+            at_second?: number | null;
+            /** Curl */
+            curl?: string | null;
+            exchange: components["schemas"]["Exchange"];
+            /** Reason */
+            reason: string;
+            /** Trace Id */
+            trace_id?: string | null;
+        };
+        /**
+         * LoadFinding
+         * @description A diagnosis: what happened, the evidence, and how to see it again.
+         */
+        LoadFinding: {
+            /** At Second */
+            at_second?: number | null;
+            /** Confidence */
+            confidence?: string | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail?: string;
+            /** Evidence */
+            evidence?: string[];
+            /** Exemplar */
+            exemplar?: number | null;
+            /** Kind */
+            kind: string;
+            /** Probable Causes */
+            probable_causes?: string[];
+            /** Repro */
+            repro?: string | null;
+            /** Title */
+            title: string;
+        };
+        /**
+         * LoadProfile
+         * @description What was asked for, enough to run it again.
+         */
+        LoadProfile: {
+            /** Command */
+            command?: string | null;
+            /**
+             * Hold Seconds
+             * @default 0
+             */
+            hold_seconds?: number;
+            /**
+             * Max Concurrency
+             * @default 0
+             */
+            max_concurrency?: number;
+            /**
+             * Max Rps
+             * @default 0
+             */
+            max_rps?: number;
+            /** Operations */
+            operations?: string[];
+            /** Shape */
+            shape: string;
+            slo?: components["schemas"]["LoadSLO"];
+            /**
+             * Start Rps
+             * @default 0
+             */
+            start_rps?: number;
+            /**
+             * Step Seconds
+             * @default 0
+             */
+            step_seconds?: number;
+            /**
+             * Writes
+             * @default false
+             */
+            writes?: boolean;
+        };
+        /**
+         * LoadRun
+         * @description One non-functional run.
+         */
+        LoadRun: {
+            /** Budget S */
+            budget_s: number;
+            /**
+             * Elapsed S
+             * @default 0
+             */
+            elapsed_s?: number;
+            /** Exemplars */
+            exemplars?: components["schemas"]["LoadExemplar"][];
+            /** Findings */
+            findings?: components["schemas"]["LoadFinding"][];
+            /**
+             * Findings Omitted
+             * @default 0
+             */
+            findings_omitted?: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Kind */
+            kind: string;
+            /** Load Id */
+            load_id: string;
+            /** Log Excerpts */
+            log_excerpts?: components["schemas"]["LogExcerpt"][];
+            /** Parent Run Id */
+            parent_run_id?: string | null;
+            /**
+             * Partial
+             * @default false
+             */
+            partial?: boolean;
+            profile: components["schemas"]["LoadProfile"];
+            /** Samples */
+            samples?: components["schemas"]["ResourceSample"][];
+            /**
+             * Samples Omitted
+             * @default 0
+             */
+            samples_omitted?: number;
+            /**
+             * Schema Version
+             * @default 1
+             */
+            schema_version?: number;
+            /** Series */
+            series?: components["schemas"]["LoadBucket"][];
+            /**
+             * Series Omitted
+             * @default 0
+             */
+            series_omitted?: number;
+            /** Service */
+            service: string;
+            /** Started At */
+            started_at: string;
+            /**
+             * Stopped Because
+             * @default completed
+             */
+            stopped_because?: string;
+            /** Target */
+            target: string;
+            /**
+             * Tool Version
+             * @default
+             */
+            tool_version?: string;
+        };
+        /**
+         * LoadSLO
+         * @description The limits a step must stay within; None: that limit is not checked.
+         */
+        LoadSLO: {
+            /** Error Rate */
+            error_rate?: number | null;
+            /** P99 Ms */
+            p99_ms?: number | null;
+        };
+        /**
+         * LoadSummary
+         * @description What a list shows of a load run.
+         */
+        LoadSummary: {
+            /** Budget S */
+            budget_s: number;
+            /** Elapsed S */
+            elapsed_s: number;
+            /** Findings */
+            findings: number;
+            /** First Finding */
+            first_finding: string | null;
+            /** Kind */
+            kind: string;
+            /** Load Id */
+            load_id: string;
+            /** Parent Run Id */
+            parent_run_id: string | null;
+            /** Partial */
+            partial: boolean;
+            /** Peak Rps */
+            peak_rps: number;
+            /** Service */
+            service: string;
+            /** Started At */
+            started_at: string;
+            /** Stopped Because */
+            stopped_because: string;
+        };
+        /**
          * LogExcerpt
          * @description What a log source held for the time one failing test ran. Known secrets are masked.
          */
@@ -1459,6 +1763,20 @@ export interface components {
              * @description The token from the link in the email.
              */
             token: string;
+        };
+        /**
+         * ResourceSample
+         * @description One reading from a metrics source, such as a container's memory.
+         */
+        ResourceSample: {
+            /** Name */
+            name: string;
+            /** Second */
+            second: number;
+            /** Source */
+            source?: string | null;
+            /** Value */
+            value: number;
         };
         /**
          * ResultSummary
@@ -3314,6 +3632,57 @@ export interface operations {
             };
         };
     };
+    listLoads: {
+        parameters: {
+            query?: {
+                /** @description The most load runs to return, newest first. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoadSummary"][];
+                };
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     listMembers: {
         parameters: {
             query?: never;
@@ -3874,6 +4243,205 @@ export interface operations {
                 content: {
                     /** @example unexpected Host header */
                     "text/plain": unknown;
+                };
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    listServiceLoads: {
+        parameters: {
+            query?: {
+                /** @description The most load runs to return, newest first. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The service name. */
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoadSummary"][];
+                };
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    ingestLoad: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service name. */
+                service: string;
+            };
+            cookie?: never;
+        };
+        /** @description A load run record (at most 10 MiB). */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoadRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoadSummary"];
+                };
+            };
+            /** @description The bearer token is missing, wrong or revoked; the load run is not stored. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is larger than 10 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description The body is not a valid load run, the run's `service` differs from the address, the `load_id` is not valid, its `schema_version` is newer than the server's, or it holds more distinct credentials than the server can mask, has an id or time that holds a credential, has a command line that cannot be read, or no longer fits its limits once masked. For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The history could not be read, or an unexpected error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    getLoad: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service name. */
+                service: string;
+                /** @description The load run id, unique only within its service. */
+                load_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoadRun"];
+                };
+            };
+            /** @description No such load run for that service. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The `Host` header is not one the server answers to (plain text). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example unexpected Host header */
+                    "text/plain": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description The history could not be read, or an unexpected error. */

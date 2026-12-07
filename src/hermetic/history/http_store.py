@@ -38,15 +38,19 @@ _SUMMARIES = TypeAdapter(Summaries)
 _SERVICES = TypeAdapter(Services)
 
 
-def _segment(value: str) -> str:
+def segment(value: str) -> str:
     return quote(value, safe="")
 
 
-class HttpRunStore:
-    """Talks to `hermetic serve`: `POST /api/services/<service>/runs` to save, `GET` to read.
+class HttpApi:
+    """A client of `hermetic serve`: the address and token checks, and how a request is sent.
 
     How the token is kept safe is described under "Central history" in docs/architecture.md.
+    The run store and the load store share it, so neither can send a credential the other
+    would refuse. `_error` is the exception a failure raises, so each store keeps its own.
     """
+
+    _error: type[RunStoreError] = RunStoreError
 
     def __init__(
         self,
@@ -61,16 +65,16 @@ class HttpRunStore:
             hostname = parts.hostname
             parts.port  # noqa: B018  (reading it validates the port; it raises for a bad one)
         except ValueError as exc:
-            raise RunStoreError(f"not a server address: {redact_url(base_url)}") from exc
+            raise self._error(f"not a server address: {redact_url(base_url)}") from exc
         if parts.scheme not in ("http", "https") or not hostname:
-            raise RunStoreError(f"not a server address: {redact_url(base_url)}")
+            raise self._error(f"not a server address: {redact_url(base_url)}")
         # Checked here because httpx would fail when sending, with a message that quotes the token.
         if token and not is_header_token(token):
-            raise RunStoreError("the API token cannot be sent: use printable ASCII, no spaces")
+            raise self._error("the API token cannot be sent: use printable ASCII, no spaces")
         # Credentials in the address are sent too (as Basic auth), so they count like the token.
         carries_secret = token or parts.username or parts.password
         if carries_secret and parts.scheme == "http" and hostname not in LOOPBACK_NAMES:
-            raise RunStoreError(
+            raise self._error(
                 f"refusing to send credentials to {hostname} over plain http; use https"
             )
         self._where = hostname
@@ -82,18 +86,54 @@ class HttpRunStore:
                 base_url=base_url, timeout=timeout, follow_redirects=False, trust_env=False
             )
         except httpx.InvalidURL as exc:
-            raise RunStoreError(f"not a server address: {redact_url(base_url)}") from exc
+            raise self._error(f"not a server address: {redact_url(base_url)}") from exc
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: str | None = None,
+        limit: int | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        if limit is not None:
+            params = {"limit": limit}
+        try:
+            return self._client.request(method, path, content=body, params=params, headers=headers)
+        except httpx.HTTPError as exc:  # the message can quote the URL, so only the kind is kept
+            raise self._error(f"cannot reach {self._where} ({type(exc).__name__})") from exc
+
+    def _check(self, response: httpx.Response) -> None:
+        status = response.status_code
+        if status in (401, 403):
+            raise self._error(f"{self._where} refused the request (HTTP {status}): check the token")
+        if not 200 <= status < 300:  # redirects are not followed, so a 3xx stored nothing
+            raise self._error(f"{self._where} answered HTTP {status}")
+
+    def _parse[T](self, adapter: TypeAdapter[T], response: httpx.Response) -> T:
+        try:
+            return adapter.validate_json(response.content)
+        except ValidationError as exc:
+            raise self._error(f"{self._where} sent a reply that is not valid") from exc
+
+
+class HttpRunStore(HttpApi):
+    """Talks to `hermetic serve`: `POST /api/services/<service>/runs` to save, `GET` to read."""
 
     def save(self, record: RunRecord) -> None:
         response = self._send(
-            "POST", f"/api/services/{_segment(record.service)}/runs", body=record.model_dump_json()
+            "POST", f"/api/services/{segment(record.service)}/runs", body=record.model_dump_json()
         )
         self._check(response)
 
     def get(self, service: str, run_id: str) -> RunRecord:
         if not (is_valid_service(service) and is_valid_run_id(run_id)):  # nothing can have it
             raise RunNotFoundError(f"no run {run_id!r} for service {service!r}")
-        response = self._send("GET", f"/api/services/{_segment(service)}/runs/{_segment(run_id)}")
+        response = self._send("GET", f"/api/services/{segment(service)}/runs/{segment(run_id)}")
         if response.status_code == 404:
             raise RunNotFoundError(f"no run {run_id!r} for service {service!r}")
         self._check(response)
@@ -148,7 +188,7 @@ class HttpRunStore:
     def list(self, service: str | None = None) -> Summaries:
         if service is not None and not is_valid_service(service):  # nothing can be filed there
             return []
-        path = "/api/runs" if service is None else f"/api/services/{_segment(service)}/runs"
+        path = "/api/runs" if service is None else f"/api/services/{segment(service)}/runs"
         response = self._send("GET", path, limit=LIST_LIMIT)
         self._check(response)
         return self._parse(_SUMMARIES, response)
@@ -161,7 +201,7 @@ class HttpRunStore:
     def _run_path(self, service: str, run_id: str) -> str:
         if not (is_valid_service(service) and is_valid_run_id(run_id)):  # nothing can have it
             raise RunNotFoundError(f"no run {run_id!r} for service {service!r}")
-        return f"/api/services/{_segment(service)}/runs/{_segment(run_id)}"
+        return f"/api/services/{segment(service)}/runs/{segment(run_id)}"
 
     def _read[T: BaseModel](
         self, path: str, model: type[T], params: dict[str, Any] | None = None
@@ -172,39 +212,5 @@ class HttpRunStore:
         self._check(response)
         try:
             return model.model_validate_json(response.content)
-        except ValidationError as exc:
-            raise RunStoreError(f"{self._where} sent a reply that is not valid") from exc
-
-    def _send(
-        self,
-        method: str,
-        path: str,
-        *,
-        body: str | None = None,
-        limit: int | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
-        if body is not None:
-            headers["Content-Type"] = "application/json"
-        if limit is not None:
-            params = {"limit": limit}
-        try:
-            return self._client.request(method, path, content=body, params=params, headers=headers)
-        except httpx.HTTPError as exc:  # the message can quote the URL, so only the kind is kept
-            raise RunStoreError(f"cannot reach {self._where} ({type(exc).__name__})") from exc
-
-    def _check(self, response: httpx.Response) -> None:
-        status = response.status_code
-        if status in (401, 403):
-            raise RunStoreError(
-                f"{self._where} refused the request (HTTP {status}): check the token"
-            )
-        if not 200 <= status < 300:  # redirects are not followed, so a 3xx stored nothing
-            raise RunStoreError(f"{self._where} answered HTTP {status}")
-
-    def _parse[T](self, adapter: TypeAdapter[T], response: httpx.Response) -> T:
-        try:
-            return adapter.validate_json(response.content)
         except ValidationError as exc:
             raise RunStoreError(f"{self._where} sent a reply that is not valid") from exc

@@ -165,6 +165,34 @@ class PayloadRow(Base):
     warnings: Mapped[object] = mapped_column(Json)
 
 
+class LoadRunRow(Base):
+    """A load run (migration 0008): the columns a list reads, and the whole record beside them.
+    A load run is capped in size, so it is one JSON value, not a table per list."""
+
+    __tablename__ = "load_runs"
+    __table_args__ = (
+        UniqueConstraint("service_id", "load_id", name="uq_load_runs_service_load"),
+        Index("ix_load_runs_service_started", "service_id", "started_at"),
+        Index("ix_load_runs_started", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    service_id: Mapped[int] = mapped_column(BigId, ForeignKey("services.id"))
+    org_id: Mapped[int | None] = mapped_column(BigId)
+    load_id: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(32))
+    parent_run_id: Mapped[str | None] = mapped_column(String(128))
+    started_at: Mapped[str] = mapped_column(String(40))  # the text the run recorded
+    elapsed_s: Mapped[float] = mapped_column(Float)
+    budget_s: Mapped[float] = mapped_column(Float)
+    partial: Mapped[bool] = mapped_column(Boolean)
+    stopped_because: Mapped[str] = mapped_column(String(32))
+    findings_count: Mapped[int] = mapped_column(Integer)
+    peak_rps: Mapped[float] = mapped_column(Float)
+    first_finding: Mapped[str | None] = mapped_column(Text)
+    record: Mapped[object] = mapped_column(Json)
+
+
 # --- accounts (migration 0005): see "Accounts" in docs/architecture.md ---
 
 
