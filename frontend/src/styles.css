@@ -273,6 +273,10 @@ code {
   border-radius: 14px;
   box-shadow: var(--shadow);
 }
+/* A card that holds a heading and text of its own (the Account page's sections), as `.notice` does. */
+.card-section {
+  padding: 20px 24px;
+}
 .notice {
   padding: 20px 24px;
   display: flex;
