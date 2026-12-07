@@ -123,13 +123,19 @@ export function AuditPage() {
           <select
             id="audit-person"
             className="input"
-            value={chip ? "" : draft.person}
+            value={draft.person}
             onChange={(event) => {
               setOnly(null);
               set("person")(event);
             }}
           >
             <option value="">Anyone</option>
+            {/* A former member is selected here, so choosing "Anyone" is a change; like any pick, it filters on Apply. */}
+            {chip ? (
+              <option value={String(chip.id)} disabled>
+                {chip.label}
+              </option>
+            ) : null}
             {(people.data?.members ?? []).map((person) => (
               <option key={person.user_id} value={person.user_id}>
                 {personName(person)}
