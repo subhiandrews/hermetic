@@ -77,7 +77,9 @@ class LoadProfile(_Frozen):
         default_factory=list, max_length=MAX_ITEMS
     )  # `GET /pets`, the mix that was sent
     writes: bool = False  # whether the mix could change data
-    command: Text | None = None  # the command line that reproduces it, secrets as variable names
+    # The command line that reproduces it, secrets as variable names. It must be a shell line
+    # (readable by shell word splitting): the server refuses one it cannot read to mask.
+    command: Text | None = None
 
 
 class LoadBucket(_Frozen):
@@ -119,7 +121,8 @@ class LoadFinding(_Frozen):
     probable_causes: list[Title] = Field(
         default_factory=list, max_length=MAX_ITEMS
     )  # ideas, not conclusions
-    repro: Text | None = None  # the command that runs only the failing step
+    # The command that runs only the failing step: a shell line, as `LoadProfile.command`.
+    repro: Text | None = None
     exemplar: int | None = None  # index into `LoadRun.exemplars`, when one shows it
     confidence: Title | None = None  # a note, for a run cut short (see `partial`)
 

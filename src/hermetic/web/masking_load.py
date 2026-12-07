@@ -10,6 +10,8 @@ load run is laid out as a run record, `mask_record` masks that, and the pieces a
 - each command line (`profile.command`, a finding's `repro`) also rides as a result's `curl`, so
   the credentials in its option values (`-u user:secret`) are learned and then masked in the
   line's own text and everywhere else; one that cannot be read as a shell line is refused;
+- the value of an option named like a credential (`--token VALUE`) rides as the credential of a
+  request, so it is learned too, since curl's option table does not know such options;
 - the log excerpts ride on one more result.
 
 The keys of the per-second error classes are free text too and are masked the same way. The
@@ -27,7 +29,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from hermetic.contract.load import LoadRun
-from hermetic.contract.record import RunRecord, TestResult
+from hermetic.contract.record import Exchange, RunRecord, TestResult
+from hermetic.redact import REDACTED, is_sensitive_header
 from hermetic.web.masking import Unmaskable, mask_record
 
 _IDENTITY = frozenset({"schema_version", "service", "load_id", "started_at", "finished_at"})
@@ -66,6 +69,38 @@ def _shell_line(text: str) -> bool:
     return True
 
 
+def _option_secrets(line: str) -> list[str]:
+    """The values of the options of a command line whose names say they hold a credential
+    (`--token VALUE`, `--password=VALUE`), which curl's own option table does not know. A
+    placeholder (`$TOKEN`) or an already masked value is not one."""
+    words = shlex.split(line)
+    found: list[str] = []
+    for index, word in enumerate(words):
+        if not word.startswith("-"):
+            continue
+        name, equals, value = word.lstrip("-").partition("=")
+        if not equals:
+            value = words[index + 1] if index + 1 < len(words) else ""
+        if is_sensitive_header(name) and value and not value.startswith(("$", "-")):
+            found.append(value)
+    return [v for v in found if REDACTED not in v]
+
+
+def _hint(value: str) -> TestResult:
+    """A result whose request carries `value` as a credential, so that masking learns it."""
+    exchange = Exchange(
+        method="GET",
+        url="http://hint.invalid/",
+        request_headers={"Authorization": value},
+        request_body=None,
+        status_code=0,
+        response_headers={},
+        response_body=None,
+        duration_ms=0.0,
+    )
+    return _result("hint", "failed", exchanges=[exchange])
+
+
 def _result(test_id: str, status: str, **fields: Any) -> TestResult:
     return TestResult.model_validate(
         {
@@ -97,6 +132,7 @@ def mask_load(run: LoadRun) -> LoadRun:
     if not all(_shell_line(c[k]) for c, k in commands):  # its credentials could not be learned
         raise Unmaskable("a command line of the load run cannot be read to mask it")
     results += [_result(f"command-{n}", "failed", curl=c[k]) for n, (c, k) in enumerate(commands)]
+    results += [_hint(v) for c, k in commands for v in _option_secrets(c[k])]
     results.append(_result("logs", "failed", logs=run.log_excerpts))
     masked = mask_record(
         RunRecord(

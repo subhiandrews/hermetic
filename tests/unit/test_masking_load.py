@@ -193,3 +193,32 @@ def test_a_command_line_keeps_what_prose_masking_masks_and_the_secret_is_masked_
     assert SECRET not in masked.model_dump_json()
     repro = masked.findings[0].repro or ""
     assert repro.startswith("TOKEN=")  # the line is still a command line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "hermetic load --token {s}",
+        "k6 run --password={s} script.js",
+        "hermetic load --api-key {s} --rate 5",
+    ],
+)
+def test_the_value_of_an_option_named_like_a_credential_is_masked(line: str) -> None:
+    secret = "wq7Lm2ZxK9pRt4Vb"  # only the command line shows it
+    run = _run(
+        findings=[
+            LoadFinding(kind="k", title="t", detail=f"saw {secret}", repro=line.format(s=secret))
+        ]
+    )
+    assert secret not in mask_load(run).model_dump_json()
+
+
+def test_a_placeholder_or_a_masked_value_is_not_taken_for_a_credential() -> None:
+    run = _run(
+        findings=[
+            LoadFinding(kind="k", title="t", repro='hermetic load --token "$TOKEN" --password'),
+            LoadFinding(kind="k", title="t", repro="hermetic load --token [REDACTED] --x -y"),
+        ]
+    )
+    masked = mask_load(run)
+    assert masked.findings[0].repro == 'hermetic load --token "$TOKEN" --password'
