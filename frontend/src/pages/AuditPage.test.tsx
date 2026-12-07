@@ -27,12 +27,14 @@ function person(user_id: number, email: string, name: string | null, role: Role)
 
 type Page = { events: AuditEvent[]; next_before: number | null };
 
-function stubAudit(role: Role, pages: (url: URL) => Page | Response, exporter?: (url: URL) => Response) {
+function stubAudit(role: Role, pages: (url: URL) => Page | Response, exporter?: (url: URL) => Response, without?: () => number | null) {
   setCsrfCookie("tok");
   const calls = stubApi({
     ...authRoutes(role),
     "/api/members": () => ({
-      members: [person(7, "dana@acme.example", "Dana Reyes", role), person(2, "priya@acme.example", "Priya Nair", "admin"), person(3, "marco@acme.example", null, "developer")],
+      members: [person(7, "dana@acme.example", "Dana Reyes", role), person(2, "priya@acme.example", "Priya Nair", "admin"), person(3, "marco@acme.example", null, "developer")].filter(
+        (member) => member.user_id !== without?.(),
+      ),
       invitations: [],
     }),
     "/api/audit/export": (url) => exporter?.(url) ?? new Response("id,at\n1,2026\n", { status: 200, headers: { "Content-Type": "text/csv" } }),
@@ -477,6 +479,36 @@ describe("Audit log: only this person", () => {
     await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=2&limit=50"));
     expect(screen.getByLabelText("Person")).toHaveValue("2");
     expect(screen.queryByText("Only Priya Nair")).not.toBeInTheDocument();
+  });
+
+  it("keeps a picked member selected, not Anyone, when they are removed while the page is open", async () => {
+    let removed: number | null = null;
+    const calls = stubAudit("admin", log, undefined, () => removed);
+    renderApp("/audit");
+    const user = userEvent.setup();
+    await screen.findByRole("table", { name: "Audit events" });
+    const select = screen.getByLabelText("Person");
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(4));
+    await user.selectOptions(select, "Priya Nair");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?person=2&limit=50"));
+    removed = 2;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true); // the tab regains focus: the members list is fetched again
+    });
+    await waitFor(() => expect(within(select).queryByRole("option", { name: "Priya Nair" })).not.toBeInTheDocument());
+    expect(select).toHaveDisplayValue("Person 2");
+    expect(select).not.toHaveDisplayValue("Anyone");
+    expect(within(select).getByRole("option", { name: "Person 2" })).toBeDisabled();
+    expect(within(select).getByRole("option", { name: "Anyone" })).not.toBeDisabled();
+    expect(screen.queryByText("Only Person 2")).not.toBeInTheDocument(); // no chip: it was not picked from a row
+    // Choosing Anyone is a change that filters on Apply.
+    await user.selectOptions(select, "Anyone");
+    expect(select).toHaveDisplayValue("Anyone");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    await waitFor(() => expect(listCalls(calls).at(-1)).toBe("/api/audit?limit=50"));
+    act(() => focusManager.setFocused(undefined));
   });
 
   it("offers nothing on a row no person caused, and the action is keyboard reachable", async () => {
