@@ -1,0 +1,169 @@
+"""Load runs: what one non-functional run (stress, soak, ...) produced.
+
+A load run is its own record, not a part of `RunRecord`: it holds time series and findings, not
+test results. It may name the functional run it came with (`parent_run_id`). Within a version the
+record changes additively with defaults, like `RunRecord`.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from hermetic.contract.record import Exchange, LogExcerpt
+
+# `kind` is a plain string, not a Literal, so a new kind (`soak`, `concurrency`, `recovery`) is
+# an additive change that an older reader still parses. Known values:
+LOAD_KINDS = ("stress", "soak", "concurrency", "recovery")
+# Why a run ended. Also a plain string; known values:
+STOPPED_BECAUSE = (
+    "completed",  # the profile ran to its end
+    "budget",  # the time budget ran out
+    "breakpoint_found",  # the SLO broke and was confirmed: the answer was known
+    "drift_confirmed",  # a soak saw a conclusive slope
+    "outage",  # the service stopped answering
+    "interrupted",  # the user stopped it
+)
+MAX_SERIES = 3600  # one-second buckets kept; a run is timeboxed, so this is an hour at most
+MAX_SAMPLES = 7200  # resource samples kept
+MAX_FINDINGS = 50
+MAX_EXEMPLARS = 20
+MAX_LOG_EXCERPTS = 10
+DEFAULT_LOAD_LIMIT = 100  # a page of one service's load runs, unless the caller asks for another
+MAX_LOAD_LIMIT = 500
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class LoadSLO(_Frozen):
+    """The limits a step must stay within; None: that limit is not checked."""
+
+    p99_ms: float | None = None
+    error_rate: float | None = None  # a fraction, 0.01 is 1%
+
+
+class LoadProfile(_Frozen):
+    """What was asked for, enough to run it again."""
+
+    shape: str  # `ramp`, `step` or `soak`
+    start_rps: float = 0
+    max_rps: float = 0
+    step_seconds: float = 0
+    hold_seconds: float = 0
+    max_concurrency: int = 0
+    slo: LoadSLO = Field(default_factory=LoadSLO)
+    operations: list[str] = Field(default_factory=list)  # `GET /pets`, the mix that was sent
+    writes: bool = False  # whether the mix could change data
+    command: str | None = None  # the command line that reproduces it, secrets as variable names
+
+
+class LoadBucket(_Frozen):
+    """One second of traffic."""
+
+    second: int  # offset from the start of the run
+    sent: int = 0
+    completed: int = 0
+    p50_ms: float | None = None
+    p95_ms: float | None = None
+    p99_ms: float | None = None
+    # Errors by class: an HTTP status as text (`503`) or a no-response class (`timeout`).
+    errors: dict[str, int] = Field(default_factory=dict)
+    in_flight: int = 0
+    target_rps: float = 0  # what the profile asked for in this second
+
+
+class ResourceSample(_Frozen):
+    """One reading from a metrics source, such as a container's memory."""
+
+    second: int
+    name: str  # `memory_bytes`, `cpu_percent`, `connections`
+    value: float
+    source: str | None = None  # as the run named it: KIND:WHERE
+
+
+class LoadFinding(_Frozen):
+    """A diagnosis: what happened, the evidence, and how to see it again."""
+
+    kind: str  # `breakpoint`, `latency_knee`, `error_spike`, `no_recovery`, `drift`, `outage`, ...
+    title: str  # one line
+    detail: str = ""  # a few lines: what moved first, by how much
+    at_second: int | None = None  # where in the run it began
+    evidence: list[str] = Field(default_factory=list)  # short facts the rule used
+    probable_causes: list[str] = Field(default_factory=list)  # ideas, not conclusions
+    repro: str | None = None  # the command that runs only the failing step
+    exemplar: int | None = None  # index into `LoadRun.exemplars`, when one shows it
+    confidence: str | None = None  # a note, for a run cut short (see `partial`)
+
+
+class LoadExemplar(_Frozen):
+    """One request kept in full because it shows a failure or the slowest case. Masked."""
+
+    reason: str  # `first 503`, `slowest`, `first timeout`
+    exchange: Exchange
+    trace_id: str | None = None
+    curl: str | None = None
+    at_second: int | None = None
+
+
+class LoadRun(_Frozen):
+    """One non-functional run."""
+
+    schema_version: int = 1
+    load_id: str
+    service: str
+    kind: str
+    parent_run_id: str | None = None
+    target: str
+    started_at: str  # ISO 8601, UTC
+    finished_at: str | None = None
+    tool_version: str = ""
+    budget_s: float  # the time box the run was given
+    elapsed_s: float = 0  # what it used
+    partial: bool = False  # cut short, so the record is incomplete
+    stopped_because: str = "completed"
+    profile: LoadProfile
+    series: list[LoadBucket] = Field(default_factory=list)
+    samples: list[ResourceSample] = Field(default_factory=list)
+    findings: list[LoadFinding] = Field(default_factory=list)
+    exemplars: list[LoadExemplar] = Field(default_factory=list)
+    log_excerpts: list[LogExcerpt] = Field(default_factory=list)
+    # How much of each capped list was left out, so a reader knows the record is cut.
+    series_omitted: int = 0
+    samples_omitted: int = 0
+    findings_omitted: int = 0
+
+
+class LoadSummary(_Frozen):
+    """What a list shows of a load run."""
+
+    load_id: str
+    service: str
+    kind: str
+    parent_run_id: str | None
+    started_at: str
+    elapsed_s: float
+    budget_s: float
+    partial: bool
+    stopped_because: str
+    findings: int
+    peak_rps: float  # the most requests completed in a second without an error, 0 if none
+    first_finding: str | None  # the title of the first finding, for a list row
+
+
+def summarize_load(run: LoadRun) -> LoadSummary:
+    clean = [b.completed for b in run.series if not b.errors]
+    return LoadSummary(
+        load_id=run.load_id,
+        service=run.service,
+        kind=run.kind,
+        parent_run_id=run.parent_run_id,
+        started_at=run.started_at,
+        elapsed_s=run.elapsed_s,
+        budget_s=run.budget_s,
+        partial=run.partial,
+        stopped_because=run.stopped_because,
+        findings=len(run.findings),
+        peak_rps=float(max(clean, default=0)),
+        first_finding=run.findings[0].title if run.findings else None,
+    )
