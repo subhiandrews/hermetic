@@ -199,7 +199,7 @@ function TokensSection({ onNotice }: { onNotice: (text: string | null) => void }
                     <div className="cell-actions">
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn"
                         aria-label={`Revoke the token ${token.name}`}
                         onClick={() => setDialog({ kind: "revoke", token })}
                       >
@@ -311,7 +311,7 @@ function EveryoneTokensSection({ onNotice }: { onNotice: (text: string | null) =
                     <div className="cell-actions">
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn"
                         aria-label={`Revoke the token ${token.name} of ${token.owner_email}`}
                         onClick={() => setRevoking(token)}
                       >

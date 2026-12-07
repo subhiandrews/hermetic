@@ -1297,9 +1297,6 @@ a.btn {
   justify-content: flex-end;
   flex-wrap: wrap;
 }
-.btn-sm {
-  min-height: 36px;
-}
 .btn-danger {
   background: var(--fail-fg);
   border-color: var(--fail-fg);
