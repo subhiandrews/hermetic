@@ -501,6 +501,7 @@ def test_a_run_with_consistent_axes_is_accepted_unchanged() -> None:
         responses={"covered": 1, "total": 3, "unknown": 1, "uncovered_omitted": 1},
         parameters_by_location={"query": _GOOD_AXIS},
     )
+    spec = {**spec, "undocumented": [f"GET /a -> {n}" for n in range(50)]}  # as many as a CLI lists
     record = make_record("r1", spec_coverage=spec)
     assert post_run(ingesting(store), record, headers=BEARER).status_code == 201
     assert store.get("default", "r1") == record
@@ -540,13 +541,19 @@ def test_a_run_with_an_inconsistent_axis_is_refused_and_not_stored(
     assert store.list() == []
 
 
-def test_a_run_with_a_negative_undocumented_count_is_refused_and_not_stored() -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("undocumented_omitted", -1), ("undocumented", [f"GET /a -> {n}" for n in range(51)])],
+)
+def test_a_run_with_bad_undocumented_statuses_is_refused_and_not_stored(
+    field: str, value: object
+) -> None:
     store = MemoryStore()
-    spec = {**_spec_with(), "undocumented_omitted": -1}
+    spec = {**_spec_with(), field: value}
     response = post_run(ingesting(store), make_record("r1", spec_coverage=spec), headers=BEARER)
     assert response.status_code == 422 and response.json()["code"] == "validation"
     (problem,) = response.json()["detail"]
-    assert problem["loc"] == ["spec_coverage", "undocumented_omitted"]
+    assert problem["loc"] == ["spec_coverage", field]
     assert store.list() == []
 
 

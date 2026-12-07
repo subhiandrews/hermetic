@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-MAX_UNCOVERED = 50  # uncovered items listed per axis; `uncovered_omitted` counts the rest
+MAX_UNCOVERED = 50  # items listed per axis, and undocumented statuses; `*_omitted` counts the rest
 MAX_FILES = 50  # per-file rows of a code coverage; `files_omitted` counts the rest
 MAX_FILE_NAME_CHARS = 200
 MAX_TOOL_CHARS = 100
@@ -93,7 +93,8 @@ def axis_problem(axis: Axis) -> str | None:
 
 
 def spec_coverage_problems(coverage: SpecCoverage) -> list[tuple[list[str], str]]:
-    """Every axis of `coverage` whose counts break `axis_problem`, as `(location, message)`.
+    """Every axis of `coverage` whose counts break `axis_problem`, and what is wrong with the
+    undocumented statuses (a negative count, too many listed), as `(location, message)`.
 
     The location is relative to the run record and names only declared fields: a location key
     is client input, so the `parameters_by_location` entries share one `*`.
@@ -110,6 +111,9 @@ def spec_coverage_problems(coverage: SpecCoverage) -> list[tuple[list[str], str]
     found = [(loc, msg) for loc, msg in problems if msg is not None]
     if coverage.undocumented_omitted < 0:
         found.append((["spec_coverage", "undocumented_omitted"], "a count is negative"))
+    if len(coverage.undocumented) > MAX_UNCOVERED:
+        message = "more undocumented statuses are listed than a record lists"
+        found.append((["spec_coverage", "undocumented"], message))
     return found
 
 
