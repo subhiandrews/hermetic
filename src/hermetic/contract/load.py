@@ -38,6 +38,8 @@ MAX_KIND = 32
 MAX_STOPPED_BECAUSE = 32
 MAX_STARTED_AT = 40
 MAX_PARENT_RUN_ID = 128
+NAME_PATTERN = r"^[a-z][a-z0-9_]*$"  # a kind or a stop reason: a word, so not a place for free text
+RUN_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"  # as `is_valid_run_id` reads an id
 # Free text is bounded so one record has a size, not only a number of items.
 MAX_TITLE = 300
 MAX_TEXT = 2000
@@ -136,8 +138,10 @@ class LoadRun(_Frozen):
     schema_version: int = 1
     load_id: str
     service: str = Field(pattern=SERVICE_PATTERN)
-    kind: str = Field(max_length=MAX_KIND)
-    parent_run_id: str | None = Field(default=None, max_length=MAX_PARENT_RUN_ID)
+    kind: str = Field(max_length=MAX_KIND, pattern=NAME_PATTERN)
+    parent_run_id: str | None = Field(
+        default=None, max_length=MAX_PARENT_RUN_ID, pattern=RUN_ID_PATTERN
+    )
     target: Text
     started_at: str = Field(max_length=MAX_STARTED_AT)  # ISO 8601, UTC
     finished_at: str | None = Field(default=None, max_length=MAX_STARTED_AT)
@@ -145,7 +149,9 @@ class LoadRun(_Frozen):
     budget_s: float  # the time box the run was given
     elapsed_s: float = 0  # what it used
     partial: bool = False  # cut short, so the record is incomplete
-    stopped_because: str = Field(default="completed", max_length=MAX_STOPPED_BECAUSE)
+    stopped_because: str = Field(
+        default="completed", max_length=MAX_STOPPED_BECAUSE, pattern=NAME_PATTERN
+    )
     profile: LoadProfile
     series: list[LoadBucket] = Field(default_factory=list, max_length=MAX_SERIES)
     samples: list[ResourceSample] = Field(default_factory=list, max_length=MAX_SAMPLES)

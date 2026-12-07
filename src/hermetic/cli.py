@@ -53,6 +53,7 @@ from hermetic.history import (
     RunRecord,
     RunStoreError,
     SuiteChange,
+    open_load_store,
     open_store,
 )
 from hermetic.history.extras import DashboardExtraError, needs_dashboard_extra
@@ -1249,6 +1250,7 @@ def serve(
             )
     try:
         store = open_store(history_dir)
+        loads = open_load_store(history_dir)
     except RunStoreError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -1271,7 +1273,11 @@ def serve(
         raise typer.Exit(code=2) from None
     for note in plan.notes:
         typer.echo(note, err=True)
-    uvicorn.run(create_app(store, hosts, token, plan.accounts), host=host, port=port)
+    uvicorn.run(
+        create_app(store, hosts, token, plan.accounts, loads),
+        host=host,
+        port=port,
+    )
 
 
 MIN_TOKEN_LENGTH = 32

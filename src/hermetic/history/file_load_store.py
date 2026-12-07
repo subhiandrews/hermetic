@@ -1,13 +1,20 @@
-"""Flat-file LoadStore: `<root>/<service>/loads/<load_id>.json`, beside the service's runs."""
+"""Flat-file LoadStore: `<root>/<service>/loads/<load_id>.json`, beside the service's runs.
+
+Each service's `loads` folder also holds an `index.json` of summaries, as a service's runs do, so
+a listing orders by `started_at` and reads no full record. The index is reconciled with the run
+files on every listing: a missing, corrupt or stale one is repaired from them.
+"""
 
 from __future__ import annotations
 
+import contextlib
+import json
 from pathlib import Path
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from hermetic.contract.load import LoadRun, LoadSummary, summarize_load
-from hermetic.history.file_store import write_atomic
+from hermetic.history.file_store import INDEX_NAME, write_atomic
 from hermetic.history.load_store import LoadNotFoundError, LoadStoreError
 from hermetic.history.store import is_valid_run_id
 from hermetic.service import is_valid_service
@@ -15,6 +22,7 @@ from hermetic.service import is_valid_service
 LOADS_DIR = "loads"
 Names = list[str]  # aliases: `list` is shadowed by methods inside the class
 Summaries = list[LoadSummary]
+_INDEX = TypeAdapter(Summaries)
 
 
 class FileLoadStore:
@@ -32,6 +40,15 @@ class FileLoadStore:
             write_atomic(directory / f"{run.load_id}.json", run.model_dump_json(indent=2))
         except OSError as exc:
             raise LoadStoreError(f"cannot write load run {run.load_id}: {exc}") from exc
+        # The file is the record; the index only speeds a listing up. Where it cannot be read or
+        # written it is deleted, so the next listing rebuilds it and nothing stale stays listed.
+        try:
+            current = _INDEX.validate_json((directory / INDEX_NAME).read_text(encoding="utf-8"))
+            kept = [s for s in current if s.load_id != run.load_id]
+            self._write_index(directory, [*kept, summarize_load(run)])
+        except (OSError, UnicodeDecodeError, ValidationError):
+            with contextlib.suppress(OSError):
+                (directory / INDEX_NAME).unlink(missing_ok=True)
 
     def get_load(self, service: str, load_id: str) -> LoadRun:
         # No load run can have an invalid id or service, so it is simply not found.
@@ -50,33 +67,40 @@ class FileLoadStore:
             raise LoadStoreError(f"load run {load_id} is corrupt: {exc}") from exc
 
     def list_loads(self, service: str | None = None, *, limit: int) -> Summaries:
-        """Newest first. Only the `limit` most recently written files are parsed (a file that
-        cannot be read does not count), so the cost follows the page, not the history. A run
-        saved again as it goes on is written last, which is what "recent" means here."""
         services = self._service_names() if service is None else [service]
-        files = [
-            (self._mtime(path), name, path.stem)
-            for name in services
-            if is_valid_service(name)
-            for path in (self._root / name / LOADS_DIR).glob("*.json")
-        ]
         found: Summaries = []
-        for _, name, load_id in sorted(files, reverse=True):
-            if len(found) >= limit:
-                break
+        for name in services:
+            if is_valid_service(name):
+                found.extend(self._index(name))
+        found.sort(key=lambda s: (s.started_at, s.load_id), reverse=True)
+        return found[:limit]
+
+    def _index(self, service: str) -> Summaries:
+        """The service's summaries, reconciled with its run files: an entry whose file is gone
+        is dropped, a file without an entry is read and added, and the result is written back."""
+        directory = self._root / service / LOADS_DIR
+        try:
+            listed = _INDEX.validate_json((directory / INDEX_NAME).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValidationError):
+            listed = []
+        files = {p.stem for p in directory.glob("*.json") if p.name != INDEX_NAME}
+        kept = [s for s in listed if s.load_id in files]
+        known = {s.load_id for s in kept}
+        added: Summaries = []
+        for load_id in sorted(files - known):
             try:
-                found.append(summarize_load(self.get_load(name, load_id)))
+                added.append(summarize_load(self.get_load(service, load_id)))
             except (LoadStoreError, LoadNotFoundError):  # corrupt, stray or vanished: skipped
                 continue
-        found.sort(key=lambda s: (s.started_at, s.load_id), reverse=True)
-        return found
+        summaries = [*kept, *added]
+        if added or len(kept) != len(listed):
+            with contextlib.suppress(OSError):
+                self._write_index(directory, summaries)
+        return summaries
 
     @staticmethod
-    def _mtime(path: Path) -> int:
-        try:
-            return path.stat().st_mtime_ns
-        except OSError:  # vanished since the directory was listed
-            return 0
+    def _write_index(directory: Path, summaries: Summaries) -> None:
+        write_atomic(directory / INDEX_NAME, json.dumps(_INDEX.dump_python(summaries), indent=2))
 
     def _service_names(self) -> Names:
         try:

@@ -8,12 +8,17 @@ store raises its own error type with them.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 import pytest
 
 from hermetic.contract.load import MAX_LOAD_LIMIT, LoadProfile, LoadRun, summarize_load
+from hermetic.history import API_TOKEN_ENV, RunStoreError, open_load_store
+from hermetic.history.file_load_store import FileLoadStore
 from hermetic.history.http_load_store import HttpLoadStore
 from hermetic.history.load_store import LoadNotFoundError, LoadStore, LoadStoreError
+from hermetic.history.sql_load_store import SqlLoadStore
 
 TOKEN = "tok-3f9a"
 
@@ -158,3 +163,20 @@ def test_the_address_and_token_rules_raise_the_load_stores_error() -> None:
         HttpLoadStore("http://hist.example", token=TOKEN)
     with pytest.raises(LoadStoreError, match="cannot be sent"):
         HttpLoadStore("https://hist.test", token="has space")
+
+
+def test_open_load_store_picks_the_store_from_the_location(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV, TOKEN)
+    assert isinstance(open_load_store(tmp_path / "runs"), FileLoadStore)
+    assert isinstance(open_load_store(f"sqlite:///{tmp_path / 'h.db'}"), SqlLoadStore)
+    assert isinstance(open_load_store("http://127.0.0.1:8000"), HttpLoadStore)
+    with pytest.raises(LoadStoreError, match="over plain http"):
+        open_load_store(
+            "http://hist.example"
+        )  # the token from the environment is not sent in clear
+    monkeypatch.setenv(API_TOKEN_ENV, "")
+    assert isinstance(open_load_store("http://hist.example"), HttpLoadStore)  # empty means none
+    with pytest.raises(RunStoreError, match="invalid database URL"):
+        open_load_store("gopher://hist.example/x")  # another database: refused without quoting

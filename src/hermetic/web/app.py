@@ -51,6 +51,7 @@ from hermetic.history import (
     summarize,
 )
 from hermetic.history.accounts import AccountError
+from hermetic.history.load_store import LoadStore
 from hermetic.history.store import AttributingRunStore, Attribution
 from hermetic.net import LOOPBACK_NAMES
 from hermetic.web.auth.audit_routes import add_audit_routes
@@ -97,6 +98,10 @@ _TAGS = [
     {"name": "services", "description": "Services and their newest runs."},
     {"name": "runs", "description": "Runs of a service, and sending a run to the server."},
     {"name": "results", "description": "The results of one run and of one test."},
+    {
+        "name": "loads",
+        "description": "Load runs: stress, soak and other non-functional runs of a service.",
+    },
     {"name": "failures", "description": "Reproduction commands for a run's failed tests."},
     {"name": "coverage", "description": "What a run covered, read without the whole run."},
     {
@@ -297,6 +302,7 @@ def create_app(
     allowed_hosts: Sequence[str] = LOOPBACK_HOSTS,
     ingest_token: str | None = None,
     accounts: Accounts | None = None,
+    loads: LoadStore | None = None,
 ) -> FastAPI:
     """The app over `store`. `allowed_hosts` are the host names it answers to; "*" allows any.
 
@@ -304,6 +310,9 @@ def create_app(
     ingest is off. With `accounts` (see "Accounts" in docs/architecture.md) a personal API token
     is accepted too, and `ingest_token` only while the Owner leaves it on; without accounts the
     server behaves as it did before they existed and the account routes answer 404.
+
+    With `loads` the app also serves and accepts load runs (non-functional runs); without it
+    those routes do not exist.
     """
     if accounts is not None:
         if not hasattr(store, "save_attributed"):
@@ -694,5 +703,10 @@ def create_app(
         restart the server; there is nothing here to cache."""
         response.headers["Cache-Control"] = "no-store"
         return {"status": "ok"}
+
+    if loads is not None:
+        from hermetic.web.load_routes import add_load_routes  # it imports ErrorBody from here
+
+        add_load_routes(app, loads, authorize, _bearer)
 
     return app

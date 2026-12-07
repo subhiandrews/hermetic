@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -169,13 +168,21 @@ def test_a_list_skips_a_stray_and_a_vanished_file(tmp_path: Path) -> None:
     assert [s.load_id for s in store.list_loads(limit=10)] == ["a"]
 
 
-def test_a_list_parses_only_the_newest_files_it_needs(
+def test_a_list_orders_by_start_time_whatever_the_order_of_writing(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path)
+    for n, minute in enumerate(("10", "12", "11")):  # written out of order
+        store.save_load(_run(f"r{n}", started_at=f"2026-12-06T10:{minute}:00+00:00"))
+    assert [s.load_id for s in store.list_loads(limit=10)] == ["r1", "r2", "r0"]
+    assert [s.load_id for s in store.list_loads(limit=1)] == ["r1"]
+
+
+def test_a_list_reads_the_index_and_no_run_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = FileLoadStore(tmp_path)
-    for n in range(5):
-        store.save_load(_run(f"r{n}", started_at=f"2026-12-06T10:00:0{n}+00:00"))
-        os.utime(tmp_path / "pets" / "loads" / f"r{n}.json", (1000 + n, 1000 + n))
+    for n in range(3):
+        store.save_load(_run(f"r{n}", started_at=f"2026-12-06T10:0{n}:00+00:00"))
+    store.list_loads(limit=10)  # builds the index
     read: list[str] = []
     original = FileLoadStore.get_load
 
@@ -184,8 +191,74 @@ def test_a_list_parses_only_the_newest_files_it_needs(
         return original(self, service, load_id)
 
     monkeypatch.setattr(FileLoadStore, "get_load", spy)
-    assert [s.load_id for s in store.list_loads(limit=2)] == ["r4", "r3"]
-    assert read == ["r4", "r3"]
+    assert [s.load_id for s in store.list_loads(limit=10)] == ["r2", "r1", "r0"]
+    assert read == []
+
+
+def test_the_index_is_repaired_from_the_run_files(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path)
+    for n in range(3):
+        store.save_load(_run(f"r{n}", started_at=f"2026-12-06T10:0{n}:00+00:00"))
+    assert not (tmp_path / "pets" / "loads" / "index.json").exists()  # built by the first listing
+    store.list_loads(limit=10)
+    index = tmp_path / "pets" / "loads" / "index.json"
+    assert index.is_file()
+    (tmp_path / "pets" / "loads" / "r1.json").unlink()  # a run removed by hand
+    assert [s.load_id for s in store.list_loads(limit=10)] == ["r2", "r0"]
+    index.write_text("not json")  # corrupt
+    assert [s.load_id for s in store.list_loads(limit=10)] == ["r2", "r0"]
+    index.unlink()  # missing
+    assert [s.load_id for s in store.list_loads(limit=10)] == ["r2", "r0"]
+    (tmp_path / "pets" / "loads" / "r9.json").write_text(  # a run the index does not know
+        _run("r9", started_at="2026-12-06T11:00:00+00:00").model_dump_json()
+    )
+    assert store.list_loads(limit=1)[0].load_id == "r9"
+
+
+def test_a_saved_run_replaces_its_entry_in_the_index(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path)
+    store.save_load(_run("r0"))
+    store.list_loads(limit=10)
+    store.save_load(_run("r0", partial=True))
+    (summary,) = store.list_loads(limit=10)
+    assert summary.partial is True
+
+
+def test_a_list_still_works_when_the_index_cannot_be_written(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path)
+    store.save_load(_run("r0"))
+    directory = tmp_path / "pets" / "loads"
+    (directory / "index.json").mkdir()  # a folder where the index file should be
+    assert [s.load_id for s in store.list_loads(limit=10)] == ["r0"]
+    store.save_load(_run("r1"))  # saving does not fail over the index either
+    assert (directory / "r1.json").is_file()
+
+
+def test_a_re_save_whose_index_update_fails_leaves_no_old_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FileLoadStore(tmp_path)
+    store.save_load(_run("r0"))
+    store.list_loads(limit=10)  # the index now holds r0, not partial
+
+    def fail(directory: Path, summaries: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(FileLoadStore, "_write_index", staticmethod(fail))
+    store.save_load(_run("r0", partial=True))
+    monkeypatch.undo()
+    (summary,) = store.list_loads(limit=10)
+    assert summary.partial is True  # the index was dropped and rebuilt from the file
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("kind", "Stress"), ("kind", "a b"), ("stopped_because", "x-y"), ("parent_run_id", "a/b")],
+)
+def test_the_model_refuses_a_name_that_is_not_one(field: str, value: str) -> None:
+    body = _run().model_dump() | {field: value}
+    with pytest.raises(ValidationError):
+        LoadRun.model_validate(body)
 
 
 @pytest.mark.parametrize(

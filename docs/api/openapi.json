@@ -1264,6 +1264,564 @@
         "title": "LineMark",
         "type": "object"
       },
+      "LoadBucket": {
+        "description": "One second of traffic.",
+        "properties": {
+          "completed": {
+            "default": 0,
+            "title": "Completed",
+            "type": "integer"
+          },
+          "errors": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "maxProperties": 50,
+            "propertyNames": {
+              "maxLength": 300
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "in_flight": {
+            "default": 0,
+            "title": "In Flight",
+            "type": "integer"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p99_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P99 Ms"
+          },
+          "second": {
+            "title": "Second",
+            "type": "integer"
+          },
+          "sent": {
+            "default": 0,
+            "title": "Sent",
+            "type": "integer"
+          },
+          "target_rps": {
+            "default": 0,
+            "title": "Target Rps",
+            "type": "number"
+          }
+        },
+        "required": [
+          "second"
+        ],
+        "title": "LoadBucket",
+        "type": "object"
+      },
+      "LoadExemplar": {
+        "description": "One request kept in full because it shows a failure or the slowest case. Masked.",
+        "properties": {
+          "at_second": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Second"
+          },
+          "curl": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curl"
+          },
+          "exchange": {
+            "$ref": "#/components/schemas/Exchange"
+          },
+          "reason": {
+            "maxLength": 300,
+            "title": "Reason",
+            "type": "string"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          }
+        },
+        "required": [
+          "reason",
+          "exchange"
+        ],
+        "title": "LoadExemplar",
+        "type": "object"
+      },
+      "LoadFinding": {
+        "description": "A diagnosis: what happened, the evidence, and how to see it again.",
+        "properties": {
+          "at_second": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Second"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "detail": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Detail",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "maxLength": 300,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Evidence",
+            "type": "array"
+          },
+          "exemplar": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exemplar"
+          },
+          "kind": {
+            "maxLength": 300,
+            "title": "Kind",
+            "type": "string"
+          },
+          "probable_causes": {
+            "items": {
+              "maxLength": 300,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Probable Causes",
+            "type": "array"
+          },
+          "repro": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repro"
+          },
+          "title": {
+            "maxLength": 300,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "title": "LoadFinding",
+        "type": "object"
+      },
+      "LoadProfile": {
+        "description": "What was asked for, enough to run it again.",
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "hold_seconds": {
+            "default": 0,
+            "title": "Hold Seconds",
+            "type": "number"
+          },
+          "max_concurrency": {
+            "default": 0,
+            "title": "Max Concurrency",
+            "type": "integer"
+          },
+          "max_rps": {
+            "default": 0,
+            "title": "Max Rps",
+            "type": "number"
+          },
+          "operations": {
+            "items": {
+              "maxLength": 300,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Operations",
+            "type": "array"
+          },
+          "shape": {
+            "title": "Shape",
+            "type": "string"
+          },
+          "slo": {
+            "$ref": "#/components/schemas/LoadSLO"
+          },
+          "start_rps": {
+            "default": 0,
+            "title": "Start Rps",
+            "type": "number"
+          },
+          "step_seconds": {
+            "default": 0,
+            "title": "Step Seconds",
+            "type": "number"
+          },
+          "writes": {
+            "default": false,
+            "title": "Writes",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "shape"
+        ],
+        "title": "LoadProfile",
+        "type": "object"
+      },
+      "LoadRun": {
+        "description": "One non-functional run.",
+        "properties": {
+          "budget_s": {
+            "title": "Budget S",
+            "type": "number"
+          },
+          "elapsed_s": {
+            "default": 0,
+            "title": "Elapsed S",
+            "type": "number"
+          },
+          "exemplars": {
+            "items": {
+              "$ref": "#/components/schemas/LoadExemplar"
+            },
+            "maxItems": 20,
+            "title": "Exemplars",
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/LoadFinding"
+            },
+            "maxItems": 50,
+            "title": "Findings",
+            "type": "array"
+          },
+          "findings_omitted": {
+            "default": 0,
+            "title": "Findings Omitted",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "kind": {
+            "maxLength": 32,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Kind",
+            "type": "string"
+          },
+          "load_id": {
+            "title": "Load Id",
+            "type": "string"
+          },
+          "log_excerpts": {
+            "items": {
+              "$ref": "#/components/schemas/LogExcerpt"
+            },
+            "maxItems": 10,
+            "title": "Log Excerpts",
+            "type": "array"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "partial": {
+            "default": false,
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LoadProfile"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceSample"
+            },
+            "maxItems": 7200,
+            "title": "Samples",
+            "type": "array"
+          },
+          "samples_omitted": {
+            "default": 0,
+            "title": "Samples Omitted",
+            "type": "integer"
+          },
+          "schema_version": {
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/LoadBucket"
+            },
+            "maxItems": 3600,
+            "title": "Series",
+            "type": "array"
+          },
+          "series_omitted": {
+            "default": 0,
+            "title": "Series Omitted",
+            "type": "integer"
+          },
+          "service": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Service",
+            "type": "string"
+          },
+          "started_at": {
+            "maxLength": 40,
+            "title": "Started At",
+            "type": "string"
+          },
+          "stopped_because": {
+            "default": "completed",
+            "maxLength": 32,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Stopped Because",
+            "type": "string"
+          },
+          "target": {
+            "maxLength": 2000,
+            "title": "Target",
+            "type": "string"
+          },
+          "tool_version": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Tool Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "load_id",
+          "service",
+          "kind",
+          "target",
+          "started_at",
+          "budget_s",
+          "profile"
+        ],
+        "title": "LoadRun",
+        "type": "object"
+      },
+      "LoadSLO": {
+        "description": "The limits a step must stay within; None: that limit is not checked.",
+        "properties": {
+          "error_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Rate"
+          },
+          "p99_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P99 Ms"
+          }
+        },
+        "title": "LoadSLO",
+        "type": "object"
+      },
+      "LoadSummary": {
+        "description": "What a list shows of a load run.",
+        "properties": {
+          "budget_s": {
+            "title": "Budget S",
+            "type": "number"
+          },
+          "elapsed_s": {
+            "title": "Elapsed S",
+            "type": "number"
+          },
+          "findings": {
+            "title": "Findings",
+            "type": "integer"
+          },
+          "first_finding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Finding"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "load_id": {
+            "title": "Load Id",
+            "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "peak_rps": {
+            "title": "Peak Rps",
+            "type": "number"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "stopped_because": {
+            "title": "Stopped Because",
+            "type": "string"
+          }
+        },
+        "required": [
+          "load_id",
+          "service",
+          "kind",
+          "parent_run_id",
+          "started_at",
+          "elapsed_s",
+          "budget_s",
+          "partial",
+          "stopped_because",
+          "findings",
+          "peak_rps",
+          "first_finding"
+        ],
+        "title": "LoadSummary",
+        "type": "object"
+      },
       "LogExcerpt": {
         "description": "What a log source held for the time one failing test ran. Known secrets are masked.",
         "properties": {
@@ -1600,6 +2158,43 @@
           "password"
         ],
         "title": "ResetConfirmRequest",
+        "type": "object"
+      },
+      "ResourceSample": {
+        "description": "One reading from a metrics source, such as a container's memory.",
+        "properties": {
+          "name": {
+            "maxLength": 300,
+            "title": "Name",
+            "type": "string"
+          },
+          "second": {
+            "title": "Second",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "second",
+          "name",
+          "value"
+        ],
+        "title": "ResourceSample",
         "type": "object"
       },
       "ResultSummary": {
@@ -4599,6 +5194,82 @@
         "x-access": "admin"
       }
     },
+    "/api/loads": {
+      "get": {
+        "description": "Load run summaries across all services, newest first, capped at `limit`.",
+        "operationId": "listLoads",
+        "parameters": [
+          {
+            "description": "The most load runs to return, newest first.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "The most load runs to return, newest first.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LoadSummary"
+                  },
+                  "title": "Response Listloads",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the newest load runs of every service",
+        "tags": [
+          "loads"
+        ],
+        "x-access": "viewer"
+      }
+    },
     "/api/members": {
       "get": {
         "description": "Everyone in the workspace with role, status (always `active`) and last activity,\nand the invitations not yet accepted or revoked (`expired` after 7 days).",
@@ -5309,6 +5980,291 @@
         "summary": "List services with their newest runs",
         "tags": [
           "services"
+        ],
+        "x-access": "viewer"
+      }
+    },
+    "/api/services/{service}/loads": {
+      "get": {
+        "description": "The service's load run summaries, newest first, capped at `limit`. An unknown\nservice gives an empty list.",
+        "operationId": "listServiceLoads",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The most load runs to return, newest first.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "The most load runs to return, newest first.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LoadSummary"
+                  },
+                  "title": "Response Listserviceloads",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List a service's load runs",
+        "tags": [
+          "loads"
+        ],
+        "x-access": "viewer"
+      },
+      "post": {
+        "description": "Store a load run under `service`. Needs `Authorization: Bearer <token>`. The record's\n`service` must equal the address and its `load_id` must be valid. Credentials in it are\nmasked before it is stored. Answers with the run's summary.",
+        "operationId": "ingestLoad",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoadRun"
+              }
+            }
+          },
+          "description": "A load run record (at most 10 MiB).",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoadSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The bearer token is missing, wrong or revoked; the load run is not stored."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is larger than 10 MiB."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is not a valid load run, the run's `service` differs from the address, the `load_id` is not valid, its `schema_version` is newer than the server's, or it holds more distinct credentials than the server can mask. For a bad record `detail` lists `{loc, msg}` problems (never the input); otherwise it is a message."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send a load run to the server",
+        "tags": [
+          "loads"
+        ],
+        "x-access": "api-token"
+      }
+    },
+    "/api/services/{service}/loads/{load_id}": {
+      "get": {
+        "description": "The full record: the series, the findings with their repro steps, the exemplar\nrequests and the service's log lines.",
+        "operationId": "getLoad",
+        "parameters": [
+          {
+            "description": "The service name.",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "description": "The service name.",
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The load run id, unique only within its service.",
+            "in": "path",
+            "name": "load_id",
+            "required": true,
+            "schema": {
+              "description": "The load run id, unique only within its service.",
+              "title": "Load Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoadRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such load run for that service."
+          },
+          "421": {
+            "content": {
+              "text/plain": {
+                "example": "unexpected Host header"
+              }
+            },
+            "description": "The `Host` header is not one the server answers to (plain text)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The history could not be read, or an unexpected error."
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get a whole load run",
+        "tags": [
+          "loads"
         ],
         "x-access": "viewer"
       }
@@ -6699,6 +7655,10 @@
     {
       "description": "The results of one run and of one test.",
       "name": "results"
+    },
+    {
+      "description": "Load runs: stress, soak and other non-functional runs of a service.",
+      "name": "loads"
     },
     {
       "description": "Reproduction commands for a run's failed tests.",
