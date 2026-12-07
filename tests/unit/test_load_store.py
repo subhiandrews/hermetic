@@ -27,17 +27,18 @@ def _run(
     started_at: str = "2026-12-06T10:00:00+00:00",
     series: list[LoadBucket] | None = None,
     findings: list[LoadFinding] | None = None,
+    **overrides: object,
 ) -> LoadRun:
+    fields: dict[str, object] = {"kind": "stress", "target": "http://localhost:8080", **overrides}
     return LoadRun(
         load_id=load_id,
         service=service,
-        kind="stress",
-        target="http://localhost:8080",
         started_at=started_at,
         budget_s=300,
         profile=LoadProfile(shape="ramp"),
         series=series or [],
         findings=findings or [],
+        **fields,  # type: ignore[arg-type]
     )
 
 
@@ -185,3 +186,32 @@ def test_a_list_parses_only_the_newest_files_it_needs(
     monkeypatch.setattr(FileLoadStore, "get_load", spy)
     assert [s.load_id for s in store.list_loads(limit=2)] == ["r4", "r3"]
     assert read == ["r4", "r3"]
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["kind", "started_at", "stopped_because", "parent_run_id", "target"],
+)
+def test_the_model_refuses_a_text_field_wider_than_its_column(field: str) -> None:
+    # The database columns are as wide as these limits, so what the file store accepts the SQL
+    # store accepts too, and a longer value is refused here, where the message is clear.
+    kwargs: dict[str, object] = {field: "x" * 3000}
+    with pytest.raises(ValidationError):
+        _run(**kwargs)  # type: ignore[arg-type]
+
+
+def test_the_model_refuses_free_text_and_small_lists_past_their_limits() -> None:
+    with pytest.raises(ValidationError):
+        LoadFinding(kind="k", title="t" * 301)
+    with pytest.raises(ValidationError):
+        LoadFinding(kind="k", title="t", detail="d" * 2001)
+    with pytest.raises(ValidationError):
+        LoadFinding(kind="k", title="t", evidence=["e"] * 51)
+    with pytest.raises(ValidationError):
+        LoadBucket(second=0, errors={str(n): 1 for n in range(51)})
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_the_model_refuses_a_number_a_database_cannot_keep(value: float) -> None:
+    with pytest.raises(ValidationError):
+        LoadBucket(second=0, p99_ms=value)

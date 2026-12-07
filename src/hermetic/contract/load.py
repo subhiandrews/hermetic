@@ -7,7 +7,9 @@ record changes additively with defaults, like `RunRecord`.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from hermetic.contract.record import Exchange, LogExcerpt
 from hermetic.contract.service import SERVICE_PATTERN
@@ -28,8 +30,24 @@ MAX_EXEMPLARS = 20
 MAX_LOG_EXCERPTS = 10
 
 
+# Widths of the `load_runs` columns the stores keep these in: a longer value would be refused by
+# PostgreSQL, so the model refuses it first, and the file and SQL stores accept the same records.
+MAX_KIND = 32
+MAX_STOPPED_BECAUSE = 32
+MAX_STARTED_AT = 40
+MAX_PARENT_RUN_ID = 128
+# Free text is bounded so one record has a size, not only a number of items.
+MAX_TITLE = 300
+MAX_TEXT = 2000
+MAX_ITEMS = 50  # entries in one small list or map: operations, evidence, causes, error classes
+
+Title = Annotated[str, StringConstraints(max_length=MAX_TITLE)]
+Text = Annotated[str, StringConstraints(max_length=MAX_TEXT)]
+
+
 class _Frozen(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    # NaN and infinity cannot be stored as JSON by every database, and mean nothing here.
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
 
 class LoadSLO(_Frozen):
@@ -49,9 +67,11 @@ class LoadProfile(_Frozen):
     hold_seconds: float = 0
     max_concurrency: int = 0
     slo: LoadSLO = Field(default_factory=LoadSLO)
-    operations: list[str] = Field(default_factory=list)  # `GET /pets`, the mix that was sent
+    operations: list[Title] = Field(
+        default_factory=list, max_length=MAX_ITEMS
+    )  # `GET /pets`, the mix that was sent
     writes: bool = False  # whether the mix could change data
-    command: str | None = None  # the command line that reproduces it, secrets as variable names
+    command: Text | None = None  # the command line that reproduces it, secrets as variable names
 
 
 class LoadBucket(_Frozen):
@@ -64,7 +84,7 @@ class LoadBucket(_Frozen):
     p95_ms: float | None = None
     p99_ms: float | None = None
     # Errors by class: an HTTP status as text (`503`) or a no-response class (`timeout`).
-    errors: dict[str, int] = Field(default_factory=dict)
+    errors: dict[Title, int] = Field(default_factory=dict, max_length=MAX_ITEMS)
     in_flight: int = 0
     target_rps: float = 0  # what the profile asked for in this second
 
@@ -73,32 +93,38 @@ class ResourceSample(_Frozen):
     """One reading from a metrics source, such as a container's memory."""
 
     second: int
-    name: str  # `memory_bytes`, `cpu_percent`, `connections`
+    name: Title  # `memory_bytes`, `cpu_percent`, `connections`
     value: float
-    source: str | None = None  # as the run named it: KIND:WHERE
+    source: Title | None = None  # as the run named it: KIND:WHERE
 
 
 class LoadFinding(_Frozen):
     """A diagnosis: what happened, the evidence, and how to see it again."""
 
-    kind: str  # `breakpoint`, `latency_knee`, `error_spike`, `no_recovery`, `drift`, `outage`, ...
-    title: str  # one line
-    detail: str = ""  # a few lines: what moved first, by how much
+    kind: (
+        Title  # `breakpoint`, `latency_knee`, `error_spike`, `no_recovery`, `drift`, `outage`, ...
+    )
+    title: Title  # one line
+    detail: Text = ""  # a few lines: what moved first, by how much
     at_second: int | None = None  # where in the run it began
-    evidence: list[str] = Field(default_factory=list)  # short facts the rule used
-    probable_causes: list[str] = Field(default_factory=list)  # ideas, not conclusions
-    repro: str | None = None  # the command that runs only the failing step
+    evidence: list[Title] = Field(
+        default_factory=list, max_length=MAX_ITEMS
+    )  # short facts the rule used
+    probable_causes: list[Title] = Field(
+        default_factory=list, max_length=MAX_ITEMS
+    )  # ideas, not conclusions
+    repro: Text | None = None  # the command that runs only the failing step
     exemplar: int | None = None  # index into `LoadRun.exemplars`, when one shows it
-    confidence: str | None = None  # a note, for a run cut short (see `partial`)
+    confidence: Title | None = None  # a note, for a run cut short (see `partial`)
 
 
 class LoadExemplar(_Frozen):
     """One request kept in full because it shows a failure or the slowest case. Masked."""
 
-    reason: str  # `first 503`, `slowest`, `first timeout`
+    reason: Title  # `first 503`, `slowest`, `first timeout`
     exchange: Exchange
     trace_id: str | None = None
-    curl: str | None = None
+    curl: Text | None = None
     at_second: int | None = None
 
 
@@ -108,16 +134,16 @@ class LoadRun(_Frozen):
     schema_version: int = 1
     load_id: str
     service: str = Field(pattern=SERVICE_PATTERN)
-    kind: str
-    parent_run_id: str | None = None
-    target: str
-    started_at: str  # ISO 8601, UTC
-    finished_at: str | None = None
-    tool_version: str = ""
+    kind: str = Field(max_length=MAX_KIND)
+    parent_run_id: str | None = Field(default=None, max_length=MAX_PARENT_RUN_ID)
+    target: Text
+    started_at: str = Field(max_length=MAX_STARTED_AT)  # ISO 8601, UTC
+    finished_at: str | None = Field(default=None, max_length=MAX_STARTED_AT)
+    tool_version: str = Field(default="", max_length=64)
     budget_s: float  # the time box the run was given
     elapsed_s: float = 0  # what it used
     partial: bool = False  # cut short, so the record is incomplete
-    stopped_because: str = "completed"
+    stopped_because: str = Field(default="completed", max_length=MAX_STOPPED_BECAUSE)
     profile: LoadProfile
     series: list[LoadBucket] = Field(default_factory=list, max_length=MAX_SERIES)
     samples: list[ResourceSample] = Field(default_factory=list, max_length=MAX_SAMPLES)

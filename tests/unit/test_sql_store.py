@@ -174,7 +174,7 @@ def test_a_service_filed_by_another_writer_in_the_meantime_is_reused(
     store = SqlRunStore(url)
     store.save(make_record("r1", service="alpha"))
     # The look finds nothing, as when a second writer files the service just after it.
-    monkeypatch.setattr(SqlRunStore, "_find_service", lambda self, session, name: None)
+    monkeypatch.setattr("hermetic.history.sql_store.find_service", lambda session, name: None)
     store.save(make_record("r2", service="alpha"))
     assert [s.runs for s in store.services()] == [2]
 
@@ -410,7 +410,7 @@ def test_a_run_saved_before_spec_coverage_reads_without_it(tmp_path: Path) -> No
                 "0, 'passed', 0, 0, 0, 0, 0, 0, 0, 0, '{}', '[]', '[]', '[]', '[]')"
             )
         )
-    assert upgrade(location) == head_revision() == "0007"
+    assert upgrade(location) == head_revision() == "0008"
     store = SqlRunStore(location)
     assert store.get("default", "old").spec_coverage is None
     (summary,) = store.list()

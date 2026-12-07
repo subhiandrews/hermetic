@@ -7,7 +7,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from hermetic.contract.load import LoadRun, LoadSummary, summarize_load
-from hermetic.history.file_store import _write_atomic
+from hermetic.history.file_store import write_atomic
 from hermetic.history.load_store import LoadNotFoundError, LoadStoreError
 from hermetic.history.store import is_valid_run_id
 from hermetic.service import is_valid_service
@@ -29,7 +29,7 @@ class FileLoadStore:
         directory = self._root / run.service / LOADS_DIR
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            _write_atomic(directory / f"{run.load_id}.json", run.model_dump_json(indent=2))
+            write_atomic(directory / f"{run.load_id}.json", run.model_dump_json(indent=2))
         except OSError as exc:
             raise LoadStoreError(f"cannot write load run {run.load_id}: {exc}") from exc
 
