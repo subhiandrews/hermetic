@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from hermetic.contract.load import LoadFinding, LoadSLO
 from hermetic.contract.record import NoResponse
 from hermetic.load.profile import CONFIRM, RAMP, RECOVERY, Step
-from hermetic.load.series import StepStats
+from hermetic.load.series import STALLED, StepStats
 
 SKIPPED_LIMIT = 0.1  # of what a step should have sent
 SHED_SHARE = 0.8  # of the errors: 429 and 503 are the service turning work away
@@ -61,7 +61,7 @@ def judge(stats: StepStats, slo: LoadSLO) -> Verdict:
     planned = stats.sent + stats.skipped
     if planned and stats.skipped / planned > SKIPPED_LIMIT:
         broke.append(SATURATION)
-        evidence.append(f"{stats.skipped} of {planned} requests not sent: too many still waiting")
+        evidence.append(f"{stats.skipped} of {planned} requests due were not sent")
     gone = sum(stats.errors.get(name, 0) for name in _GONE)
     outage = stats.completed > 0 and gone == stats.completed
     return Verdict(tuple(broke), tuple(evidence), outage)
@@ -73,14 +73,14 @@ def _rate(rps: float) -> str:
 
 def _nature(result: StepResult) -> str:
     """How the service failed: by slowing, by turning work away, or by failing at it."""
-    if ERRORS not in result.verdict.broke:
-        if LATENCY in result.verdict.broke:
+    stats = result.stats
+    total = sum(count for name, count in stats.errors.items() if name != STALLED)
+    if ERRORS not in result.verdict.broke or not total:  # a request still waiting is slow
+        if LATENCY in result.verdict.broke or stats.errors.get(STALLED):
             return "Requests slowed down past the latency limit."
         return "Requests piled up faster than they were answered."
-    stats = result.stats
-    total = sum(stats.errors.values())
     shed = sum(stats.errors.get(name, 0) for name in _SHED)
-    if total and shed / total >= SHED_SHARE:
+    if shed / total >= SHED_SHARE:
         return "The service turned work away (429 or 503), which is a graceful limit."
     return "Requests failed outright, so the service does not shed load cleanly."
 

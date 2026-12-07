@@ -2,9 +2,11 @@
 
 Pure code: no clock and no network. A `ramp` climbs from `start_rps` to `max_rps` in equal
 levels; a `step` holds `start_rps` and then jumps to `max_rps`. Both end by going back to
-`start_rps`, to see whether the service recovers. The first level that breaks the limits is run
-once more before it is believed. A run has that one confirmation only, so that it stays inside
-its time box: if it passes, the climb goes on, and the next level that breaks ends it.
+`start_rps`, to see whether the service recovers (judged on the second half of that step).
+
+The first level that breaks the limits is run once more before it is believed. A run has that
+one confirmation only, so that it stays inside its time box: if it passes, the climb goes on,
+and the next level that breaks ends it.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ DEFAULT_BUDGET_S = 300.0
 MAX_LEVELS = 10
 DEFAULT_RECOVERY_S = 30.0
 RECOVERY_SHARE = 0.2  # of the budget, at most
+SLACK_S = 1.0  # left unplanned, so steps that run late do not cost the last one
 
 RAMP, CONFIRM, RECOVERY = "ramp", "confirm", "recovery"
 
@@ -35,7 +38,7 @@ class Plan:
 
     @property
     def longest_s(self) -> float:
-        """The longest the run can take: every level, one confirmation and the recovery."""
+        """The longest the steps can take: every level, one confirmation and the recovery."""
         return sum(s.seconds for s in self.levels) + self.confirm_seconds + self.recovery.seconds
 
 
@@ -59,7 +62,9 @@ def plan(
         raise ValueError("a step must last at least a second")
     recovery_s = min(DEFAULT_RECOVERY_S, budget_s * RECOVERY_SHARE)
     recovery = Step(RECOVERY, start_rps, recovery_s)
-    climb_s = budget_s - recovery_s - step_seconds
+    if start_rps * recovery_s < 2:  # its second half, which is judged, must send something
+        raise ValueError("the start rate is too low for the recovery to send anything to judge")
+    climb_s = budget_s - recovery_s - step_seconds - SLACK_S
     if shape == "ramp":
         wanted = 1 if start_rps == max_rps else 2  # the fewest levels that make this ramp
         count = min(1 if wanted == 1 else MAX_LEVELS, int(climb_s // step_seconds))

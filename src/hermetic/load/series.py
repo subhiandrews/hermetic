@@ -20,10 +20,11 @@ STALLED = "stalled"  # still unanswered long after it should have been
 
 def error_class(status: int | None, no_response: NoResponse | None = None) -> str | None:
     """The class a request counts as an error under, or None. A 4xx is an answer, not a sign of
-    load, except a timeout (408) and a refusal for load (429)."""
+    load, except a timeout (408), a refusal for load (429) and a refused credential (401, 403):
+    every operation sent had answered with success before the run (`Sender.preflight`)."""
     if no_response is not None:
         return no_response
-    if status is not None and (status >= 500 or status in (408, 429)):
+    if status is not None and (status >= 500 or status in (401, 403, 408, 429)):
         return str(status)
     return None
 
@@ -38,7 +39,7 @@ def percentile(ordered: Sequence[float], share: float) -> float | None:
 @dataclass(frozen=True)
 class StepStats:
     sent: int
-    skipped: int  # not sent: as many requests as allowed were already waiting
+    skipped: int  # due and not sent: too many already waiting, or the generator fell behind
     completed: int  # answered or failed, and the stalled ones
     errors: dict[str, int]
     p50_ms: float | None

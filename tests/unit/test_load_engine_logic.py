@@ -33,7 +33,7 @@ def test_a_ramp_climbs_in_equal_levels_and_fits_its_budget() -> None:
 
 
 def test_a_short_budget_gives_fewer_levels_and_one_rate_gives_one() -> None:
-    assert _ramp(budget_s=100) == [10, 55, 100]
+    assert _ramp(budget_s=105) == [10, 55, 100]
     assert _ramp(max_rps=10) == [10]
 
 
@@ -55,6 +55,7 @@ def test_a_step_profile_jumps_and_holds() -> None:
         ("ramp", {"budget_s": 20, "max_rps": 10}),
         ("step", {"budget_s": 40}),
         ("spiral", {}),
+        ("ramp", {"start_rps": 0.05, "budget_s": 100}),  # a recovery that sends nothing
         ("step", {"hold_seconds": -5}),
         ("ramp", {"max_rps": float("inf")}),
         ("step", {"budget_s": float("nan")}),
@@ -125,6 +126,7 @@ def test_an_outage_goes_straight_to_recovery() -> None:
 
 def test_which_answers_count_as_errors() -> None:
     assert [error_class(s) for s in (200, 404, 408, 429, 500)] == [None, None, "408", "429", "500"]
+    assert [error_class(s) for s in (401, 403)] == ["401", "403"]
     assert error_class(None, "timeout") == "timeout"
     assert error_class(None) is None
 
@@ -307,3 +309,9 @@ def test_a_quiet_second_keeps_the_rate_asked_for_and_what_is_waiting() -> None:
     buckets, _ = recorder.buckets()
     assert [b.target_rps for b in buckets] == [0.5, 0.5, 0.5, 0.5, 2]
     assert [b.in_flight for b in buckets] == [1, 1, 1, 1, 0]
+
+
+def test_requests_only_left_waiting_are_slow_not_failed() -> None:
+    results = [_result(RAMP, 10, ("latency", "errors"), errors={"stalled": 24})]
+    (found,) = findings(results, _repro)
+    assert "slowed down" in found.detail

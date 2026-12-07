@@ -18,7 +18,7 @@ from hermetic.contract.service import SERVICE_PATTERN
 # `kind` is a plain string, not a Literal, so a new kind is an additive change that an older reader
 # still parses. Known kinds: stress, soak, concurrency, recovery.
 # `stopped_because` is a plain string too. Known values: completed (the profile ran to its end),
-# budget (the time box ran out), breakpoint_found (the SLO broke and was confirmed),
+# budget (the time box ran out), breakpoint_found (a level broke the SLO),
 # drift_confirmed (a soak saw a conclusive slope), outage (the service stopped answering),
 # interrupted (the user stopped it).
 
