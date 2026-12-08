@@ -481,6 +481,9 @@ class SqlRunStore:
         with _database("list runs"), Session(self._engine) as session:
             return [_summary(row) for row in session.execute(query)]
 
+    # It deletes by primary key, a transaction at a time, so saves need not wait for a purge.
+    purge_needs_save_lock = False
+
     def purge_before(self, cutoff: datetime) -> int:
         with _database("remove old runs"), Session(self._engine) as session:
             rows = session.execute(select(RunRow.id, RunRow.started_at)).all()

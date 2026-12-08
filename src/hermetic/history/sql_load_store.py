@@ -143,11 +143,16 @@ class SqlLoadStore:
             raise LoadStoreError(f"load run {load_id} is corrupt") from None
 
     def purge_before(self, cutoff: datetime) -> int:
-        with _database("remove old load runs"), Session(self._engine) as session, session.begin():
+        with _database("remove old load runs"), Session(self._engine) as session:
             rows = session.execute(select(LoadRunRow.id, LoadRunRow.started_at)).all()
-            old = [pk for pk, started_at in rows if older_than(started_at, cutoff)]
-            for start in range(0, len(old), PURGE_BATCH):
-                batch = old[start : start + PURGE_BATCH]
+        old = [pk for pk, started_at in rows if older_than(started_at, cutoff)]
+        for start in range(0, len(old), PURGE_BATCH):  # a transaction each, so none is long
+            batch = old[start : start + PURGE_BATCH]
+            with (
+                _database("remove old load runs"),
+                Session(self._engine) as session,
+                session.begin(),
+            ):
                 session.execute(delete(LoadRunRow).where(LoadRunRow.id.in_(batch)))
         return len(old)
 

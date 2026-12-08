@@ -113,7 +113,12 @@ class _ServiceDir:
 
     def purge_before(self, cutoff: datetime) -> int:
         summaries = self._read_index()
-        old = {s.run_id for s in summaries if older_than(s.started_at, cutoff)}
+        # An id from the index becomes a path: one that is not a run id is never used as one.
+        old = {
+            s.run_id
+            for s in summaries
+            if is_valid_run_id(s.run_id) and older_than(s.started_at, cutoff)
+        }
         if not old:
             return 0
         try:

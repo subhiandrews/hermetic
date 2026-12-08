@@ -1,11 +1,12 @@
 """The retention jobs: remove audit events, and run and load records, older than their retention,
 at startup and then daily.
 
-It runs in the server process (`hermetic serve` runs one), started by the app's lifespan. The
-clock is the one `Accounts` was given, so a test moves time instead of waiting for it. The job
-logs how many events went and never what they held; any failure of a pass (the database, or
-something unexpected) is logged as its kind and the job tries again at the next turn, on the same
-schedule, it does not stop the server. Only cancellation ends it.
+They run in the server process (`hermetic serve` runs one), started by the app's lifespan. The
+audit job uses the clock `Accounts` was given and a pass over the records takes a `clock`, so a
+test moves time instead of waiting for it. A job logs how many events or records went and never
+what they held; any failure of a pass (the history, or something unexpected) is logged as its
+kind and the job tries again at the next turn, on the same schedule, it does not stop the server.
+Only cancellation ends it.
 """
 
 from __future__ import annotations

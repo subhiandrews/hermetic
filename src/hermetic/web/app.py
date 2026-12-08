@@ -333,10 +333,14 @@ def create_app(
     if "" in allowed:  # it would also match a request that sends no Host header
         raise ValueError("an allowed host cannot be empty")
 
+    if record_retention_days is not None and record_retention_days < 1:
+        raise ValueError("record_retention_days is at least 1; None keeps the records")
     save_lock = threading.Lock()  # a file store writes a file: two saves at once must not race
     purged: list[Purged] = []
     if record_retention_days is not None:
-        histories: list[tuple[str, object, threading.Lock | None]] = [("run", store, save_lock)]
+        # A store that does not say otherwise is purged under the lock its saves take.
+        locked = save_lock if getattr(store, "purge_needs_save_lock", True) else None
+        histories: list[tuple[str, object, threading.Lock | None]] = [("run", store, locked)]
         if loads is not None:
             histories.append(("load run", loads, None))  # it locks for itself
         for name, history, lock in histories:

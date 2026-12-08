@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -185,8 +187,44 @@ def test_the_server_removes_old_records_when_it_has_a_retention(
         for _ in range(500):  # the pass runs beside the requests
             if len(client.get("/api/loads").json()) == len(left):
                 break
+            time.sleep(0.01)
+        else:
+            pytest.fail("the retention pass did not finish")
     assert sorted(s.run_id for s in store.list()) == left
     assert sorted(s.load_id for s in loads.list_loads(limit=10)) == left
+
+
+def test_an_id_in_the_index_that_is_not_a_run_id_removes_no_file(tmp_path: Path) -> None:
+    store = FileRunStore(tmp_path / "runs")
+    store.save(make_record("old", started_at=OLD))
+    outside = tmp_path / "outside.json"
+    outside.write_text("keep me")
+    index = next((tmp_path / "runs").glob("*/index.json"))
+    (entry,) = json.loads(index.read_text())
+    index.write_text(json.dumps([entry, {**entry, "run_id": "../../outside"}]))
+    assert _purge(FileRunStore(tmp_path / "runs")) == 1
+    assert outside.read_text() == "keep me"
+
+
+@pytest.mark.parametrize("days", [0, -1])
+def test_the_server_refuses_a_retention_under_a_day(tmp_path: Path, days: int) -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        create_app(FileRunStore(tmp_path), record_retention_days=days)
+
+
+@pytest.mark.parametrize("kind", RUN_STORES)
+def test_only_a_file_history_makes_saves_wait_for_a_purge(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    made: list[job.Purged] = []
+
+    def keep(name: str, store: PurgingStore, lock: object) -> job.Purged:
+        made.append(job.Purged(name, store, lock))  # type: ignore[arg-type]
+        return made[-1]
+
+    monkeypatch.setattr("hermetic.web.app.Purged", keep)
+    create_app(RUN_STORES[kind](tmp_path), record_retention_days=1)
+    assert (made[0].lock is not None) is (kind == "file")
 
 
 def test_a_history_that_cannot_remove_records_cannot_be_given_a_retention() -> None:
