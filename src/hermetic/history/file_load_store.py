@@ -32,6 +32,8 @@ _INDEX = TypeAdapter(Summaries)
 
 
 class FileLoadStore:
+    purge_needs_save_lock = False  # its own lock keeps a purge and a save apart
+
     def __init__(self, root: Path) -> None:
         self._root = root
         # An index is read, changed and written back whole, and a purge must not delete a file

@@ -212,9 +212,12 @@ def test_the_server_refuses_a_retention_under_a_day(tmp_path: Path, days: int) -
         create_app(FileRunStore(tmp_path), record_retention_days=days)
 
 
-@pytest.mark.parametrize(("kind", "waits"), [("file", True), ("sql", True), ("postgresql", False)])
+@pytest.mark.parametrize(
+    ("kind", "waits"),  # for runs, then for load runs; a file load history locks for itself
+    [("file", [True, False]), ("sql", [True, True]), ("postgresql", [False, False])],
+)
 def test_saves_wait_for_a_purge_unless_the_database_never_reuses_a_key(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, waits: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, waits: list[bool]
 ) -> None:
     made: list[job.Purged] = []
     routed: list[object] = []
@@ -233,8 +236,8 @@ def test_saves_wait_for_a_purge_unless_the_database_never_reuses_a_key(
     else:
         store, loads = RUN_STORES[kind](tmp_path), LOAD_STORES[kind](tmp_path)  # type: ignore[assignment]
     create_app(store, loads=loads, record_retention_days=1)
-    assert [m.lock is not None for m in made] == [waits, waits]
-    if waits:  # the load purge takes the very lock the load routes save under
+    assert [m.lock is not None for m in made] == waits
+    if waits[1]:  # the load purge takes the very lock the load routes save under
         assert made[1].lock is routed[0]
 
 
