@@ -251,6 +251,12 @@ A load run (`hermetic load`, stress or soak) sent to the dashboard is listed on 
 
 A run's own page shows, in this order: the notes to read before the figures (including a partial record, a load generator that could not keep up, and anything left out of the record); the findings, with their evidence, probable causes, confidence and the command that reproduces each; charts over time of the request rate (asked and completed), the p50, p95 and p99 latency, the errors per second, and one chart per sampled metric (memory, CPU) when the run has samples, with numbered lines where findings began; what was asked and the command to run it again; and the kept example requests with their `curl`. A body that was not kept says so. Point at a chart, or focus the charts and use the arrow keys, to read one moment; "The same numbers as a table" lists them. A run longer than 600 seconds is drawn with several seconds to a point, each showing the worst of them (the fewest requests, the highest latency, the most errors), and the page says how many. Every value from the record is drawn as text.
 
+## What the Trends page shows
+
+Each service has a "Trends" page, linked from its history and load-run pages, with one point per run, oldest on the left. Functional test runs are charted as tests passed, failed or errored and skipped, and as spec and code coverage. Stress runs are charted as the peak rate without errors beside the rate asked for, the p99 latency of a typical second (the median) and of the worst, the error rate, memory at the start and end when the run sampled it, and the number of findings; soak runs the same without the rate, which a soak holds where it was told to. Runs that asked for different loads are different tests: pick a profile to compare like with like. Click a point, or focus the charts, use the arrow keys and press Enter, to open that run. The page charts the newest 200 test runs and 500 load runs, and only what record retention has kept.
+
+Load runs recorded before these figures existed are filled in by `hermetic db upgrade`, which the compose stack runs at each start.
+
 ## Troubleshooting
 
 - **The page is empty.** No run has been recorded or imported yet. `curl http://localhost:8080/api/services` shows what the API holds.

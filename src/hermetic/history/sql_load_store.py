@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import ColumnElement, delete, select
+from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,42 @@ from hermetic.history.store import LEGACY_ACTOR, Attribution, is_valid_run_id, o
 from hermetic.service import is_valid_service
 
 Summaries = list[LoadSummary]  # alias: `list` is shadowed by the method inside the class
+
+# The summary fields kept together in the `trend` column.
+TREND_FIELDS = (
+    "shape",
+    "start_rps",
+    "max_rps",
+    "p99_typical_ms",
+    "p99_worst_ms",
+    "error_rate",
+    "memory_start_bytes",
+    "memory_end_bytes",
+)
+
+
+def _trend(summary: dict[str, Any]) -> dict[str, Any]:
+    return {name: summary[name] for name in TREND_FIELDS}
+
+
+def fill_load_trends(location: str) -> int:
+    """Fill the `trend` column of load runs saved without it, from their stored records, and
+    return how many were filled. A record that cannot be read is left as it is."""
+    engine = make_engine(location)
+    filled = 0
+    with _database("fill load run trends"), Session(engine) as session:
+        missing = session.scalars(select(LoadRunRow.id).where(LoadRunRow.trend.is_(None))).all()
+    for pk in missing:  # one record at a time: each can be large
+        with _database("fill load run trends"), Session(engine) as session, session.begin():
+            record = session.scalar(select(LoadRunRow.record).where(LoadRunRow.id == pk))
+            try:  # None for one removed since the list was read, which fails the same way
+                run = LoadRun.model_validate(record)
+            except ValidationError:
+                continue
+            trend = _trend(scrub(summarize_load(run).model_dump()))
+            session.execute(update(LoadRunRow).where(LoadRunRow.id == pk).values(trend=trend))
+            filled += 1
+    return filled
 
 
 @contextmanager
@@ -107,6 +143,7 @@ class SqlLoadStore:
                     findings_count=summary["findings"],
                     peak_rps=summary["peak_rps"],
                     first_finding=summary["first_finding"],
+                    trend=_trend(summary),
                     record=data,
                     recorded_by=person,
                     via_token=who.token_id if who else None,
@@ -173,6 +210,7 @@ class SqlLoadStore:
                 LoadRunRow.findings_count,
                 LoadRunRow.peak_rps,
                 LoadRunRow.first_finding,
+                LoadRunRow.trend,
             )
             .join(ServiceRow, ServiceRow.id == LoadRunRow.service_id)
             .order_by(LoadRunRow.started_at.desc(), LoadRunRow.load_id.desc())
@@ -184,6 +222,7 @@ class SqlLoadStore:
             rows = session.execute(query).all()
         return [
             LoadSummary(
+                **(row.trend or {}),
                 service=row.name,
                 load_id=row.load_id,
                 kind=row.kind,

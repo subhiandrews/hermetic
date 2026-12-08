@@ -8,6 +8,7 @@ record changes additively with defaults, like `RunRecord`.
 from __future__ import annotations
 
 import math
+import statistics
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -41,6 +42,7 @@ MAX_STOPPED_BECAUSE = 32
 MAX_STARTED_AT = 40
 MAX_PARENT_RUN_ID = 128
 MAX_LOAD_ID = 128
+MAX_SHAPE = 32  # of a profile's shape in a summary; the record's own field has no limit
 NAME_PATTERN = r"^[a-z][a-z0-9_]*$"  # a kind or a stop reason: a word, so not a place for free text
 RUN_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"  # as `is_valid_run_id` reads an id
 # Free text is bounded so one record has a size, not only a number of items.
@@ -197,10 +199,26 @@ class LoadSummary(_Frozen):
     findings: int
     peak_rps: float  # the most requests completed in a second without an error, 0 if none
     first_finding: str | None  # the title of the first finding, for a list row
+    # What a chart over many runs needs, so it reads no whole record. All None from an older server
+    # or for a run saved before them and not yet filled in (`hermetic db upgrade` fills them).
+    shape: str | None = None  # `LoadProfile.shape`, with the rates below: what was asked
+    start_rps: float | None = None
+    max_rps: float | None = None
+    p99_typical_ms: float | None = None  # the median of the per-second p99s
+    p99_worst_ms: float | None = None
+    error_rate: float | None = None  # errors as a fraction of answered requests, 0.01 is 1%
+    memory_start_bytes: float | None = None  # the first and last memory sample of one source
+    memory_end_bytes: float | None = None
 
 
 def summarize_load(run: LoadRun) -> LoadSummary:
     clean = [b.completed for b in run.series if not b.errors]
+    p99s = [b.p99_ms for b in run.series if b.p99_ms is not None]
+    completed = sum(b.completed for b in run.series)
+    errors = sum(sum(b.errors.values()) for b in run.series)
+    memory = sorted((s for s in run.samples if s.name == "memory_bytes"), key=lambda s: s.second)
+    # With several sources, the one sampled first: two services' memory is not one line.
+    memory = [s for s in memory if s.source == memory[0].source]
     return LoadSummary(
         load_id=run.load_id,
         service=run.service,
@@ -214,4 +232,12 @@ def summarize_load(run: LoadRun) -> LoadSummary:
         findings=len(run.findings),
         peak_rps=float(max(clean, default=0)),
         first_finding=run.findings[0].title if run.findings else None,
+        shape=run.profile.shape[:MAX_SHAPE],  # a list row stays small whatever a client sent
+        start_rps=run.profile.start_rps,
+        max_rps=run.profile.max_rps,
+        p99_typical_ms=statistics.median(p99s) if p99s else None,
+        p99_worst_ms=max(p99s, default=None),
+        error_rate=errors / completed if completed else None,
+        memory_start_bytes=memory[0].value if memory else None,
+        memory_end_bytes=memory[-1].value if memory else None,
     )

@@ -11,6 +11,8 @@ from alembic.script import ScriptDirectory
 from alembic.util import CommandError
 from sqlalchemy.exc import SQLAlchemyError
 
+from hermetic.history.load_store import LoadStoreError
+from hermetic.history.sql_load_store import fill_load_trends
 from hermetic.history.sql_store import make_engine
 
 _SCRIPTS = Path(__file__).parent / "migrations"
@@ -51,8 +53,9 @@ def is_newer(revision: str | None) -> bool:
 
 
 def upgrade(location: str) -> str:
-    """Create the tables, or bring them up to date, and return the revision they are now at.
-    Running it again changes nothing, and so does running it on a newer release's database."""
+    """Create the tables, or bring them up to date, fill columns a migration added that can be
+    read from stored records, and return the revision they are now at. Running it again changes
+    nothing, and so does running it on a newer release's database."""
     current = current_revision(location)
     if current is not None and is_newer(current):
         return current
@@ -60,4 +63,8 @@ def upgrade(location: str) -> str:
         command.upgrade(_config(location), "head")
     except (SQLAlchemyError, CommandError) as exc:  # CommandError: a revision this version lacks
         raise MigrationError(f"cannot upgrade the database ({type(exc).__name__})") from None
+    try:
+        fill_load_trends(location)
+    except LoadStoreError as exc:
+        raise MigrationError(str(exc)) from None
     return head_revision()

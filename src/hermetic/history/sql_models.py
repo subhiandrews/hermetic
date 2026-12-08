@@ -194,6 +194,8 @@ class LoadRunRow(Base):
     # Added by migration 0009, as 0007 added them to runs: who sent it, and with which token.
     recorded_by: Mapped[int | None] = mapped_column(BigId)
     via_token: Mapped[int | None] = mapped_column(BigId)
+    # Added by migration 0010: the summary fields in `TREND_FIELDS`. NULL until filled in.
+    trend: Mapped[object | None] = mapped_column(Json)
 
 
 # --- accounts (migration 0005): see "Accounts" in docs/architecture.md ---
