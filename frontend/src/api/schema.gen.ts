@@ -4356,7 +4356,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Someone else recorded a load run with this id, or two saves of it arrived at once; send it under a new id. */
+            /** @description Someone else recorded a load run with this id, or two saves of it arrived at once; send it again, and under a new id if that is refused too. */
             409: {
                 headers: {
                     [name: string]: unknown;

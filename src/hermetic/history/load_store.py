@@ -49,5 +49,6 @@ class AttributingLoadStore(LoadStore, Protocol):
 
     def save_load_attributed(self, run: LoadRun, attribution: Attribution) -> None:
         """`save_load`, keeping who sent it and writing its `load.recorded` event. A person
-        replaces only their own (`LoadConflictError`); the shared token replaces any."""
+        replaces only their own (`LoadConflictError`); the shared token replaces any, though a save
+        that collides with another of the same id raises it too."""
         ...

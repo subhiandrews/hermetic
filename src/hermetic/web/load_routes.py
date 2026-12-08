@@ -90,7 +90,7 @@ _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
     409: {
         "description": (
             "Someone else recorded a load run with this id, or two saves of it arrived at once; "
-            "send it under a new id."
+            "send it again, and under a new id if that is refused too."
         ),
         "model": ErrorBody,
     },
@@ -262,7 +262,7 @@ def add_load_routes(
             raise HTTPException(
                 409,
                 "a load run with this id was recorded by someone else, or saved at the same "
-                "moment; send it under a new id",
+                "moment; send it again, and under a new id if that is refused too",
             ) from None
         except LoadStoreError as exc:  # the message can quote stored data: log only the kind
             _logger.warning("load run could not be saved (%s)", type(exc).__name__)
