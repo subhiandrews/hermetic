@@ -35,6 +35,7 @@ describe("load words", () => {
     expect([formatSpan(40), formatSpan(600), formatSpan(3700), formatAt(560)]).toEqual(["40s", "10m", "1h 1m", "9:20"]);
     expect(ticks(204)).toEqual([0, 100, 200, 300]);
     expect(ticks(0).at(-1)).toBe(1);
+    expect(ticks(Number.MIN_VALUE)).toEqual([0, 0.01, 0.02, 0.03, 0.04]);
     expect(stoppedWords("constructor")).toBe("constructor");
   });
 });

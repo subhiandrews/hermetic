@@ -151,7 +151,9 @@ export function metricUnit(name: string): { title: string; unit: string; scale: 
 
 /** Round axis steps from zero to at or above `max`: 0, 50, 100, 150. */
 export function ticks(max: number, count = 4): number[] {
-  const top = max > 0 && Number.isFinite(max) ? max : 1;
+  // A tiny maximum would underflow the step to zero and never reach the top. Nothing below 0.04 can
+  // be labelled with two decimals anyway.
+  const top = max > 0 && Number.isFinite(max) ? Math.max(max, 0.04) : 1;
   const rough = top / count;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = ([1, 2, 5, 10].find((n) => n * power >= rough) ?? 10) * power;
