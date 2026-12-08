@@ -9,9 +9,13 @@ from sqlalchemy import text
 from typer.testing import CliRunner
 
 from hermetic.cli import app
+from hermetic.contract.load import LoadExemplar, LoadProfile, LoadRun
+from hermetic.contract.record import Exchange
 from hermetic.history import FileRunStore
+from hermetic.history.file_load_store import FileLoadStore
 from hermetic.history.importer import import_runs
 from hermetic.history.migrate import head_revision, upgrade
+from hermetic.history.sql_load_store import SqlLoadStore
 from hermetic.history.sql_store import SqlRunStore, make_engine
 from hermetic.history.store import RunStoreError
 from tests.factories import make_record, make_result
@@ -101,7 +105,7 @@ def test_importing_an_empty_history_copies_nothing(tmp_path: Path) -> None:
     url = database(tmp_path)
     upgrade(url)
     result = import_runs(FileRunStore(tmp_path / "none"), SqlRunStore(url))
-    assert (result.runs, result.services) == (0, 0)
+    assert (result.runs, result.services) == (0, frozenset())
 
 
 def test_a_run_that_is_listed_but_unreadable_does_not_stop_the_import(tmp_path: Path) -> None:
@@ -112,7 +116,7 @@ def test_a_run_that_is_listed_but_unreadable_does_not_stop_the_import(tmp_path: 
     with pytest.raises(RunStoreError):
         files.get("alpha", "a2")
     result = import_runs(files, SqlRunStore(url))
-    assert (result.runs, result.services, result.skipped) == (2, 2, 1)
+    assert (result.runs, len(result.services), result.skipped) == (2, 2, 1)
     assert {s.run_id for s in SqlRunStore(url).list()} == {"a1", "b1"}
 
 
@@ -124,3 +128,67 @@ def test_the_import_says_how_many_runs_it_could_not_read(tmp_path: Path) -> None
     result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
     assert result.exit_code == 0 and "imported 2 runs" in result.output
     assert "skipped 1 runs" in result.output
+
+
+def make_load(load_id: str, service: str) -> LoadRun:
+    return LoadRun(
+        load_id=load_id,
+        service=service,
+        kind="stress",
+        target="http://localhost:8080",
+        started_at="2026-12-01T00:00:00+00:00",
+        budget_s=60,
+        profile=LoadProfile(shape="ramp"),
+    )
+
+
+def test_import_copies_load_runs_and_can_be_repeated(tmp_path: Path) -> None:
+    write_history(tmp_path / "runs")
+    files = FileLoadStore(tmp_path / "runs")
+    files.save_load(make_load("l1", "alpha"))
+    files.save_load(make_load("l2", "gamma"))  # a service with load runs and no test run
+    url = database(tmp_path)
+    upgrade(url)
+    for _ in range(2):
+        result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
+        assert result.exit_code == 0, result.output
+        assert "imported 3 runs and 2 load runs from 3 services" in result.output
+    sql = SqlLoadStore(url)
+    assert sql.list_loads(limit=10) == files.list_loads(limit=10)
+    assert sql.get_load("gamma", "l2") == files.get_load("gamma", "l2")
+
+
+def test_an_unreadable_load_run_does_not_stop_the_import(tmp_path: Path) -> None:
+    files = FileLoadStore(tmp_path / "runs")
+    files.save_load(make_load("l1", "alpha"))
+    files.save_load(make_load("l2", "alpha"))
+    (tmp_path / "runs" / "alpha" / "loads" / "l2.json").write_text("{not json")
+    url = database(tmp_path)
+    upgrade(url)
+    result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
+    assert result.exit_code == 0, result.output
+    assert "imported 0 runs and 1 load runs" in result.output
+    assert "skipped 1 load runs" in result.output
+    assert [s.load_id for s in SqlLoadStore(url).list_loads(limit=10)] == ["l1"]
+
+
+def test_import_keeps_of_a_load_run_only_what_keep_bodies_allows(tmp_path: Path) -> None:
+    sent = Exchange(
+        method="GET",
+        url="http://localhost:8080/pets",
+        status_code=503,
+        request_headers={},
+        request_body=None,
+        response_headers={},
+        response_body="Ada Lovelace",
+        duration_ms=1.0,
+    )
+    exemplar = LoadExemplar(reason="first 503", exchange=sent, curl="curl http://localhost:8080")
+    run = make_load("l1", "alpha").model_copy(update={"exemplars": [exemplar]})
+    FileLoadStore(tmp_path / "runs").save_load(run)
+    url = database(tmp_path)
+    upgrade(url)
+    args = ["db", "import", str(tmp_path / "runs"), "--database-url", url, "--keep-bodies", "none"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "Ada" not in SqlLoadStore(url).get_load("alpha", "l1").model_dump_json()

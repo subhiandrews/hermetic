@@ -87,6 +87,16 @@ class FileLoadStore:
                 found.extend(self._index(name))
         return heapq.nlargest(limit, found, key=lambda s: (s.started_at, s.load_id))
 
+    def stored_ids(self) -> list[tuple[str, str]]:
+        """(service, load id) of every record file, readable or not. A listing leaves out one it
+        cannot read, so a caller that must account for each file starts here."""
+        return [
+            (name, path.stem)
+            for name in self._service_names()
+            for path in sorted((self._root / name / LOADS_DIR).glob("*.json"))
+            if path.name != INDEX_NAME
+        ]
+
     def purge_before(self, cutoff: datetime) -> int:
         removed = 0
         for name in self._service_names():

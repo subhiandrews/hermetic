@@ -58,7 +58,7 @@ The clone keeps its `.env` at `docker/.env`; the download keeps it beside the co
 
 ## Load existing history
 
-`hermetic db import` copies a history directory of JSON runs into the database. It is safe to run again: a run that is already there is replaced, never duplicated. With the stack up, from a clone (with the downloaded file, use its path after `-f`):
+`hermetic db import` copies a history directory of JSON runs, test and load runs both, into the database. It is safe to run again: a run that is already there is replaced, never duplicated. With the stack up, from a clone (with the downloaded file, use its path after `-f`):
 
 ```bash
 docker compose -f docker/docker-compose.dashboard.yml run --rm --no-deps \
@@ -75,7 +75,7 @@ By default `hermetic run` records to `.hermetic/runs/` on the machine that ran i
 
 A Developer, Admin or Owner makes a token for their own use: it can only record runs, it names who recorded each one, and it can be revoked by itself.
 
-1. Signed in, send `POST /api/tokens` with `{"name": "laptop"}` and the CSRF header (the dashboard's screen for this comes in a later release; until then use the API, see `docs/api/openapi.json`). The reply holds a `secret` that starts with `hm_`. **It is shown once**: only a hash is kept, so a lost token is replaced, never read back.
+1. Signed in, create one on the Account page, or send `POST /api/tokens` with `{"name": "laptop"}` and the CSRF header (see `docs/api/openapi.json`). You get a secret that starts with `hm_`. **It is shown once**: only a hash is kept, so a lost token is replaced, never read back.
 2. On the machine that runs tests, put it where the CLI looks for the token:
 
    ```bash
@@ -152,13 +152,13 @@ A server on a database (the compose stack) keeps accounts; a server on a directo
 
 1. **Set up mail.** Registration sends a verification link, so the server needs to send email. Set `HERMETIC_PUBLIC_URL` (the address you open the dashboard at) and an SMTP server (`HERMETIC_SMTP_HOST`, `HERMETIC_SMTP_FROM`, and `HERMETIC_SMTP_USER` with `HERMETIC_SMTP_PASSWORD` if it needs a login; port 587 with STARTTLS by default, `HERMETIC_SMTP_SECURITY=ssl` for port 465). Without them registration, resend and password reset are refused with a message saying so. To try it on your own machine, `HERMETIC_LOG_MAIL_LINKS=true` prints the links to the server log instead; anyone who can read that log can use the links, so never leave it on.
 2. **Read the setup code.** At startup the backend prints a one-time setup code to its log (`docker compose -f docker/docker-compose.dashboard.yml logs backend`, look for `setup mode`). It proves you control the server. It is not `HERMETIC_API_TOKEN`, which CI jobs and developers who record runs also hold. A new code is made at every start, and it is only needed while there is no account.
-3. **Register.** `POST /api/auth/register` with your email, a password of 12 or more characters, a workspace name and the setup code (the dashboard's screens for this come in a later release; until then use the API: see `docs/api/openapi.json`). Open the link in the email (valid 24 hours, one use); that creates the workspace with you as its Owner. Then sign in at `POST /api/auth/sign-in`. From then on every read needs a session; the shared `HERMETIC_API_TOKEN` keeps working for `hermetic run --history-dir` until the Owner turns it off, and people can make personal tokens (see "Connect the CLI to a dashboard").
+3. **Register.** On the dashboard's Register screen (or with `POST /api/auth/register`), give your email, a password of 12 or more characters, a workspace name and the setup code. Open the link in the email (valid 24 hours, one use); that creates the workspace with you as its Owner. Then sign in. From then on every read needs a session; the shared `HERMETIC_API_TOKEN` keeps working for `hermetic run --history-dir` until the Owner turns it off, and people can make personal tokens (see "Connect the CLI to a dashboard").
 
 Sessions end after 12 hours idle and after 7 days in any case. Five wrong passwords from one address pause that address for 15 minutes without affecting anyone on another address (so anyone sharing the Owner's address, such as a shared NAT, can pause the Owner's sign-in from it). Guessing from many addresses at once adds a delay of up to a minute, never a lock, but only to an address that has already failed on that account, counted from its own last attempt so other addresses cannot renew it: the Owner signing in from a new address (or after a restart) is never held by it, so attackers rotating addresses cannot keep the Owner out. Guessing across many fresh addresses is bounded only by the per-address limits, the 12-character password minimum and the cost of each check; that is the accepted residual risk (on the order of a thousand guesses an hour from a routed /48). Put the dashboard behind TLS: cookies are marked Secure and a browser will not send them over plain http except to `localhost`.
 
 ### Inviting people
 
-Once you are the Owner, you and any Admin can invite people. This needs mail, exactly like registration: `HERMETIC_PUBLIC_URL` and the SMTP settings above (with none, inviting is refused with a message saying how to set it up). No new flags or variables. The dashboard's screens for this come in a later release; until then use the API (see `docs/api/openapi.json`), signed in as an Owner or Admin, sending the CSRF header on every change as at sign-in:
+Once you are the Owner, you and any Admin can invite people. This needs mail, exactly like registration: `HERMETIC_PUBLIC_URL` and the SMTP settings above (with none, inviting is refused with a message saying how to set it up). No new flags or variables. Use the Members page, or the API (see `docs/api/openapi.json`), signed in as an Owner or Admin, sending the CSRF header on every change as at sign-in:
 
 - `POST /api/invitations` with `{"emails": ["a@example.com", "b@example.com"], "role": "viewer"}` (up to 20 addresses; the role is `admin`, `developer` or `viewer`, default `viewer`; there is no way to invite an Owner). Each address gets a link valid 7 days, one use. An address that is already a member refuses the whole request.
 - `GET /api/members` lists everyone (role, status, last activity) and the open invitations. A Viewer or Developer gets 403 here.
@@ -169,7 +169,7 @@ Once you are the Owner, you and any Admin can invite people. This needs mail, ex
 
 ### The audit trail
 
-An Admin or the Owner (a Viewer or Developer sees nothing) can read what happened: accounts created, sign-ins and locks, invitations, role changes, removals, ownership transfers, token created and revoked, the shared token switched, each run and load run recorded (who, which token, which service and id; never a body) and each export. There is no screen yet; use the API, signed in:
+An Admin or the Owner (a Viewer or Developer sees nothing) can read what happened: accounts created, sign-ins and locks, invitations, role changes, removals, ownership transfers, token created and revoked, the shared token switched, each run and load run recorded (who, which token, which service and id; never a body) and each export. Use the Audit log page, which can also export it, or the API, signed in:
 
 - `GET /api/audit` lists events, newest first. Filter with `person` (a user id from `GET /api/members`), `action` (such as `run.recorded` or `member.role_changed`), and `since` and `until` (ISO 8601; UTC when no zone is given). Page with `limit` (up to 200) and `before` (the `next_before` of the previous page).
 - `GET /api/audit/export?format=csv` (or `format=json`) downloads everything that matches the same filters. The export is itself written to the trail. In the CSV a cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with a single quote, so a name someone chose cannot run as a spreadsheet formula. A browser request that says it comes from another site (`Sec-Fetch-Site: cross-site` or `same-site`) is refused with 403, so a link on another page cannot start an export; opening the URL yourself, the dashboard's own link and scripts that send no such header are served.

@@ -9,7 +9,8 @@ import typer
 
 from hermetic.history import FileRunStore, RunStoreError
 from hermetic.history.extras import DashboardExtraError, needs_dashboard_extra
-from hermetic.history.importer import import_runs
+from hermetic.history.file_load_store import FileLoadStore
+from hermetic.history.importer import import_loads, import_runs
 from hermetic.keep import DEFAULT_KEEP, KeepBodies, parse_keep
 
 DATABASE_URL_ENV = "HERMETIC_DATABASE_URL"
@@ -112,17 +113,26 @@ def import_command(
     database_url: DatabaseUrl,
     keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
-    """Copy the runs in a history directory into the database. Safe to run again."""
+    """Copy the test and load runs in a history directory into the database. Safe to run
+    again."""
     keep = keep_choice(keep_bodies)
     try:
         with needs_dashboard_extra():
+            from hermetic.history.sql_load_store import SqlLoadStore
             from hermetic.history.sql_store import SqlRunStore
 
             destination = SqlRunStore(database_url)
+            load_destination = SqlLoadStore(database_url)
         result = import_runs(FileRunStore(source), destination, keep)
+        loads = import_loads(FileLoadStore(source), load_destination, keep)
     except RunStoreError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
-    typer.echo(f"imported {result.runs} runs from {result.services} services")
+    what = f"{result.runs} runs"
+    if loads.runs:
+        what += f" and {loads.runs} load runs"
+    typer.echo(f"imported {what} from {len(result.services | loads.services)} services")
     if result.skipped:
         typer.echo(f"skipped {result.skipped} runs that could not be read", err=True)
+    if loads.skipped:
+        typer.echo(f"skipped {loads.skipped} load runs that could not be read", err=True)
