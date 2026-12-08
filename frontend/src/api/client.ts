@@ -21,6 +21,8 @@ import type {
   MembersList,
   TestResult,
   TestStatus,
+  LoadRun,
+  LoadSummary,
 } from "./types";
 
 export type { ApiErrorCode };
@@ -186,6 +188,9 @@ async function del<T>(path: string): Promise<T> {
   return (await (await send("DELETE", path, undefined)).json()) as T;
 }
 
+/** The most load runs one list request returns. */
+export const LOAD_LIMIT = 500;
+
 export interface ResultsQuery {
   statuses?: TestStatus[];
   cause?: Cause;
@@ -214,6 +219,11 @@ export const api = {
     get<RunCoverage>(`/api/services/${seg(service)}/runs/${seg(runId)}/coverage`, signal),
   canary: (service: string, runId: string, signal?: AbortSignal) =>
     get<RunCanary>(`/api/services/${seg(service)}/runs/${seg(runId)}/canary`, signal),
+  allLoads: (signal?: AbortSignal) => get<LoadSummary[]>(`/api/loads?limit=${LOAD_LIMIT}`, signal),
+  loads: (service: string, signal?: AbortSignal) =>
+    get<LoadSummary[]>(`/api/services/${seg(service)}/loads?limit=${LOAD_LIMIT}`, signal),
+  load: (service: string, loadId: string, signal?: AbortSignal) =>
+    get<LoadRun>(`/api/services/${seg(service)}/loads/${seg(loadId)}`, signal),
   curls: (service: string, runId: string, cause?: Cause, signal?: AbortSignal) =>
     get<FailedCurls>(
       `/api/services/${seg(service)}/runs/${seg(runId)}/curls${cause ? `?cause=${cause}` : ""}`,

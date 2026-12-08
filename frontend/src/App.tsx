@@ -8,6 +8,8 @@ import { AccountPage } from "./pages/AccountPage";
 import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
 import { AuditPage } from "./pages/AuditPage";
 import { HistoryPage } from "./pages/HistoryPage";
+import { LoadPage } from "./pages/LoadPage";
+import { LoadsPage } from "./pages/LoadsPage";
 import { MembersPage } from "./pages/MembersPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
@@ -58,6 +60,8 @@ export function App({ client }: { client: QueryClient }) {
               <Route path="services/:service" element={<HistoryPage />} />
               <Route path="services/:service/runs/:runId" element={<RunPage />} />
               <Route path="services/:service/runs/:runId/test" element={<TestPage />} />
+              <Route path="services/:service/loads" element={<LoadsPage />} />
+              <Route path="services/:service/loads/:loadId" element={<LoadPage />} />
               {/* Signed in, any role: in setup mode nobody has one, so the 403 page answers. */}
               <Route element={<RequireRole least="viewer" />}>
                 <Route path="account" element={<AccountPage />} />

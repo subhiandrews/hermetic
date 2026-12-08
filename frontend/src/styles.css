@@ -1523,6 +1523,56 @@ select.input {
 .nowrap {
   white-space: nowrap;
 }
-.block {
-  display: block;
+/* Load runs. The three series colours are checked for colour-blind separation on both surfaces. */
+:root {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+  }
+}
+:root[data-theme="dark"] {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+}
+.charts { display: flex; flex-direction: column; gap: 20px; }
+.chart { margin: 0; min-width: 0; }
+.chart-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+.chart-keys { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted-2); }
+.chart-key { display: inline-flex; align-items: center; gap: 6px; }
+.chart-key b { color: var(--text); }
+.chart-svg { display: block; max-width: 100%; touch-action: pan-y; }
+.chart-grid { stroke: var(--border); stroke-width: 1; }
+.chart-tick { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart-line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-dot { fill: currentColor; }
+.chart-marker { stroke: var(--fail-bar); stroke-width: 1; }
+.chart-limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.chart-cursor { stroke: var(--text); stroke-width: 1; }
+.key-stroke { width: 14px; height: 0; border-top: 2px solid currentColor; }
+.tone-s1 { color: var(--series-1); }
+.tone-s2 { color: var(--series-2); }
+.tone-s3 { color: var(--series-3); }
+.tone-asked { color: var(--text); }
+.tone-asked .chart-line { stroke-width: 1.5; stroke-dasharray: 6 4; }
+.key-stroke.tone-asked { border-top-style: dashed; }
+.tone-bad { color: var(--fail-bar); }
+.numbers summary,
+.example summary { cursor: pointer; min-height: 44px; display: list-item; }
+.numbers summary { color: var(--muted-2); padding-top: 10px; }
+.numbers-wrap { max-height: 360px; overflow: auto; }
+.grid-numbers th,
+.grid-numbers td { padding: 4px 12px; }
+.example summary { padding: 12px 20px; overflow-wrap: anywhere; }
+.example-body { padding: 0 20px 20px; }
+.notes { display: flex; flex-direction: column; gap: 8px; font-size: 14px; padding: 16px 20px; }
+.finding h3 { margin: 0; font-size: 15px; }
+.self-start { align-self: flex-start; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.plain-list li:last-child { border-bottom: 0; }

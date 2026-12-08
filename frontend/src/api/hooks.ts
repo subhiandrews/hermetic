@@ -58,4 +58,17 @@ export function useResult(service: string, runId: string, testId: string) {
   });
 }
 
+/** The newest load runs of every service. A server without a load store answers 404. */
+export function useAllLoads() {
+  return useQuery({ queryKey: ["loads"], queryFn: ({ signal }) => api.allLoads(signal) });
+}
+
+export function useLoads(service: string) {
+  return useQuery({ queryKey: ["loads", service], queryFn: ({ signal }) => api.loads(service, signal) });
+}
+
+export function useLoad(service: string, loadId: string) {
+  return useQuery({ queryKey: ["load", service, loadId], queryFn: ({ signal }) => api.load(service, loadId, signal) });
+}
+
 export type { Cause };
