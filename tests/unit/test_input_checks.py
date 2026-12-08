@@ -474,3 +474,38 @@ def test_a_run_sends_only_the_capped_cases_and_says_how_many_were_not(
     valid, *bad = run(tmp_path, service)
     assert len(bad) == 2
     assert valid.warnings == [f"{len(every) - 2} further bad bodies were left out: over the cap"]
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        {"minimum": 3_000_000_000},
+        {"minimum": 2**31 - 1},  # the stand-in is then the smallest legal id
+        {"minimum": 2**31 - 2, "exclusiveMinimum": True},
+        {"minimum": 10**400},  # too large to sample at all
+    ],
+)
+def test_an_integer_id_whose_lowest_value_reaches_the_stand_in_is_not_written_to(
+    tmp_path: Path, bounds: dict[str, Any]
+) -> None:
+    op = body_op("change", USER)
+    schema = {"type": "integer", **bounds}
+    op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
+    source = source_of(tmp_path, "put", op, "/users/{id}")
+    assert source is not None and "pytest.mark.skip" in source and "client" not in source
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_an_id_that_cannot_be_judged_is_not_written_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: bool
+) -> None:
+    def refuse(schema: Any) -> Any:
+        raise ProvisionError("too large")
+
+    if broken:
+        monkeypatch.setattr("hermetic.input_checks.path_value", refuse)
+    op = body_op("change", USER)
+    schema = {"type": "integer" if broken else "number"}
+    op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
+    source = source_of(tmp_path, "put", op, "/users/{id}")
+    assert source is not None and "pytest.mark.skip" in source

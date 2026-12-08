@@ -31,11 +31,11 @@ from hermetic.security.auth import (
     MARKER,
     MAX_SOURCE_CHARS,
     _parts,
-    _path_value,
     build_probe,
     file_name,
     for_request,
     junk_credential,
+    path_value,
     plan,
     render,
     without_examples,
@@ -108,7 +108,7 @@ def test_path_query_header_and_cookie_parameters_are_filled_in_from_their_schema
     assert probe.body is None
 
 
-def test_a_path_value_cannot_add_a_segment_or_a_query(tmp_path: Path) -> None:
+def test_apath_value_cannot_add_a_segment_or_a_query(tmp_path: Path) -> None:
     schema = {"type": "string", "enum": ["a/b?c=d e"]}
     probe = probe_of(
         tmp_path, secured("getThing", parameters=[param("id", "path", schema)]), "/t/{id}"
@@ -505,7 +505,7 @@ def test_an_operation_whose_bound_is_too_large_to_sample_is_skipped_not_fatal(
     assert plan(model, tmp_path / "suite").writes == {}
 
 
-def test_a_path_value_is_never_the_specs_example(tmp_path: Path) -> None:
+def test_apath_value_is_never_the_specs_example(tmp_path: Path) -> None:
     assert without_examples(True) is True  # a boolean schema (3.1) has no example to drop
     schema = {"type": "integer", "example": 42, "default": 7}
     op = secured("getThing", parameters=[param("id", "path", schema)])
@@ -672,7 +672,7 @@ def test_a_file_that_vanishes_between_the_plan_and_the_write_is_not_an_error(
 def test_a_path_id_is_one_no_real_record_has_inside_the_schemas_bounds(
     schema: dict[str, Any], expected: Any
 ) -> None:
-    assert _path_value(schema) == expected
+    assert path_value(schema) == expected
 
 
 def test_the_parts_of_a_schema_that_is_not_one_are_none() -> None:

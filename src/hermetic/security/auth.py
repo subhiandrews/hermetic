@@ -126,7 +126,7 @@ def _parts(schema: Any) -> list[dict[str, Any]]:
     return found
 
 
-def _path_value(schema: Any) -> Any:
+def path_value(schema: Any) -> Any:
     """The value of a path parameter: one no real record is likely to have.
 
     A whole number is the largest 32-bit one the schema's bounds allow (the sampler's smallest
@@ -189,7 +189,7 @@ def build_probe(operation: Operation, credentials: frozenset[str] = frozenset())
     if not buildable:
         return None
     values = {
-        p.name: _path_value(p.json_schema) for p in operation.parameters if p.location == "path"
+        p.name: path_value(p.json_schema) for p in operation.parameters if p.location == "path"
     }
     path = _PATH_PARAMETER.sub(
         lambda m: quote(_text(values.get(m.group(1), BIG_ID)), safe=""), operation.path
