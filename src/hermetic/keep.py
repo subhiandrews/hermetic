@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-from hermetic.contract.load import LoadExemplar, LoadRun
+from hermetic.contract.load import MAX_TEXT, LoadExemplar, LoadRun
 from hermetic.contract.record import Exchange, Outage, RunRecord, TestResult
 from hermetic.history.results import FAILING
 from hermetic.load.series import error_class
@@ -44,15 +44,12 @@ def _without_bodies(exchange: Exchange) -> Exchange:
     )
 
 
-def _curl_without_body(curl: str | None, exchange: Exchange | None) -> str | None:
-    """The curl again, if it may carry a body: rebuilt from the request it was made from, or
-    dropped when that request is not there to rebuild it from."""
-    if curl is None:
+def _curl_again(curl: str | None, exchange: Exchange | None) -> str | None:
+    """The curl of a trimmed request, built again from it. What was sent is never kept: it may
+    carry a body whatever the exchange beside it says, and a server cannot tell. None when there
+    was no curl, or there is no request to build one from."""
+    if curl is None or exchange is None:
         return None
-    if exchange is None:
-        return None
-    if exchange.request_body is None and not exchange.request_body_dropped:
-        return curl
     return build_curl(_without_bodies(exchange))
 
 
@@ -64,7 +61,7 @@ def _result(result: TestResult, keep: KeepBodies) -> TestResult:
         update={
             "exchanges": [_without_bodies(e) for e in result.exchanges],
             "logs": [],
-            "curl": _curl_without_body(result.curl, last),
+            "curl": _curl_again(result.curl, last),
         }
     )
 
@@ -73,7 +70,7 @@ def _outage(outage: Outage) -> Outage:
     return outage.model_copy(
         update={
             "request": _without_bodies(outage.request),
-            "curl": _curl_without_body(outage.curl, outage.request),
+            "curl": _curl_again(outage.curl, outage.request),
             "logs": [],
         }
     )
@@ -95,10 +92,12 @@ def _exemplar(exemplar: LoadExemplar, keep: KeepBodies) -> LoadExemplar:
     # The slowest request is kept for its time, and is often a success.
     if keep == "failures" and error_class(exchange.status_code, exchange.no_response):
         return exemplar
+    curl = _curl_again(exemplar.curl, exchange)
     return exemplar.model_copy(
         update={
             "exchange": _without_bodies(exchange),
-            "curl": _curl_without_body(exemplar.curl, exchange),
+            # `model_copy` checks nothing, so the record's limit is kept here.
+            "curl": curl if curl is None or len(curl) <= MAX_TEXT else None,
         }
     )
 

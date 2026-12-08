@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,9 +17,11 @@ from hermetic.history import FileRunStore
 from hermetic.history.file_load_store import FileLoadStore
 from hermetic.history.importer import import_runs
 from hermetic.keep import KEEP_CHOICES, parse_keep, trim_load, trim_run
+from hermetic.load import command
 from hermetic.report.curl import build_curl
 from hermetic.web import create_app
 from tests.factories import make_record
+from tests.unit.test_load_command import SPEC
 
 PERSON = "Ada Lovelace, 12 St James Square"
 TOKEN = "ingest-token-9c1-ingest-token-9c1"
@@ -150,13 +154,99 @@ def test_the_choice_is_one_of_three_and_empty_is_the_default() -> None:
         parse_keep("some")
 
 
-def test_an_import_stores_what_the_choice_allows(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("keep", "passed", "failed"), [("all", True, True), ("none", False, False)]
+)
+def test_an_import_stores_what_the_choice_allows(
+    tmp_path: Path, keep: str, passed: bool, failed: bool
+) -> None:
     source, destination = FileRunStore(tmp_path / "from"), FileRunStore(tmp_path / "to")
     source.save(_run_record())
-    import_runs(source, destination)
+    import_runs(source, destination, parse_keep(keep))
     (summary,) = destination.list()
-    stored = destination.get(summary.service, summary.run_id)
-    assert stored.results[0].exchanges[0].response_body is None
+    results = destination.get(summary.service, summary.run_id).results
+    assert [r.exchanges[0].response_body == PERSON for r in results] == [passed, failed]
+
+
+@pytest.mark.parametrize("keep", ["failures", "none"])
+def test_a_curl_that_was_sent_in_cannot_carry_a_body_past_the_choice(keep: str) -> None:
+    smuggled = f"curl --data-raw '{PERSON}' http://localhost/pets"
+    clean = _exchange(body=None)
+    result = _result("t::passed", "passed", clean).model_copy(update={"curl": smuggled})
+    record = make_record(results=[result])
+    assert "Ada" not in trim_run(record, parse_keep(keep)).model_dump_json()
+    load = _load_run().model_copy(
+        update={"exemplars": [LoadExemplar(reason="slowest", exchange=clean, curl=smuggled)]}
+    )
+    assert "Ada" not in trim_load(load, parse_keep(keep)).exemplars[0].model_dump_json()
+    if keep == "none":
+        outage = _run_record().outages[0].model_copy(update={"request": clean, "curl": smuggled})
+        assert (
+            "Ada"
+            not in trim_run(make_record(results=[], outages=[outage]), "none").model_dump_json()
+        )
+
+
+def test_a_curl_rebuilt_too_long_for_a_load_record_is_dropped() -> None:
+    long = _exchange(200).model_copy(update={"request_headers": {"x-long": "a" * 3000}})
+    load = _load_run().model_copy(
+        update={"exemplars": [LoadExemplar(reason="slowest", exchange=long, curl="curl x")]}
+    )
+    assert trim_load(load, "failures").exemplars[0].curl is None
+
+
+@pytest.mark.parametrize(("options", "kept"), [([], False), (["--keep-bodies", "all"], True)])
+def test_run_saves_what_it_was_told_to_keep(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], kept: bool
+) -> None:
+    monkeypatch.setattr(
+        "hermetic.runner.execute_suite", lambda *args, **kwargs: _run_record().results
+    )
+    (tmp_path / "suite").mkdir()
+    history = str(tmp_path / "runs")
+    arguments = ["run", str(tmp_path / "suite"), "--target", "http://localhost:1"]
+    arguments += ["--service", "pets", "--history-dir", history]
+    result = CliRunner().invoke(cli.app, [*arguments, *options])
+    assert result.exit_code == 1, result.output  # one test failed
+    store = FileRunStore(tmp_path / "runs")
+    passed = store.get("pets", store.list()[0].run_id).results[0]
+    assert (passed.exchanges[0].response_body == PERSON) is kept
+
+
+@pytest.mark.parametrize(("options", "kept"), [([], False), (["--keep-bodies", "all"], True)])
+def test_load_saves_what_it_was_told_to_keep(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], kept: bool
+) -> None:
+    monkeypatch.setattr(command, "load", lambda *args, **kwargs: _load_run())
+    spec = tmp_path / "openapi.json"
+    spec.write_text(json.dumps(SPEC))
+    arguments = ["load", "--spec", str(spec), "--target", "http://localhost"]
+    result = CliRunner().invoke(
+        cli.app, [*arguments, "--history-dir", str(tmp_path / "runs"), *options]
+    )
+    assert result.exit_code == 0, result.output
+    slowest = FileLoadStore(tmp_path / "runs").get_load("pets", "r1").exemplars[1]
+    assert (slowest.exchange.response_body == PERSON) is kept
+
+
+@pytest.mark.parametrize(("options", "kept"), [([], True), (["--keep-bodies", "none"], False)])
+def test_serve_hands_its_choice_to_the_server(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], kept: bool
+) -> None:
+    monkeypatch.setenv("HERMETIC_API_TOKEN", TOKEN)
+    served: list[Any] = []
+    monkeypatch.setattr("uvicorn.run", lambda app, **kwargs: served.append(app))
+    result = CliRunner().invoke(cli.app, ["serve", "--history-dir", str(tmp_path), *options])
+    assert result.exit_code == 0, result.output
+    record = _run_record()
+    answer = TestClient(served[0], base_url="http://localhost").post(
+        f"/api/services/{record.service}/runs",
+        content=record.model_dump_json(),
+        headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+    )
+    assert answer.status_code == 201, answer.text
+    failed = FileRunStore(tmp_path).get(record.service, record.run_id).results[1]
+    assert (failed.exchanges[0].response_body == PERSON) is kept
 
 
 @pytest.mark.parametrize(("keep", "kept"), [("failures", False), ("all", True)])

@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { requestText, responseText } from "./TestPage";
 import { detail, renderApp, run, stubApi } from "../test/helpers";
 
 const RUN = "20261202T094210Z-a3f9c1";
@@ -135,5 +136,20 @@ describe("Test detail", () => {
     });
     renderApp(URL);
     expect(await screen.findByRole("alert")).toHaveTextContent("this test was not found.");
+  });
+});
+
+describe("A body that was not kept", () => {
+  it("is said to be missing on purpose, in the request and the response", () => {
+    const sent = {
+      ...detail().exchanges[0]!,
+      request_body: null,
+      response_body: null,
+      request_body_dropped: true,
+      response_body_dropped: true,
+    };
+    expect(requestText(sent)).toContain("(the body was not kept)");
+    expect(responseText({ ...sent, status_code: 200 })).toContain("(the body was not kept)");
+    expect(requestText({ ...sent, request_body_dropped: false })).not.toContain("not kept");
   });
 });
