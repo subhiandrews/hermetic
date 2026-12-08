@@ -63,6 +63,8 @@ To record how much of the service's own code the tests ran, have the service wri
 
 To find the request rate at which a running service breaks, use `hermetic load --target http://localhost:8080 --spec openapi.yaml`. It sends only the spec's safe `GET`s, climbs from 5 to 50 requests a second inside a five-minute time box, and reports where latency or errors went over the limit (`--slo p99=500ms,errors=1%`), with a command to see it again. It never runs as part of `hermetic run`, and it refuses a target on another machine unless you name it with `--allow-remote-load`. See Load runs in [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md).
 
+Request and response bodies and service log lines are kept only for what failed, because they can hold personal data. `--keep-bodies all` keeps every one, `--keep-bodies none` keeps none; see Safety in [`docs/architecture.md`](https://github.com/subhiandrews/hermetic/blob/main/docs/architecture.md).
+
 ## Dashboard
 
 The dashboard lists the services (version, latest run, a trend of their last 20 runs), each service's runs, the failures of a run grouped by cause with a `curl` to reproduce each, and every test's request, response and logs. It is optional and installed separately from the CLI: a React app (`frontend/`) served by nginx, over the API that `hermetic serve` provides, over a PostgreSQL database. The page loads nothing from another origin and is served with a strict content security policy.

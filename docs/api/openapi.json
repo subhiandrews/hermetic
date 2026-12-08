@@ -827,6 +827,11 @@
             "title": "Request Body Complete",
             "type": "boolean"
           },
+          "request_body_dropped": {
+            "default": false,
+            "title": "Request Body Dropped",
+            "type": "boolean"
+          },
           "request_headers": {
             "additionalProperties": {
               "type": "string"
@@ -844,6 +849,11 @@
               }
             ],
             "title": "Response Body"
+          },
+          "response_body_dropped": {
+            "default": false,
+            "title": "Response Body Dropped",
+            "type": "boolean"
           },
           "response_headers": {
             "additionalProperties": {

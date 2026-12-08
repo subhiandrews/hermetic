@@ -126,6 +126,7 @@ Set these in `docker/.env` (or the environment).
 |---|---|---|
 | `HERMETIC_DB_PASSWORD` | none, required | The database password. Letters and digits only |
 | `HERMETIC_API_TOKEN` | none | The legacy shared token that lets `hermetic run --history-dir <url>` record runs; 32 or more characters. Deprecated once the dashboard has accounts: use personal API tokens, and turn this off (see "Turning off the shared token"). On the CLI side the same variable holds the personal token |
+| `HERMETIC_KEEP_BODIES` | `failures` | Which request and response bodies and log lines the server stores of what is sent to it: `failures` (of what failed), `all` or `none`. They can hold personal data. Runs already stored are not rewritten |
 | `HERMETIC_BIND` | `127.0.0.1` | The address the page is published on |
 | `HERMETIC_PORT` | `8080` | The port it is published on |
 

@@ -34,6 +34,7 @@ from hermetic.history import (
     TestResult,
 )
 from hermetic.ingest import ServiceModel
+from hermetic.keep import DEFAULT_KEEP, KeepBodies, trim_run
 from hermetic.logs import LogSource
 from hermetic.redact import mask_prose, redact_url, url_secrets
 from hermetic.report import ReportSink, SinkError
@@ -167,6 +168,7 @@ def run_suite(
     coverage: tuple[str, CoverageSource] | None = None,
     canary: bool = True,
     fail_on_break: bool = False,
+    keep: KeepBodies = DEFAULT_KEEP,
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
 
@@ -182,6 +184,9 @@ def run_suite(
     `model`, and without a read to use the record says so. They change no result. With
     `fail_on_break`, a recorded break also sets `record.canary.fails_run`, which the caller turns
     into a failing exit code; no test's status or cause changes.
+
+    `keep` says which request and response bodies and log lines the saved and published record
+    holds (`keep.py`); it is applied last, so causes and coverage are read from all of them.
 
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
@@ -244,6 +249,7 @@ def run_suite(
         if canary
         else None,
     )
+    record = trim_run(record, keep)
     try:
         store.save(record)
     except RunStoreError as exc:

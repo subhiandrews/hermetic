@@ -49,6 +49,8 @@ def build_curl(exchange: Exchange) -> str:
         parts += ["--data-raw", shlex.quote(exchange.request_body)]
     parts.append(shlex.quote(exchange.url))
     command = " ".join(parts)
-    if exchange.request_body is not None and not exchange.request_body_complete:
+    if exchange.request_body_dropped:
+        command += "  # the request body was not kept"
+    elif exchange.request_body is not None and not exchange.request_body_complete:
         command += "  # the request had a binary or oversized body that is not reproduced here"
     return command

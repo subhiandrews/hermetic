@@ -1172,12 +1172,22 @@ export interface components {
              * @default true
              */
             request_body_complete?: boolean;
+            /**
+             * Request Body Dropped
+             * @default false
+             */
+            request_body_dropped?: boolean;
             /** Request Headers */
             request_headers: {
                 [key: string]: string;
             };
             /** Response Body */
             response_body: string | null;
+            /**
+             * Response Body Dropped
+             * @default false
+             */
+            response_body_dropped?: boolean;
             /** Response Headers */
             response_headers: {
                 [key: string]: string;

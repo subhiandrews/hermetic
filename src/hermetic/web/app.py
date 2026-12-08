@@ -53,6 +53,7 @@ from hermetic.history import (
 from hermetic.history.accounts import AccountError
 from hermetic.history.load_store import LoadStore
 from hermetic.history.store import AttributingRunStore, Attribution
+from hermetic.keep import DEFAULT_KEEP, KeepBodies, trim_run
 from hermetic.net import LOOPBACK_NAMES
 from hermetic.web.auth.audit_routes import add_audit_routes
 from hermetic.web.auth.member_routes import add_member_routes
@@ -303,6 +304,7 @@ def create_app(
     ingest_token: str | None = None,
     accounts: Accounts | None = None,
     loads: LoadStore | None = None,
+    keep: KeepBodies = DEFAULT_KEEP,
 ) -> FastAPI:
     """The app over `store`. `allowed_hosts` are the host names it answers to; "*" allows any.
 
@@ -313,6 +315,8 @@ def create_app(
 
     With `loads` the app also serves and accepts load runs (non-functional runs); without it
     those routes do not exist.
+
+    `keep` is which bodies and log lines are stored of what is sent in, whatever the sender kept.
     """
     if accounts is not None:
         if not hasattr(store, "save_attributed"):
@@ -564,6 +568,8 @@ def create_app(
             record = await run_in_threadpool(mask_record, record)
         except Unmaskable as exc:
             raise HTTPException(422, str(exc)) from None
+        # After masking, which learns credentials from bodies that are about to go.
+        record = trim_run(record, keep)
         try:
             if actor is None or accounts is None:
                 await run_in_threadpool(save_run, record)  # file I/O must not block the loop
@@ -709,6 +715,6 @@ def create_app(
     if loads is not None:
         from hermetic.web.load_routes import add_load_routes  # it imports ErrorBody from here
 
-        add_load_routes(app, loads, authorize, _bearer, accounts)
+        add_load_routes(app, loads, authorize, _bearer, accounts, keep)
 
     return app
