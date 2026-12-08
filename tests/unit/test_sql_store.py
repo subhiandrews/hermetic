@@ -518,6 +518,12 @@ def test_the_migrations_build_exactly_the_tables_the_store_uses(url: str) -> Non
     assert differences == []
 
 
+# Tables no release deletes rows from, so a reference to one never refuses a delete.
+NEVER_DELETED = ("services", "orgs")
+# Shipped before the rule on references, and in every release that works with a newer database.
+REFERENCES_USERS = ("0006_members.py", "0007_tokens.py")
+
+
 def _breaks_older_releases(source: str) -> list[str]:
     """What in a migration would lose an older release data or refuse its writes."""
     found = [
@@ -547,17 +553,30 @@ def _breaks_older_releases(source: str) -> list[str]:
             return call.args[position]
         return next((k.value for k in call.keywords if k.arg == name), None)
 
-    def true(call: ast.Call, name: str) -> bool:
-        return any(k.arg == name and ast.unparse(k.value) == "True" for k in call.keywords)
+    def not_literally(call: ast.Call, name: str, value: str) -> bool:
+        """Whether `name` is given and is anything but `value`: a variable is not read."""
+        return any(k.arg == name and ast.unparse(k.value) != value for k in call.keywords)
 
-    # A table the same script creates has no older writer, so it may have any rule.
+    # A table the same script creates has no older writer, so a unique index on it is fine.
     created = {
         ast.unparse(table)
         for call in calls
         if named(call) == "create_table" and (table := argument(call, 0, "name")) is not None
     }
+    # But a reference from it can refuse an older release's delete of the row referred to.
+    safe = {*created, *(repr(table) for table in NEVER_DELETED)}
     for call in calls:
-        if named(call) == "create_index" and true(call, "unique"):
+        if named(call) == "ForeignKeyConstraint":
+            found.append("a table-level foreign key")
+        if named(call) == "ForeignKey":
+            target = argument(call, 0, "column")
+            text_of = target.value if isinstance(target, ast.Constant) else None
+            referred = str(text_of).split(".")[0]
+            ondelete = argument(call, 99, "ondelete")
+            removes = ondelete is not None and ast.unparse(ondelete) in ("'CASCADE'", "'SET NULL'")
+            if repr(referred) not in safe and not removes:
+                found.append("a reference that can refuse a delete")
+        if named(call) == "create_index" and not_literally(call, "unique", "False"):
             table = argument(call, 1, "table_name")
             if table is None or ast.unparse(table) not in created:
                 found.append("a unique index on an existing table")
@@ -568,12 +587,12 @@ def _breaks_older_releases(source: str) -> list[str]:
             found.append("a column this check cannot read")
             continue
         inner = {named(node) for node in ast.walk(column) if isinstance(node, ast.Call)}
-        if inner & {"ForeignKey", "UniqueConstraint", "CheckConstraint"} or true(column, "unique"):
+        if inner & {"ForeignKey", "UniqueConstraint", "CheckConstraint"} or not_literally(
+            column, "unique", "False"
+        ):
             found.append("a column with a constraint")
         # An older release inserts rows without the column.
-        required = any(
-            k.arg == "nullable" and ast.unparse(k.value) == "False" for k in column.keywords
-        )
+        required = not_literally(column, "nullable", "True")
         if required and not any(k.arg == "server_default" for k in column.keywords):
             found.append("a required column with no default")
     return found
@@ -587,7 +606,10 @@ def test_migrations_only_add() -> None:
     scripts = sorted(versions.glob("[0-9]*.py"))
     assert scripts
     for script in scripts:
-        assert _breaks_older_releases(script.read_text()) == [], script.name
+        found = _breaks_older_releases(script.read_text())
+        if script.name in REFERENCES_USERS:
+            found = [what for what in found if what != "a reference that can refuse a delete"]
+        assert found == [], script.name
 
 
 @pytest.mark.parametrize(
@@ -602,6 +624,11 @@ def test_migrations_only_add() -> None:
         'op.add_column("runs", make_column())',
         'with op.batch_alter_table("runs") as table: pass',
         'op.create_unique_constraint("u", "runs", ["a"])',
+        'op.create_index("i", "runs", ["a"], unique=flag)',
+        'op.create_table("t", sa.Column("r", sa.Integer, sa.ForeignKey("runs.id")))',
+        'op.create_table("t", sa.Column("r", sa.ForeignKey("runs.id", ondelete="RESTRICT")))',
+        'op.create_table("t", sa.ForeignKeyConstraint(["r"], ["runs.id"]))',
+        'op.create_table("t")\nop.create_index("i", "runs", ["a"], unique=True)',
     ],
 )
 def test_the_migration_check_refuses_what_would_break_an_older_release(body: str) -> None:
@@ -613,5 +640,8 @@ def test_the_migration_check_allows_additions() -> None:
         'op.create_table("t", sa.Column("a", sa.Integer, unique=True))\n'
         'op.create_index("i", "t", ["a"], unique=True)\n'
         'op.create_index("j", "runs", ["a"])\n'
+        'op.create_table("u", sa.Column("t", sa.ForeignKey("t.a")))\n'
+        'op.create_table("v", sa.Column("s", sa.ForeignKey("services.id")))\n'
+        'op.create_table("w", sa.Column("r", sa.ForeignKey("runs.id", ondelete="CASCADE")))\n'
         'op.add_column("runs", sa.Column("b", sa.Integer, nullable=False, server_default="0"))\n'
     )
