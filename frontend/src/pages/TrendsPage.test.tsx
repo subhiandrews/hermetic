@@ -52,6 +52,9 @@ describe("Trends", () => {
       expect(within(tests).getByRole("img", { name })).toBeInTheDocument();
     }
     const charts = within(tests).getByRole("group", { name: /arrow keys/ });
+    fireEvent.keyDown(charts, { key: "ArrowLeft" }); // the first press lands on the newest run
+    expect(within(tests).getByText("9", { selector: "b" })).toBeInTheDocument();
+    fireEvent.keyDown(charts, { key: "Escape" });
     fireEvent.keyDown(charts, { key: "ArrowRight" });
     expect(within(tests).getByRole("status")).toHaveTextContent("v3.2.1");
     expect(within(tests).getByText("3", { selector: "b" })).toBeInTheDocument(); // the older run
@@ -86,6 +89,16 @@ describe("Trends", () => {
     await user.selectOptions(within(stress).getByRole("combobox", { name: "Profile" }), "ramp 5 to 3,000 req/s");
     expect(within(stress).queryByText(/not all comparable/)).not.toBeInTheDocument();
     expect(within(stress).getByRole("img", { name: /Peak rate without errors over runs, highest 3,000/ })).toBeInTheDocument();
+  });
+
+  it("says when the load runs could not be read, instead of showing none", async () => {
+    stubApi({
+      "/api/services/petclinic/runs$": () => [],
+      "/api/services/petclinic/loads$": () => new Response("{}", { status: 500 }),
+    });
+    renderApp(URL);
+    expect(await screen.findByText("Could not load the load runs.")).toBeInTheDocument();
+    expect(screen.queryByText("There is nothing to chart yet.")).not.toBeInTheDocument();
   });
 
   it("shows the test trends of a server without load storage, and says when there is nothing", async () => {

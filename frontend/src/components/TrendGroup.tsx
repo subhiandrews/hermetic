@@ -37,7 +37,7 @@ export function TrendGroup({ label, runs, charts }: { label: string; runs: Trend
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "Enter" && at !== null) return open(at);
     const next: Record<string, number | null> = {
-      ArrowLeft: Math.max(0, (at ?? end) - 1),
+      ArrowLeft: at === null ? end : Math.max(0, at - 1),
       ArrowRight: at === null ? 0 : Math.min(end, at + 1),
       Home: 0,
       End: end,

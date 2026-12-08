@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { LOAD_LIMIT, RUN_LIMIT } from "../api/client";
+import { ApiError, LOAD_LIMIT, RUN_LIMIT } from "../api/client";
 import { useLoads, useRuns } from "../api/hooks";
 import type { LoadSummary, RunSummary } from "../api/types";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
@@ -148,6 +148,7 @@ export function TrendsPage() {
   const loaded = [...(loads.data ?? [])].reverse();
   const kinds = [...new Set(loaded.map((load) => load.kind))].sort().reverse(); // stress before soak
   // A server without load storage answers 404 to the load list; that is no error here.
+  const loadsFailed = loads.isError && !(loads.error instanceof ApiError && loads.error.status === 404);
   const settled = !runs.isPending && !loads.isPending;
 
   return (
@@ -165,7 +166,8 @@ export function TrendsPage() {
       </div>
       {!settled ? <Loading what="the history" /> : null}
       {runs.isError ? <ErrorNote error={runs.error} what="the test runs" onRetry={() => void runs.refetch()} /> : null}
-      {settled && runs.isSuccess && tests.length === 0 && loaded.length === 0 ? (
+      {loadsFailed ? <ErrorNote error={loads.error} what="the load runs" onRetry={() => void loads.refetch()} /> : null}
+      {settled && runs.isSuccess && !loadsFailed && tests.length === 0 && loaded.length === 0 ? (
         <div className="card notice">
           <p>There is nothing to chart yet.</p>
         </div>
@@ -181,7 +183,7 @@ export function TrendsPage() {
       ))}
       {tests.length > 0 || loaded.length > 0 ? (
         <p className="foot">
-          The dashboard removes records older than its retention period (90 days unless changed).
+          Records the server has removed as older than its retention period are not here.
           {tests.length >= RUN_LIMIT ? ` Only the newest ${RUN_LIMIT} test runs are shown.` : ""}
           {loaded.length >= LOAD_LIMIT ? ` Only the newest ${LOAD_LIMIT} load runs are shown.` : ""}
         </p>
