@@ -334,7 +334,9 @@ def test_requests_the_generator_did_not_send_are_not_held_against_the_service() 
     assert mostly_behind.broke == () and mostly_behind.limited
     mostly_full = judge(_stats(skipped=50, behind=10), SLO)
     assert mostly_full.broke == ("saturation",) and not mostly_full.limited
-    assert "50 of 150" in mostly_full.evidence[0]
+    assert "50 of 150" in mostly_full.evidence[0] and mostly_full.evidence[0].endswith("for 40")
+    tied = judge(_stats(skipped=50, behind=25), SLO)
+    assert tied.broke == ("saturation",) and not tied.limited
     # Over a tenth only together, and most of them the service's.
     together = judge(_stats(sent=890, skipped=110, behind=40), SLO)
     assert together.broke == ("saturation",) and not together.limited

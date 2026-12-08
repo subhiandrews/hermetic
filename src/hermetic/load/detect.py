@@ -63,13 +63,14 @@ def judge(stats: StepStats, slo: LoadSLO) -> Verdict:
     limited = False
     if planned and stats.skipped / planned > SKIPPED_LIMIT:
         missed = f"{stats.skipped} of {planned} requests due were not sent"
+        full = stats.skipped - stats.behind
         # Blamed on whichever caused most of them; on the service when they are equal.
-        if stats.behind > stats.skipped - stats.behind:
+        if stats.behind > full:
             limited = True
-            evidence.append(f"{missed}: the load generator fell behind")
+            evidence.append(f"{missed}: the load generator fell behind for {stats.behind}")
         else:
             broke.append(SATURATION)
-            evidence.append(f"{missed}: too many were already waiting")
+            evidence.append(f"{missed}: too many were already waiting for {full}")
     gone = sum(stats.errors.get(name, 0) for name in _GONE)
     outage = stats.completed > 0 and gone == stats.completed
     return Verdict(tuple(broke), tuple(evidence), outage, limited)
