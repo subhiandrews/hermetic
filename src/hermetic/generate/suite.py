@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from hermetic import input_checks
+from hermetic import coded_tests, input_checks
 from hermetic.coded_tests import CodedTestError
 from hermetic.contract.record import SuiteChange
 from hermetic.diffing import SuitePlan, plan_changes
@@ -165,7 +165,7 @@ def pending_changes(
         )
         for entry in plan.dropped
     )
-    return [*changes, *security_pending(probes), *security_pending(checks)]
+    return [*changes, *security_pending(probes), *coded_tests.pending(checks)]
 
 
 def generate_suite(
@@ -355,7 +355,7 @@ def generate_suite(
     entries = _next_entries(manifest, plan, author.prompt_version, reasons, docs, related)
     save_manifest(manifest_path, Manifest(entries=entries))
     changes.extend(security_apply(probes, suite_dir))  # code writes them: free to redo
-    changes.extend(security_apply(checks, suite_dir))
+    changes.extend(coded_tests.apply(checks, suite_dir))
     return changes
 
 

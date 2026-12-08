@@ -9,10 +9,10 @@ Where the valid body was refused too, or the answer is one that says nothing of 
 redirect, 401, 403, 404, 409, 429), the result says that nothing was shown.
 
 A bad body can be accepted and change data, so a PUT, PATCH or DELETE with no id in its path (it
-acts on whatever the caller is) is skipped, one with an id is sent to an id no record is likely
-to have, and one whose id cannot be made so (named values, a pattern, a maximum) is skipped. The
-tests run after every other test, so one that leaves the service broken does not fail the ones
-that came before.
+acts on whatever the caller is) is skipped. A path id is given a value no record is likely to
+have, and an operation, a POST too, whose id cannot be made so (named values, a pattern, a
+maximum) is skipped. The tests run after every other test, so one that leaves the service broken
+does not fail the ones that came before.
 """
 
 from __future__ import annotations
@@ -43,11 +43,14 @@ KIND = coded_tests.Kind(
     what="input check",
     added="input checks for an operation that takes a JSON body",
     modified="the operation changed in the spec",
-    dropped="the operation was removed, or no longer takes a JSON body",
+    dropped="the operation was removed, or no longer takes a JSON object body",
 )
 SKIPPED = (
     "not sent: with no id in the path this acts on the caller's own record, which a bad body "
     "that is accepted could change"
+)
+SKIPPED_BUILD = (
+    "not written: a bound in the spec is too large to sample, or the module would be too large"
 )
 SKIPPED_ID = (
     "not sent: the spec limits the id in the path to values a real record may have, which a bad "
@@ -162,7 +165,7 @@ def _walk(schema: dict[str, Any]) -> _Body:
 
 
 def cases(schema: dict[str, Any], *, required_body: bool) -> list[Case]:
-    """The bad bodies for `schema`, the broadest first, at most `MAX_CASES`."""
+    """The bad bodies for `schema`, the broadest first. A module holds the first `MAX_CASES`."""
     body = _walk(schema)
     found: list[Case] = []
     if required_body:
@@ -190,7 +193,7 @@ def cases(schema: dict[str, Any], *, required_body: bool) -> list[Case]:
         (f"unknown_field_{'_'.join(p)}".rstrip("_"), "set", (*p, "hermeticUnknownField"), "x")
         for p in body.closed
     ]
-    return found[:MAX_CASES]
+    return found
 
 
 def _valid_body(fields: list[tuple[Field, dict[str, Any], bool]]) -> dict[str, Any]:
@@ -286,24 +289,24 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
     mark = [f"@pytest.mark.operation({operation.operation_id!r})", "@pytest.mark.hermetic_last"]
     parameters = [_unlikely(p) for p in operation.parameters]
     ids = [p for p in parameters if p.location == "path"]
-    if operation.method != "POST":
-        if not ids:
-            return _skipped(mark, SKIPPED)
-        if not all(_safe_id(p) for p in ids):
-            return _skipped(mark, SKIPPED_ID)
+    if operation.method != "POST" and not ids:
+        return _skipped(mark, SKIPPED)
+    if not all(_safe_id(p) for p in ids):
+        return _skipped(mark, SKIPPED_ID)
     # A parameter that carries a credential is left to the run's own, never sampled over it.
     carriers = frozenset(s.name.lower() for s in model.security_schemes.values() if s.name)
     assert operation.request_body is not None  # it has a JSON schema
     try:
-        found = cases(schema, required_body=operation.request_body.required)
+        every = cases(schema, required_body=operation.request_body.required)
+        found = every[:MAX_CASES]
         fields = _walk(schema).fields
         body = _valid_body(fields)
         # The same path, query and header values as a probe: required ones only, and ids that
         # no record is likely to have. The body is built here, so an optional one counts too.
         bare = {"request_body": None, "parameters": parameters}
         probe = build_probe(operation.model_copy(update=bare), carriers)
-    except ProvisionError:  # a bound in the spec too large to sample
-        return None
+    except ProvisionError:
+        return _skipped(mark, SKIPPED_BUILD)
     if not fields or probe is None:
         return None
     refuses = any(r.status.upper() in ("400", "422", "4XX") for r in operation.responses)
@@ -327,6 +330,7 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         f"DECLARES_REFUSAL = {refuses!r}  # the spec declares a 400, 422 or 4XX",
         f"UNRELATED = {UNRELATED!r}  # refusals that say nothing of the body",
         f"CASES = {found!r}",
+        f"LEFT_OUT = {len(every) - len(found)}  # cases over the cap, not sent",
         f"NAMES = {names!r}",
         "_VALID = []  # the status the valid body got, once it has been sent",
         "",
@@ -365,6 +369,8 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "    assert status < 500, f'the service answered {status} to a valid body'",
         "    if status >= 300:",
         "        hermetic_warn(f'the valid body got {status}, so refusals here prove nothing')",
+        "    if LEFT_OUT:",
+        "        hermetic_warn(f'{LEFT_OUT} further bad bodies were left out: over the cap')",
         "",
         "",
         *mark,
@@ -392,7 +398,7 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "        hermetic_warn(f'{name}: refused, but so was the valid body ({valid})')",
     ]
     source = "\n".join(lines) + "\n"
-    return source if len(source) <= MAX_SOURCE_CHARS else None
+    return source if len(source) <= MAX_SOURCE_CHARS else _skipped(mark, SKIPPED_BUILD)
 
 
 def plan(model: ServiceModel, suite_dir: Path, *, enabled: bool = True) -> coded_tests.Plan:

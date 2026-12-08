@@ -135,9 +135,11 @@ def test_a_text_id_is_one_no_record_has_where_the_schema_allows(
     assert source is not None and f"PATH = {path!r}" in source
 
 
-def test_the_number_of_cases_is_capped() -> None:
+def test_the_number_of_cases_is_capped_and_the_rest_counted(tmp_path: Path) -> None:
     schema = {"properties": {f"f{n}": {"type": "string"} for n in range(40)}}
-    assert len(cases(schema, required_body=True)) == MAX_CASES
+    every = cases(schema, required_body=True)
+    source = source_of(tmp_path, "post", body_op("make", schema))
+    assert source is not None and f"LEFT_OUT = {len(every) - MAX_CASES} " in source
 
 
 # --- which operations ------------------------------------------------------------------------
@@ -173,21 +175,23 @@ def test_a_get_gets_nothing(tmp_path: Path) -> None:
     assert source_of(tmp_path, "get", body_op("read", USER)) is None
 
 
-def test_a_module_too_large_to_keep_is_not_written(
+def test_a_module_too_large_to_keep_is_listed_as_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("hermetic.input_checks.MAX_SOURCE_CHARS", 100)
-    assert source_of(tmp_path, "post", body_op("big", USER)) is None
+    source = source_of(tmp_path, "post", body_op("big", USER))
+    assert source is not None and "not written" in source and "client" not in source
 
 
-def test_a_bound_too_large_to_sample_gets_nothing(
+def test_a_bound_too_large_to_sample_is_listed_as_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(schema: Any) -> Any:
         raise ProvisionError("too large")
 
     monkeypatch.setattr("hermetic.input_checks.sample", refuse)
-    assert source_of(tmp_path, "post", body_op("make", USER)) is None
+    source = source_of(tmp_path, "post", body_op("make", USER))
+    assert source is not None and "not written" in source
 
 
 def test_fields_that_may_be_new_each_time_are(tmp_path: Path) -> None:
@@ -394,11 +398,14 @@ def test_the_checks_run_after_every_other_test(service: str, tmp_path: Path) -> 
         True,
     ],
 )
-def test_a_write_whose_id_may_be_a_real_records_is_skipped(tmp_path: Path, schema: Any) -> None:
+@pytest.mark.parametrize("method", ["put", "post"])
+def test_a_write_whose_id_may_be_a_real_records_is_skipped(
+    tmp_path: Path, schema: Any, method: str
+) -> None:
     op = body_op("change", USER)
     op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
     spec = {"openapi": "3.1.0", "info": {"title": "T", "version": "1"}}
-    spec["paths"] = {"/users/{id}": {"put": op}}
+    spec["paths"] = {"/users/{id}": {method: op}}
     (tmp_path / "s.json").write_text(json.dumps(spec))
     model = ingest(tmp_path / "s.json")
     source = render(model.operations[0], model)
