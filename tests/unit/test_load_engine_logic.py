@@ -334,7 +334,10 @@ def test_requests_the_generator_did_not_send_are_not_held_against_the_service() 
     assert mostly_behind.broke == () and mostly_behind.limited
     mostly_full = judge(_stats(skipped=50, behind=10), SLO)
     assert mostly_full.broke == ("saturation",) and not mostly_full.limited
-    assert "40 of 150" in mostly_full.evidence[0]
+    assert "50 of 150" in mostly_full.evidence[0]
+    # Over a tenth only together, and most of them the service's.
+    together = judge(_stats(sent=890, skipped=110, behind=40), SLO)
+    assert together.broke == ("saturation",) and not together.limited
     assert judge(_stats(skipped=5, behind=5), SLO) == Verdict()
 
 
@@ -344,3 +347,10 @@ def test_a_level_the_generator_could_not_offer_is_not_called_healthy() -> None:
     results = [_result(RAMP, 10), limited, _result(RAMP, 30, ("latency",))]
     (found,) = findings(results, _repro)
     assert found.title == "breaks at 30 rps (healthy at 10 rps)"
+
+
+def test_a_breach_the_generator_could_not_repeat_stays_a_finding() -> None:
+    again = replace(_result(CONFIRM, 20), verdict=Verdict(limited=True))
+    results = [_result(RAMP, 10), _result(RAMP, 20, ("latency",)), again, _result(RECOVERY, 10)]
+    (found,) = findings(results, _repro)
+    assert found.kind == "latency_knee" and "could not send" in str(found.confidence)

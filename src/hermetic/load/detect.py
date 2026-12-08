@@ -62,16 +62,14 @@ def judge(stats: StepStats, slo: LoadSLO) -> Verdict:
     planned = stats.sent + stats.skipped
     limited = False
     if planned and stats.skipped / planned > SKIPPED_LIMIT:
-        full = stats.skipped - stats.behind
-        if full / planned > SKIPPED_LIMIT and full >= stats.behind:
-            broke.append(SATURATION)
-            evidence.append(f"{full} of {planned} requests due were not sent: too many waiting")
-        else:
+        missed = f"{stats.skipped} of {planned} requests due were not sent"
+        # Blamed on whichever caused most of them; on the service when they are equal.
+        if stats.behind > stats.skipped - stats.behind:
             limited = True
-            evidence.append(
-                f"{stats.skipped} of {planned} requests due were not sent: "
-                "the load generator fell behind"
-            )
+            evidence.append(f"{missed}: the load generator fell behind")
+        else:
+            broke.append(SATURATION)
+            evidence.append(f"{missed}: too many were already waiting")
     gone = sum(stats.errors.get(name, 0) for name in _GONE)
     outage = stats.completed > 0 and gone == stats.completed
     return Verdict(tuple(broke), tuple(evidence), outage, limited)
@@ -116,10 +114,13 @@ def findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFinding]:
             continue
         following = results[index + 1] if index + 1 < len(results) else None
         if following is not None and following.step.phase == CONFIRM:
-            if not following.verdict.broke and not following.verdict.outage:
+            if following.verdict.broke or following.verdict.outage:
+                confidence = None
+            elif following.verdict.limited:  # neither seen again nor cleared
+                confidence = "not confirmed: the load generator could not send that rate again"
+            else:
                 unconfirmed.append(result)
                 continue
-            confidence = None
         elif following is not None and following.step.phase == RECOVERY:
             confidence = "not run again: the second level to break"
         else:
