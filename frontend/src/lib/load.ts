@@ -151,8 +151,8 @@ export function metricUnit(name: string): { title: string; unit: string; scale: 
 
 /** Round axis steps from zero to at or above `max`: 0, 50, 100, 150. */
 export function ticks(max: number, count = 4): number[] {
-  // A tiny maximum would underflow the step to zero and never reach the top. Nothing below 0.04 can
-  // be labelled with two decimals anyway.
+  // A tiny maximum would underflow the step to zero and never reach the top. A floor of 0.04 keeps
+  // the four default steps at 0.01 or more, the finest a two-decimal label can tell apart.
   const top = max > 0 && Number.isFinite(max) ? Math.max(max, 0.04) : 1;
   const rough = top / count;
   const power = 10 ** Math.floor(Math.log10(rough));

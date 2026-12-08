@@ -104,6 +104,7 @@ describe("Load run list", () => {
     });
     const view = renderApp("/");
     const only = await screen.findByRole("region", { name: "Services with load runs only" });
+    expect(screen.queryByText(/Only the newest 500/)).not.toBeInTheDocument();
     expect(within(only).getAllByRole("link").map((link) => link.textContent)).toEqual(["podinfo"]);
     view.unmount();
     renderApp("/services/podinfo");
