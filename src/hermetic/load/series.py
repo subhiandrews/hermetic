@@ -7,10 +7,11 @@ ended.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from hermetic.contract.load import MAX_ITEMS, MAX_SERIES, LoadBucket
 from hermetic.contract.record import NoResponse
@@ -53,7 +54,9 @@ class StepStats:
 
 
 @dataclass
-class _Tally:
+class Tally:
+    """The raw figures of a step or a second. Plain data, so a worker can send it back."""
+
     sent: int = 0
     skipped: int = 0
     behind: int = 0
@@ -70,10 +73,28 @@ class _Tally:
             self.errors[error] += 1
 
 
+def stats_of(tallies: Sequence[Tally]) -> StepStats:
+    """The figures of the tallies together: one step as each sender of it saw it."""
+    latencies = sorted(itertools.chain.from_iterable(t.latencies for t in tallies))
+    errors: Counter[str] = Counter()
+    for tally in tallies:
+        errors.update(tally.errors)
+    return StepStats(
+        sent=sum(t.sent for t in tallies),
+        skipped=sum(t.skipped for t in tallies),
+        behind=sum(t.behind for t in tallies),
+        completed=sum(t.completed for t in tallies),
+        errors=dict(errors),
+        p50_ms=percentile(latencies, 0.50),
+        p95_ms=percentile(latencies, 0.95),
+        p99_ms=percentile(latencies, 0.99),
+    )
+
+
 class Recorder:
     def __init__(self) -> None:
-        self._seconds: dict[int, _Tally] = {}
-        self._steps: dict[int, _Tally] = {}
+        self._seconds: dict[int, Tally] = {}
+        self._steps: dict[int, Tally] = {}
         self._waiting: dict[int, tuple[int, float]] = {}  # token -> (step, sent at)
         self._tokens = 0
 
@@ -101,7 +122,7 @@ class Recorder:
         self._second(at).add(latency_ms, error)
         self._step(step).add(latency_ms, error)
 
-    def step_stats(self, step: int, now: float, *, stall_s: float) -> StepStats:
+    def step_tally(self, step: int, now: float, *, stall_s: float) -> Tally:
         """The step's figures at `now`. Its requests still waiting after `stall_s` count as
         errors that took at least that long, so a service that hangs does not look healthy."""
         tally = self._step(step)
@@ -110,20 +131,32 @@ class Recorder:
             for waiting_step, sent_at in self._waiting.values()
             if waiting_step == step and now - sent_at > stall_s
         ]
-        latencies = sorted(tally.latencies + ages)
-        errors = dict(tally.errors)
+        errors = Counter(tally.errors)
         if ages:
             errors[STALLED] = len(ages)
-        return StepStats(
-            sent=tally.sent,
-            skipped=tally.skipped,
-            behind=tally.behind,
+        return replace(
+            tally,
             completed=tally.completed + len(ages),
+            latencies=tally.latencies + ages,
             errors=errors,
-            p50_ms=percentile(latencies, 0.50),
-            p95_ms=percentile(latencies, 0.95),
-            p99_ms=percentile(latencies, 0.99),
         )
+
+    def step_stats(self, step: int, now: float, *, stall_s: float) -> StepStats:
+        return stats_of([self.step_tally(step, now, stall_s=stall_s)])
+
+    def seconds(self) -> dict[int, Tally]:
+        return self._seconds
+
+    def merge(self, seconds: dict[int, Tally]) -> None:
+        """Add what another sender saw of the same run, second by second."""
+        for second, other in seconds.items():
+            tally = self._seconds.setdefault(second, Tally())
+            tally.sent += other.sent
+            tally.completed += other.completed
+            tally.in_flight += other.in_flight
+            tally.target_rps = max(tally.target_rps, other.target_rps)  # each holds the total
+            tally.latencies += other.latencies
+            tally.errors.update(other.errors)
 
     def buckets(self) -> tuple[list[LoadBucket], int]:
         """One bucket a second from the start, quiet seconds included, cut to the record's cap;
@@ -133,7 +166,7 @@ class Recorder:
         buckets = []
         waiting, target_rps = 0, 0.0  # carried from one second into the next
         for second in range(min(total, MAX_SERIES)):
-            tally = self._seconds.get(second, _Tally())
+            tally = self._seconds.get(second, Tally())
             latencies = sorted(tally.latencies)
             target_rps = tally.target_rps or target_rps
             in_flight = max(tally.in_flight, waiting)
@@ -153,11 +186,11 @@ class Recorder:
             )
         return buckets, max(0, total - MAX_SERIES)
 
-    def _second(self, at: float) -> _Tally:
-        return self._seconds.setdefault(int(at), _Tally())
+    def _second(self, at: float) -> Tally:
+        return self._seconds.setdefault(int(at), Tally())
 
-    def _step(self, step: int) -> _Tally:
-        return self._steps.setdefault(step, _Tally())
+    def _step(self, step: int) -> Tally:
+        return self._steps.setdefault(step, Tally())
 
 
 def _capped(errors: Counter[str]) -> dict[str, int]:

@@ -17,7 +17,15 @@ from hermetic.execute.auth import Auth, AuthError
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest.models import Operation, Response, ServiceModel
 from hermetic.load import engine
-from hermetic.load.engine import MonotonicClock, Outcome, Reply, run
+from hermetic.load.engine import (
+    Collected,
+    Kept,
+    MonotonicClock,
+    Outcome,
+    Reply,
+    _gather,
+    run,
+)
 from hermetic.load.profile import CONFIRM, RAMP, RECOVERY, Plan, Step
 from hermetic.load.sender import LeftOut, Sender, _on_a_thread
 from hermetic.redact import MAX_BODY_CHARS, REDACTED
@@ -177,6 +185,44 @@ def test_requests_a_late_generator_could_not_send_are_counted_as_skipped() -> No
     assert first.verdict.broke == () and first.verdict.limited
     assert outcome.stopped_because == "generator_limit" and not outcome.partial
     assert [r.step.phase for r in outcome.results] == [RAMP, RECOVERY]
+
+
+def test_of_the_shards_exemplars_the_earliest_failure_and_the_slowest_are_kept() -> None:
+    def kept(reason: str, at: int, took: float) -> Kept:
+        return Kept(reason, at, _reply(), took)
+
+    outcome = Outcome()
+    _gather(
+        outcome,
+        [
+            Collected({}, [kept("first 503", 2, 0)], kept("slowest", 1, 0.5)),
+            Collected({}, [kept("first 503", 5, 0)], kept("slowest", 3, 0.2)),
+            Collected({}, [kept("first 503", 1, 0)], None, "refused"),
+        ],
+    )
+    assert [(k.reason, k.at_second) for k in outcome.kept] == [("first 503", 1), ("slowest", 1)]
+    assert outcome.login_problem == "refused"
+
+
+class StallsOnce(FakeClock):
+    """One sleep runs 0.5s over, then time is kept again."""
+
+    stalled = False
+
+    async def sleep(self, seconds: float) -> None:
+        extra = 0.0 if self.stalled or not seconds else 0.5
+        self.stalled = self.stalled or bool(extra)
+        await super().sleep(seconds + extra)
+
+
+def test_requests_overdue_after_a_stall_are_dropped_and_the_schedule_resumes() -> None:
+    async def send() -> Reply:
+        return _reply()
+
+    plan = Plan((Step(RAMP, 20, 2),), 2, Step(RECOVERY, 20, 1))
+    first = _drive(send, plan, clock=StallsOnce(), max_concurrency=100).results[0]
+    # 40 due; the stall of half a second costs the requests more than 100 ms overdue, no more.
+    assert (first.stats.sent, first.stats.behind) == (32, 8)
 
 
 class LateClock(FakeClock):

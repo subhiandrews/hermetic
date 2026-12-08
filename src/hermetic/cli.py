@@ -1152,6 +1152,13 @@ def load(
         typer.Option(help="Report to give (repeatable): stdout, markdown, json."),
     ] = None,
     config: ConfigOption = None,
+    workers: Annotated[
+        int | None,
+        typer.Option(
+            help="Processes that send the load; default: one for every 800 requests a second of "
+            "--max-rps, up to 8 and one fewer than the CPUs.",
+        ),
+    ] = None,
     keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
     """Find the rate at which a service breaks its limits. Never part of `run`.
@@ -1168,7 +1175,7 @@ def load(
         spec = _spec(given)
         if unknown := [name for name in formats if name not in load_report.FORMATS]:
             raise ValueError(f"--report is one of {', '.join(load_report.FORMATS)}: {unknown[0]}")
-        load_command.check_ceilings(max_rps, max_concurrency)
+        load_command.check_ceilings(max_rps, max_concurrency, workers)
         settings = load_command.Settings(
             spec=str(spec),
             target=target,
@@ -1179,6 +1186,7 @@ def load(
             hold_seconds=hold_seconds,
             budget_s=load_command.parse_duration(budget),
             max_concurrency=max_concurrency,
+            workers=workers,
             slo=slo,
             limits=load_command.parse_slo(slo),
             auth=tuple(auth or []),
