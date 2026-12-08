@@ -105,6 +105,7 @@ describe("Trends", () => {
     stubApi({ "/api/services/petclinic/runs$": () => [newer] });
     const view = renderApp(URL);
     expect(await screen.findByRole("region", { name: "Functional tests" })).toBeInTheDocument();
+    expect(screen.queryByText("Could not load the load runs.")).not.toBeInTheDocument();
     view.unmount();
     stubApi({ "/api/services/petclinic/runs$": () => [], "/api/services/petclinic/loads$": () => [] });
     renderApp(URL);

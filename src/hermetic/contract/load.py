@@ -42,6 +42,7 @@ MAX_STOPPED_BECAUSE = 32
 MAX_STARTED_AT = 40
 MAX_PARENT_RUN_ID = 128
 MAX_LOAD_ID = 128
+MAX_SHAPE = 32  # of a profile's shape in a summary; the record's own field has no limit
 NAME_PATTERN = r"^[a-z][a-z0-9_]*$"  # a kind or a stop reason: a word, so not a place for free text
 RUN_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"  # as `is_valid_run_id` reads an id
 # Free text is bounded so one record has a size, not only a number of items.
@@ -231,8 +232,7 @@ def summarize_load(run: LoadRun) -> LoadSummary:
         findings=len(run.findings),
         peak_rps=float(max(clean, default=0)),
         first_finding=run.findings[0].title if run.findings else None,
-        # A list row stays small whatever a client sent: the record's own field has no limit.
-        shape=run.profile.shape[:MAX_KIND],
+        shape=run.profile.shape[:MAX_SHAPE],  # a list row stays small whatever a client sent
         start_rps=run.profile.start_rps,
         max_rps=run.profile.max_rps,
         p99_typical_ms=statistics.median(p99s) if p99s else None,

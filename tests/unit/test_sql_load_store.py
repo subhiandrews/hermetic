@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from hermetic.contract.load import (
-    MAX_KIND,
+    MAX_SHAPE,
     LoadBucket,
     LoadFinding,
     LoadProfile,
@@ -243,5 +243,5 @@ def test_a_list_row_cuts_a_long_profile_shape(store: LoadStore) -> None:
     run = _run().model_copy(update={"profile": LoadProfile(shape="x" * 100_000)})
     store.save_load(run)
     [summary] = store.list_loads("pets", limit=10)
-    assert summary.shape == "x" * MAX_KIND
+    assert summary.shape == "x" * MAX_SHAPE
     assert store.get_load("pets", "r1") == run  # the record keeps what it was given
