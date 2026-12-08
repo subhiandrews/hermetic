@@ -11,7 +11,7 @@ Thanks for helping. Hermetic is MIT-licensed; by contributing you agree your con
    uv sync --group dev --all-extras
    uv run ruff check . && uv run ruff format --check .
    uv run mypy
-   uv run pytest --cov
+   uv run pytest -n auto --cov
    ```
 4. Optional: install the pre-commit hook, which runs `ruff check`, `ruff format --check` and `mypy` (not the test suite) before each commit:
    ```bash
