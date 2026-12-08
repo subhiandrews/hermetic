@@ -303,7 +303,8 @@ def test_run_passes_the_model_option_to_the_author(
     monkeypatch.setattr("hermetic.cli.make_author", make)
     command = [
         "run", str(tmp_path / "suite"), "--target", server, "--service", "svc",
-        "--spec", str(PETSTORE), "--no-auth", "--generate", "--no-security",
+        "--spec", str(PETSTORE), "--no-auth", "--generate",
+            "--no-security", "--no-input-checks",
         "--history-dir", str(tmp_path / "h"), "--model", "opus",
     ]  # fmt: skip
     result = runner.invoke(app, command)
@@ -414,7 +415,8 @@ def test_a_run_records_what_wrote_its_tests(
         app,
         [
             "run", str(tmp_path / "suite"), "--target", server, "--service", "svc",
-            "--spec", str(PETSTORE), "--no-auth", "--generate", "--no-security",
+            "--spec", str(PETSTORE), "--no-auth", "--generate",
+            "--no-security", "--no-input-checks",
             "--history-dir", str(history),
         ],
     )  # fmt: skip

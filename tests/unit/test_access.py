@@ -348,7 +348,8 @@ def test_run_generate_takes_the_identity_names_from_its_identity_options(
         [
             "run", str(suite), "--target", server, "--service", "svc", "--spec", str(PETSTORE),
             "--auth", "bearer=D_TOKEN", "--identity", "admin=bearer=ADMIN_TOKEN",
-            "--generate", "--no-security", "--history-dir", str(tmp_path / "h"),
+            "--generate", "--no-security", "--no-input-checks",
+            "--history-dir", str(tmp_path / "h"),
         ],
         env=env,
     )  # fmt: skip

@@ -15,6 +15,7 @@ import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import app
+from hermetic.coded_tests import _ours
 from hermetic.execute import execute_suite
 from hermetic.generate import GenerateError, generate_suite
 from hermetic.generate.validate import validate_source
@@ -26,18 +27,18 @@ from hermetic.security import SecurityTestError, apply, sync
 from hermetic.security.auth import (
     BIG_ID,
     JUNK,
+    KIND,
     MARKER,
     MAX_SOURCE_CHARS,
-    _for_request,
-    _ours,
     _parts,
     _path_value,
-    _without_examples,
     build_probe,
     file_name,
+    for_request,
     junk_credential,
     plan,
     render,
+    without_examples,
 )
 from tests.fakes import FakeAuthor
 
@@ -161,19 +162,19 @@ def test_the_view_of_a_schema_follows_items_and_combinators_and_keeps_scalars() 
         "required": "not a list",
         "properties": {"c": {"type": "string"}},
     }
-    assert _for_request({"properties": {"a": {}}, "required": ["a", 3]}) == {
+    assert for_request({"properties": {"a": {}}, "required": ["a", 3]}) == {
         "properties": {"a": {}},
         "required": ["a", 3],
     }
-    view = _for_request(schema)
+    view = for_request(schema)
     assert view["allOf"][0]["properties"] == {"a": {"example": 5}}
     assert view["oneOf"][0]["items"]["properties"] == {}
     assert view["properties"] == {}  # `required` is no list, so nothing is required
-    assert _for_request(True) is True
+    assert for_request(True) is True
     deep: Any = {"type": "object"}
     for _ in range(12):
         deep = {"type": "object", "required": ["n"], "properties": {"n": deep}}
-    assert isinstance(_for_request(deep), dict)  # too deep to follow: kept as it is
+    assert isinstance(for_request(deep), dict)  # too deep to follow: kept as it is
 
 
 # --- a junk credential, placed the way the scheme says -------------------------------------
@@ -341,15 +342,15 @@ def test_a_link_is_never_followed_or_replaced(tmp_path: Path) -> None:
     with pytest.raises(SecurityTestError):
         sync(model, suite)
     assert target.read_text() == MARKER + "\nsecret = 1\n"
-    assert _ours(link) is None
+    assert _ours(KIND, link) is None
 
 
 def test_a_file_that_cannot_be_read_is_not_ours(tmp_path: Path) -> None:
     path = tmp_path / "test_security_auth_x_00000000.py"
     path.write_bytes(b"\xff\xfe not text")
-    assert _ours(path) is None
-    assert _ours(tmp_path) is None  # a directory
-    assert _ours(tmp_path / "missing.py") is None
+    assert _ours(KIND, path) is None
+    assert _ours(KIND, tmp_path) is None  # a directory
+    assert _ours(KIND, tmp_path / "missing.py") is None
 
 
 def test_a_failed_write_leaves_no_temporary_file(
@@ -361,7 +362,7 @@ def test_a_failed_write_leaves_no_temporary_file(
     def boom(src: object, dst: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("hermetic.security.auth.os.replace", boom)
+    monkeypatch.setattr("hermetic.coded_tests.os.replace", boom)
     with pytest.raises(OSError, match="disk full"):
         sync(model, suite)
     assert list(suite.iterdir()) == []
@@ -505,7 +506,7 @@ def test_an_operation_whose_bound_is_too_large_to_sample_is_skipped_not_fatal(
 
 
 def test_a_path_value_is_never_the_specs_example(tmp_path: Path) -> None:
-    assert _without_examples(True) is True  # a boolean schema (3.1) has no example to drop
+    assert without_examples(True) is True  # a boolean schema (3.1) has no example to drop
     schema = {"type": "integer", "example": 42, "default": 7}
     op = secured("getThing", parameters=[param("id", "path", schema)])
     model = model_of(tmp_path, {"/things/{id}": {"get": op}})
@@ -560,7 +561,7 @@ def test_no_example_or_default_reaches_the_target_at_any_depth() -> None:
             "both": {"anyOf": [{"type": "boolean", "default": False}]},
         },
     }
-    clean = _without_examples(schema)
+    clean = without_examples(schema)
     assert "example" not in clean
     assert "example" in clean["properties"]  # the property is kept; its default is not
     assert "default" not in clean["properties"]["example"]
@@ -576,7 +577,7 @@ def test_no_example_or_default_reaches_the_target_at_any_depth() -> None:
     deep: Any = {"type": "string", "example": "real"}
     for _ in range(12):
         deep = {"type": "object", "properties": {"n": deep}}
-    assert isinstance(_without_examples(deep), dict)  # too deep to follow: kept as it is
+    assert isinstance(without_examples(deep), dict)  # too deep to follow: kept as it is
 
 
 def test_probes_send_no_spec_example_in_a_path_query_header_cookie_or_body(

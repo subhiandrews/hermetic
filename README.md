@@ -32,6 +32,8 @@ hermetic compose --service <service>             # writes the mock stack (compos
 hermetic stubs --service <service> --name <dep> --spec dep.yaml   # WireMock stubs for an HTTP dependency, from its OpenAPI file
 hermetic up --service <service>                   # starts it and prints NAME=URL lines; `hermetic down` removes it
 hermetic generate openapi.yaml --docs docs/      # writes tests/<service>/ from the spec
+                                                  # ...and input checks: bad request bodies that must be refused, written by code
+                                                  #    (they send real writes; --no-input-checks leaves them out)
                                                   # ...including security tests: each protected operation must refuse
                                                   # a request with no credential or a junk one (--no-security leaves them out and removes earlier ones)
 hermetic generate openapi.yaml --docs docs/ --check   # CI: lists what is out of date, writes nothing, exits 1 if anything is

@@ -15,14 +15,13 @@ starts with `MARKER`: only a file that does is ever overwritten or deleted here.
 from __future__ import annotations
 
 import base64
-import os
 import re
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import quote
 
+from hermetic import coded_tests
 from hermetic.contract.record import SuiteChange
 from hermetic.diffing.manifest import file_name_for
 from hermetic.ingest import ServiceModel
@@ -35,13 +34,18 @@ PREFIX = "test_security_auth_"
 JUNK = "hermetic-junk-credential"
 MAX_SOURCE_CHARS = 64 * 1024
 _PATH_PARAMETER = re.compile(r"\{([^{}/]+)\}")
-_ADDED = "authentication probes for an operation that requires credentials"
-_MODIFIED = "the operation, or the schemes it names, changed in the spec"
-_DROPPED = "the operation was removed, or no longer requires credentials"
-
-
-class SecurityTestError(Exception):
-    """A security test file cannot be written without overwriting something that is not ours."""
+KIND = coded_tests.Kind(
+    marker=MARKER,
+    prefix=PREFIX,
+    what="security test",
+    added="authentication probes for an operation that requires credentials",
+    modified="the operation, or the schemes it names, changed in the spec",
+    dropped="the operation was removed, or no longer requires credentials",
+)
+SecurityTestError = coded_tests.CodedTestError
+SecurityPlan = coded_tests.Plan
+pending = coded_tests.pending
+apply = coded_tests.apply
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,7 @@ def file_name(operation: Operation) -> str:
     return PREFIX + file_name_for(operation.operation_id).removeprefix("test_")
 
 
-def _for_request(schema: Any, depth: int = 0) -> Any:
+def for_request(schema: Any, depth: int = 0) -> Any:
     """`schema` as a request sees it: required properties only, none read-only."""
     if not isinstance(schema, dict) or depth > 8:
         return schema
@@ -73,19 +77,19 @@ def _for_request(schema: Any, depth: int = 0) -> Any:
             else set()
         )
         view["properties"] = {
-            name: _for_request(sub, depth + 1)
+            name: for_request(sub, depth + 1)
             for name, sub in properties.items()
             if name in wanted and not (isinstance(sub, dict) and sub.get("readOnly") is True)
         }
     if "items" in schema:
-        view["items"] = _for_request(schema["items"], depth + 1)
+        view["items"] = for_request(schema["items"], depth + 1)
     for key in ("allOf", "oneOf", "anyOf"):
         if isinstance(schema.get(key), list):
-            view[key] = [_for_request(part, depth + 1) for part in schema[key]]
+            view[key] = [for_request(part, depth + 1) for part in schema[key]]
     return view
 
 
-def _without_examples(schema: Any, depth: int = 0) -> Any:
+def without_examples(schema: Any, depth: int = 0) -> Any:
     """`schema` with every `example`, `examples` and `default` taken out, at every level.
 
     A probe may be answered by a service that does not check credentials, so nothing it sends
@@ -98,13 +102,13 @@ def _without_examples(schema: Any, depth: int = 0) -> Any:
     view = {k: v for k, v in schema.items() if k not in ("example", "examples", "default")}
     if isinstance(view.get("properties"), dict):
         view["properties"] = {
-            name: _without_examples(sub, depth + 1) for name, sub in view["properties"].items()
+            name: without_examples(sub, depth + 1) for name, sub in view["properties"].items()
         }
     if "items" in view:
-        view["items"] = _without_examples(view["items"], depth + 1)
+        view["items"] = without_examples(view["items"], depth + 1)
     for key in ("allOf", "oneOf", "anyOf"):
         if isinstance(view.get(key), list):
-            view[key] = [_without_examples(part, depth + 1) for part in view[key]]
+            view[key] = [without_examples(part, depth + 1) for part in view[key]]
     return view
 
 
@@ -130,7 +134,7 @@ def _path_value(schema: Any) -> Any:
     values (`enum`, `const`). Anything else is the sampler's fixed value (the all-zero UUID,
     `string`).
     """
-    clean = _without_examples(_for_request(schema))
+    clean = without_examples(for_request(schema))
     value = sample(clean)
     parts = _parts(clean)
     if isinstance(value, bool) or not isinstance(value, int):
@@ -170,7 +174,7 @@ def _json_body(operation: Operation) -> tuple[bool, Any]:
     for media_type, schema in body.content.items():
         kind = media_type.split(";")[0].strip().lower()
         if kind == "application/json" or kind.endswith("+json"):
-            return True, sample(_without_examples(_for_request(schema)))
+            return True, sample(without_examples(for_request(schema)))
     return False, None
 
 
@@ -198,7 +202,7 @@ def build_probe(operation: Operation, credentials: frozenset[str] = frozenset())
             continue
         if parameter.name.lower() in credentials | {"authorization"}:
             continue
-        value = sample(_without_examples(_for_request(parameter.json_schema)))
+        value = sample(without_examples(for_request(parameter.json_schema)))
         if parameter.location == "query":
             params[parameter.name] = "string" if value is None else value
         elif parameter.location == "header":
@@ -305,89 +309,20 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
     return source if len(source) <= MAX_SOURCE_CHARS else None
 
 
-@dataclass(frozen=True)
-class SecurityPlan:
-    """What `apply` will write and delete: decided, and checked for conflicts, up front."""
-
-    writes: dict[str, tuple[str, str | None]]  # file name -> (new text, text now if ours)
-    drops: list[str]
-
-
 def plan(model: ServiceModel, suite_dir: Path, *, enabled: bool = True) -> SecurityPlan:
     """Decide what the probe modules in `suite_dir` need, touching nothing.
 
-    A name that holds a file which is not ours is refused here, so a run can stop before it
-    pays for anything. With `enabled` False nothing is wanted, so only the probes an earlier run
-    wrote are dropped: turning security off leaves none of them to run.
+    With `enabled` False nothing is wanted, so only the probes an earlier run wrote are dropped:
+    turning security off leaves none of them to run.
     """
     wanted: dict[str, str] = {}
     for operation in model.operations if enabled else []:
         source = render(operation, model)
         if source is not None:
             wanted[file_name(operation)] = source
-    writes: dict[str, tuple[str, str | None]] = {}
-    for name, source in wanted.items():
-        path = suite_dir / name
-        current = _ours(path)
-        if current is None and (path.exists() or path.is_symlink()):
-            raise SecurityTestError(f"{name} exists and is not a generated security test")
-        if current != source:
-            writes[name] = (source, current)
-    drops = [
-        path.name
-        for path in sorted(suite_dir.glob(PREFIX + "*.py"))
-        if path.name not in wanted and _ours(path) is not None
-    ]
-    return SecurityPlan(writes, drops)
-
-
-def pending(decided: SecurityPlan) -> list[SuiteChange]:
-    """What `apply` would change, touching nothing."""
-    changes: list[SuiteChange] = []
-    for name, (_, current) in decided.writes.items():
-        kind: Literal["added", "modified"] = "added" if current is None else "modified"
-        changes.append(
-            SuiteChange(kind=kind, test_id=name, reason=_ADDED if current is None else _MODIFIED)
-        )
-    changes.extend(
-        SuiteChange(kind="dropped", test_id=name, reason=_DROPPED) for name in decided.drops
-    )
-    return changes
-
-
-def apply(decided: SecurityPlan, suite_dir: Path) -> list[SuiteChange]:
-    """Write and delete what `plan` decided, and say what changed."""
-    suite_dir.mkdir(parents=True, exist_ok=True)
-    for name, (source, _) in decided.writes.items():
-        _write(suite_dir / name, source)
-    for name in decided.drops:
-        (suite_dir / name).unlink(missing_ok=True)
-    return pending(decided)
+    return coded_tests.plan(KIND, wanted, suite_dir)
 
 
 def sync(model: ServiceModel, suite_dir: Path) -> list[SuiteChange]:
     """Bring the probe modules in `suite_dir` in line with the spec, and say what changed."""
     return apply(plan(model, suite_dir), suite_dir)
-
-
-def _ours(path: Path) -> str | None:
-    """The text of a generated security test, or None for anything else (a link, another file)."""
-    if path.is_symlink() or not path.is_file():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    return text if text.startswith(MARKER + "\n") else None
-
-
-def _write(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".gen-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.chmod(tmp, 0o644)  # these files are committed and shared
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise

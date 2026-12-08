@@ -10,6 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from hermetic import input_checks
+from hermetic.coded_tests import CodedTestError
 from hermetic.contract.record import SuiteChange
 from hermetic.diffing import SuitePlan, plan_changes
 from hermetic.diffing.docs import DocsIndex
@@ -36,7 +38,6 @@ from hermetic.generate.author import (
 from hermetic.generate.validate import MAX_SOURCE_BYTES, SourceRejected, validate_source
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
-from hermetic.security import SecurityTestError
 from hermetic.security import apply as security_apply
 from hermetic.security import pending as security_pending
 from hermetic.security import plan as security_plan
@@ -109,6 +110,7 @@ def pending_changes(
     *,
     access: AccessFile | None = None,
     security: bool = False,
+    inputs: bool = False,
 ) -> list[SuiteChange]:
     """What `generate_suite` would add, rewrite or drop now, without asking an author or writing.
 
@@ -121,7 +123,8 @@ def pending_changes(
     _refuse_unknown_operations(model, access)
     try:
         probes = security_plan(model, suite_dir, enabled=security)
-    except SecurityTestError as exc:
+        checks = input_checks.plan(model, suite_dir, enabled=inputs)
+    except CodedTestError as exc:
         raise GenerateError(str(exc)) from exc
     manifest = load_manifest(suite_dir / MANIFEST_NAME)
     docs = DocsIndex(model.operations, model.docs)
@@ -162,7 +165,7 @@ def pending_changes(
         )
         for entry in plan.dropped
     )
-    return [*changes, *security_pending(probes)]
+    return [*changes, *security_pending(probes), *security_pending(checks)]
 
 
 def generate_suite(
@@ -176,6 +179,7 @@ def generate_suite(
     access: AccessFile | None = None,
     failures: list[OperationFailure] | None = None,
     security: bool = False,
+    inputs: bool = False,
 ) -> list[SuiteChange]:
     """Bring the suite in `suite_dir` in line with the spec and return what changed.
 
@@ -183,6 +187,8 @@ def generate_suite(
     identities a test may act as, and `access` says which of them may call each operation. None
     of these is part of an operation's fragment hash, so a change to one rewrites nothing by
     itself: use `force`.
+
+    With `inputs`, so are the input checks of `hermetic.input_checks`.
 
     With `security`, the authentication probes of `hermetic.security` are brought in line with
     the spec as well, after the functional tests, and their changes are returned with theirs.
@@ -201,7 +207,8 @@ def generate_suite(
     # lists the probes an earlier run wrote, to drop them: none is left to run.
     try:
         probes = security_plan(model, suite_dir, enabled=security)
-    except SecurityTestError as exc:
+        checks = input_checks.plan(model, suite_dir, enabled=inputs)
+    except CodedTestError as exc:
         raise GenerateError(str(exc)) from exc
     manifest_path = suite_dir / MANIFEST_NAME
     manifest = load_manifest(manifest_path)
@@ -348,6 +355,7 @@ def generate_suite(
     entries = _next_entries(manifest, plan, author.prompt_version, reasons, docs, related)
     save_manifest(manifest_path, Manifest(entries=entries))
     changes.extend(security_apply(probes, suite_dir))  # code writes them: free to redo
+    changes.extend(security_apply(checks, suite_dir))
     return changes
 
 
