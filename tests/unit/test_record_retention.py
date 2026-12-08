@@ -212,9 +212,9 @@ def test_the_server_refuses_a_retention_under_a_day(tmp_path: Path, days: int) -
         create_app(FileRunStore(tmp_path), record_retention_days=days)
 
 
-@pytest.mark.parametrize("kind", RUN_STORES)
-def test_only_a_file_history_makes_saves_wait_for_a_purge(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+@pytest.mark.parametrize(("kind", "waits"), [("file", True), ("sql", True), ("postgresql", False)])
+def test_saves_wait_for_a_purge_unless_the_database_never_reuses_a_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, waits: bool
 ) -> None:
     made: list[job.Purged] = []
 
@@ -223,8 +223,38 @@ def test_only_a_file_history_makes_saves_wait_for_a_purge(
         return made[-1]
 
     monkeypatch.setattr("hermetic.web.app.Purged", keep)
-    create_app(RUN_STORES[kind](tmp_path), record_retention_days=1)
-    assert (made[0].lock is not None) is (kind == "file")
+    store = (
+        SqlRunStore("postgresql://u:p@localhost/h")  # nothing connects until it is used
+        if kind == "postgresql"
+        else RUN_STORES[kind](tmp_path)
+    )
+    create_app(store, record_retention_days=1)
+    assert (made[0].lock is not None) is waits
+
+
+@pytest.mark.parametrize("kind", ["file", "sql"])
+def test_more_than_a_batch_of_old_records_all_go(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    monkeypatch.setattr("hermetic.history.sql_store.PURGE_BATCH", 2)
+    monkeypatch.setattr("hermetic.history.sql_load_store.PURGE_BATCH", 2)
+    runs, loads = RUN_STORES[kind](tmp_path), LOAD_STORES[kind](tmp_path)
+    for number in range(5):
+        runs.save(make_record(f"old-{number}", started_at=OLD))
+        loads.save_load(_load(f"old-{number}", OLD))
+    assert (_purge(runs), _purge(loads)) == (5, 5)
+    assert runs.list() == [] and loads.list_loads(limit=10) == []
+
+
+def test_an_id_inside_a_load_record_that_is_not_an_id_removes_no_file(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path / "runs")
+    store.save_load(_load("real", NEW))
+    outside = tmp_path / "outside.json"
+    outside.write_text("keep me")
+    planted = _load("real", OLD).model_dump(mode="json") | {"load_id": "../../../outside"}
+    (tmp_path / "runs" / "pets" / "loads" / "planted.json").write_text(json.dumps(planted))
+    assert _purge(FileLoadStore(tmp_path / "runs")) == 0
+    assert outside.read_text() == "keep me"
 
 
 def test_a_history_that_cannot_remove_records_cannot_be_given_a_retention() -> None:

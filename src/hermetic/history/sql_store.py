@@ -249,6 +249,9 @@ def ensure_service(session: Session, name: str, org_id: int | None) -> int:
 class SqlRunStore:
     def __init__(self, location: str) -> None:
         self._engine = make_engine(location)
+        # A purge deletes by primary key, a transaction at a time. SQLite can give a new row the
+        # key of a deleted one, so there a save waits; PostgreSQL never does.
+        self.purge_needs_save_lock = self._engine.dialect.name == "sqlite"
 
     def save(self, record: RunRecord) -> None:
         self._save(record, None)
@@ -480,9 +483,6 @@ class SqlRunStore:
             query = query.where(ServiceRow.name == service)
         with _database("list runs"), Session(self._engine) as session:
             return [_summary(row) for row in session.execute(query)]
-
-    # It deletes by primary key, a transaction at a time, so saves need not wait for a purge.
-    purge_needs_save_lock = False
 
     def purge_before(self, cutoff: datetime) -> int:
         with _database("remove old runs"), Session(self._engine) as session:

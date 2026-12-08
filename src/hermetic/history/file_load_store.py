@@ -34,22 +34,25 @@ _INDEX = TypeAdapter(Summaries)
 class FileLoadStore:
     def __init__(self, root: Path) -> None:
         self._root = root
-        self._index_lock = threading.Lock()  # an index is read, changed and written back whole
+        # An index is read, changed and written back whole, and a purge must not delete a file
+        # that a save is writing. Re-entered by a purge, which reads the index while holding it.
+        self._index_lock = threading.RLock()
 
     def save_load(self, run: LoadRun) -> None:
         if not is_valid_service(run.service):
             raise LoadStoreError(f"invalid service id: {run.service!r}")
         if not is_valid_run_id(run.load_id):
             raise LoadStoreError(f"invalid load id: {run.load_id!r}")
-        directory = self._root / run.service / LOADS_DIR
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-            write_atomic(directory / f"{run.load_id}.json", run.model_dump_json(indent=2))
-        except OSError as exc:
-            raise LoadStoreError(f"cannot write load run {run.load_id}: {exc}") from exc
-        # The file is the record; the index only speeds a listing up. Where it cannot be read or
-        # written it is deleted, so the next listing rebuilds it and nothing stale stays listed.
         with self._index_lock:
+            directory = self._root / run.service / LOADS_DIR
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                write_atomic(directory / f"{run.load_id}.json", run.model_dump_json(indent=2))
+            except OSError as exc:
+                raise LoadStoreError(f"cannot write load run {run.load_id}: {exc}") from exc
+            # The file is the record; the index only speeds a listing up. Where it cannot be read
+            # or written it is deleted, so the next listing rebuilds it and nothing stale stays
+            # listed.
             try:
                 current = _INDEX.validate_json((directory / INDEX_NAME).read_text(encoding="utf-8"))
                 kept = [s for s in current if s.load_id != run.load_id]
@@ -85,18 +88,28 @@ class FileLoadStore:
     def purge_before(self, cutoff: datetime) -> int:
         removed = 0
         for name in self._service_names():
-            old = [s for s in self._index(name) if older_than(s.started_at, cutoff)]
-            for summary in old:
-                try:
-                    (self._root / name / LOADS_DIR / f"{summary.load_id}.json").unlink(
-                        missing_ok=True
-                    )
-                except OSError as exc:
-                    raise LoadStoreError(f"cannot remove old load runs: {exc}") from exc
-            if old:
-                self._index(name)  # drops the entries whose files are gone
-            removed += len(old)
+            with self._index_lock:
+                removed += self._purge_service(name, cutoff)
         return removed
+
+    def _purge_service(self, service: str, cutoff: datetime) -> int:
+        # An id comes from a record's own text and becomes a path: one that is not an id is
+        # never used as one.
+        old = [
+            s
+            for s in self._index(service)
+            if is_valid_run_id(s.load_id) and older_than(s.started_at, cutoff)
+        ]
+        for summary in old:
+            try:
+                (self._root / service / LOADS_DIR / f"{summary.load_id}.json").unlink(
+                    missing_ok=True
+                )
+            except OSError as exc:
+                raise LoadStoreError(f"cannot remove old load runs: {exc}") from exc
+        if old:
+            self._index(service)  # drops the entries whose files are gone
+        return len(old)
 
     def _index(self, service: str) -> Summaries:
         """The service's summaries, reconciled with its run files: an entry whose file is gone

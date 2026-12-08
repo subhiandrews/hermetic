@@ -131,7 +131,8 @@ def older_than(started_at: str, cutoff: datetime) -> bool:
 
 class PurgingStore(Protocol):
     """A store whose old records can be removed. Apart from `RunStore` and `LoadStore`, so that
-    an implementer of those need not offer it."""
+    an implementer of those need not offer it. The server makes saves wait for a purge unless the
+    store has `purge_needs_save_lock` set to False."""
 
     def purge_before(self, cutoff: datetime) -> int:
         """Remove the records that began before `cutoff` (`older_than`); the number removed."""
