@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from hermetic.history.accounts import AccountError
 from hermetic.history.location import is_database_url
-from hermetic.history.migrate import MigrationError, current_revision, head_revision
+from hermetic.history.migrate import MigrationError, current_revision, head_revision, is_newer
 from hermetic.history.sql_accounts import SqlAccountStore
 from hermetic.history.store import RunStoreError
 from hermetic.net import LOOPBACK_NAMES
@@ -119,7 +119,8 @@ def plan_accounts(location: str, options: AccountOptions) -> AccountsPlan:
         found, expected = current_revision(location), head_revision()
     except (MigrationError, RunStoreError) as exc:
         raise AccountSetupError(str(exc)) from None
-    if found != expected:
+    newer = is_newer(found)
+    if found != expected and not newer:
         # Whatever flags were given: the run store itself reads and writes `org_id` (0005), so a
         # database behind head fails on ingest and on every read, not only on accounts.
         raise AccountSetupError(
@@ -127,6 +128,12 @@ def plan_accounts(location: str, options: AccountOptions) -> AccountsPlan:
             f"{expected}: run `hermetic db upgrade`"
         )
     notes = _public_url(options.public_url)
+    if newer:
+        notes = [
+            *notes,
+            f"the database is at revision {found}, newer than this version's {expected}: what the "
+            "newer release added is ignored",
+        ]
     store = SqlAccountStore(location)
     accounts = Accounts(
         store,

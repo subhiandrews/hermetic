@@ -45,10 +45,20 @@ def current_revision(location: str) -> str | None:
         raise MigrationError(f"cannot read the database ({type(exc).__name__})") from None
 
 
+def is_newer(revision: str | None) -> bool:
+    """Whether a database at `revision` was upgraded by a later release than this one. Revisions
+    are numbered in order, and a release only adds, so this version works against such a database.
+    Anything that is not one of those numbers is not ours to guess about."""
+    return revision is not None and revision.isdecimal() and int(revision) > int(head_revision())
+
+
 def upgrade(location: str) -> str:
     """Create the tables, or bring them up to date, fill columns a migration added that can be
     read from stored records, and return the revision they are now at. Running it again changes
-    nothing."""
+    nothing, and so does running it on a newer release's database."""
+    current = current_revision(location)
+    if current is not None and is_newer(current):
+        return current
     try:
         command.upgrade(_config(location), "head")
     except (SQLAlchemyError, CommandError) as exc:  # CommandError: a revision this version lacks

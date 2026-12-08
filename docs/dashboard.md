@@ -204,6 +204,8 @@ From the published images, set `HERMETIC_VERSION` to the new release and run `do
 
 `migrate` runs again first and brings the tables up to date; running it twice does nothing. `hermetic db status` (with `--database-url` or `HERMETIC_DATABASE_URL`) says whether a database is behind, and exits `1` if it is.
 
+To go back a release, run its images against the same database: what the newer release added is ignored, including any restriction on accounts or tokens that it introduced. Nothing lists those for you (the release notes are only the merged titles), so check what changed about access before going back. This works from the release after 0.15.0; to return to 0.15.0 or earlier, restore a backup taken before the upgrade.
+
 ## Back up and remove
 
 ```bash

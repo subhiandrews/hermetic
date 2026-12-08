@@ -3,6 +3,7 @@ test_run_store.py, which runs against this store too."""
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from hermetic.history.migrate import (
     _config,
     current_revision,
     head_revision,
+    is_newer,
     upgrade,
 )
 from hermetic.history.sql_models import Base, PayloadRow, RunRow, ServiceRow, TestResultRow
@@ -469,7 +471,7 @@ def test_an_unreachable_database_is_a_migration_error_that_hides_the_url(tmp_pat
         assert "hunter2" not in str(raised.value)
 
 
-def test_a_database_stamped_by_a_newer_version_is_a_migration_error(tmp_path: Path) -> None:
+def test_an_unknown_revision_is_a_migration_error(tmp_path: Path) -> None:
     location = database(tmp_path)
     upgrade(location)
     with make_engine(location).begin() as connection:
@@ -477,6 +479,25 @@ def test_a_database_stamped_by_a_newer_version_is_a_migration_error(tmp_path: Pa
     with pytest.raises(MigrationError) as raised:
         upgrade(location)
     assert "from_the_future" not in str(raised.value)
+
+
+def test_this_version_works_against_a_newer_releases_database(tmp_path: Path) -> None:
+    location = database(tmp_path)
+    upgrade(location)
+    with make_engine(location).begin() as connection:  # what a later release might add
+        connection.execute(text("ALTER TABLE runs ADD COLUMN from_later TEXT"))
+        connection.execute(text("CREATE TABLE later_things (id INTEGER PRIMARY KEY)"))
+        connection.execute(text("UPDATE alembic_version SET version_num = '9999'"))
+    assert upgrade(location) == current_revision(location) == "9999"  # left as it is
+    store = SqlRunStore(location)
+    store.save(rich_record())
+    assert [run.run_id for run in store.list("default")] == ["r1"]
+
+
+def test_only_a_later_number_is_a_newer_revision() -> None:
+    assert is_newer("9999")
+    for revision in (None, head_revision(), "0001", "from_the_future", ""):
+        assert not is_newer(revision)
 
 
 def test_a_long_service_version_is_kept(url: str) -> None:
@@ -497,6 +518,86 @@ def test_the_migrations_build_exactly_the_tables_the_store_uses(url: str) -> Non
     assert differences == []
 
 
+# Tables no release deletes rows from, so a reference to one never refuses a delete.
+NEVER_DELETED = ("services", "orgs")
+# Shipped before the rule on references, and in every release that works with a newer database.
+REFERENCES_USERS = ("0006_members.py", "0007_tokens.py")
+
+
+def _breaks_older_releases(source: str) -> list[str]:
+    """What in a migration would lose an older release data or refuse its writes."""
+    found = [
+        name
+        for name in (
+            "drop_",
+            "alter_column",
+            "rename_table",
+            "execute(",
+            "def downgrade",
+            "batch_alter_table",
+            "create_unique_constraint",
+            "create_foreign_key",
+            "create_check_constraint",
+            "create_primary_key",
+            "create_exclude_constraint",
+        )
+        if name in source
+    ]
+    calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+
+    def named(call: ast.Call) -> str:
+        return str(getattr(call.func, "attr", getattr(call.func, "id", "")))
+
+    def argument(call: ast.Call, position: int, name: str) -> ast.expr | None:
+        if len(call.args) > position:
+            return call.args[position]
+        return next((k.value for k in call.keywords if k.arg == name), None)
+
+    def not_literally(call: ast.Call, name: str, value: str) -> bool:
+        """Whether `name` is given and is anything but `value`: a variable is not read."""
+        return any(k.arg == name and ast.unparse(k.value) != value for k in call.keywords)
+
+    # A table the same script creates has no older writer, so a unique index on it is fine.
+    created = {
+        ast.unparse(table)
+        for call in calls
+        if named(call) == "create_table" and (table := argument(call, 0, "name")) is not None
+    }
+    # But a reference from it can refuse an older release's delete of the row referred to.
+    safe = {*created, *(repr(table) for table in NEVER_DELETED)}
+    for call in calls:
+        if named(call) == "ForeignKeyConstraint":
+            found.append("a table-level foreign key")
+        if named(call) == "ForeignKey":
+            target = argument(call, 0, "column")
+            text_of = target.value if isinstance(target, ast.Constant) else None
+            referred = str(text_of).split(".")[0]
+            ondelete = argument(call, 99, "ondelete")
+            removes = ondelete is not None and ast.unparse(ondelete) in ("'CASCADE'", "'SET NULL'")
+            if repr(referred) not in safe and not removes:
+                found.append("a reference that can refuse a delete")
+        if named(call) == "create_index" and not_literally(call, "unique", "False"):
+            table = argument(call, 1, "table_name")
+            if table is None or ast.unparse(table) not in created:
+                found.append("a unique index on an existing table")
+        if named(call) != "add_column":
+            continue
+        column = argument(call, 1, "column")
+        if not isinstance(column, ast.Call) or named(column) != "Column":
+            found.append("a column this check cannot read")
+            continue
+        inner = {named(node) for node in ast.walk(column) if isinstance(node, ast.Call)}
+        if inner & {"ForeignKey", "UniqueConstraint", "CheckConstraint"} or not_literally(
+            column, "unique", "False"
+        ):
+            found.append("a column with a constraint")
+        # An older release inserts rows without the column.
+        required = not_literally(column, "nullable", "True")
+        if required and not any(k.arg == "server_default" for k in column.keywords):
+            found.append("a required column with no default")
+    return found
+
+
 def test_migrations_only_add() -> None:
     # The upgrade rule (docs/architecture.md, Database): a release never drops, renames or
     # retypes, so an older version keeps working against a newer schema and a failed upgrade
@@ -505,6 +606,42 @@ def test_migrations_only_add() -> None:
     scripts = sorted(versions.glob("[0-9]*.py"))
     assert scripts
     for script in scripts:
-        source = script.read_text()
-        for forbidden in ("drop_", "alter_column", "rename_table", "execute(", "def downgrade"):
-            assert forbidden not in source, f"{script.name} uses {forbidden}"
+        found = _breaks_older_releases(script.read_text())
+        if script.name in REFERENCES_USERS:
+            found = [what for what in found if what != "a reference that can refuse a delete"]
+        assert found == [], script.name
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'op.create_index("i", "runs", ["a"], unique=True)',
+        'op.create_index("i", table_name="runs", columns=["a"], unique=True)',
+        'op.add_column("runs", sa.Column("a", sa.Integer, sa.ForeignKey("t.id")))',
+        'op.add_column("runs", sa.Column("a", sa.Integer, unique=True))',
+        'op.add_column("runs", sa.Column("a", sa.Integer, sa.CheckConstraint("a > 0")))',
+        'op.add_column("runs", column=sa.Column("a", sa.Integer, nullable=False))',
+        'op.add_column("runs", make_column())',
+        'with op.batch_alter_table("runs") as table: pass',
+        'op.create_unique_constraint("u", "runs", ["a"])',
+        'op.create_index("i", "runs", ["a"], unique=flag)',
+        'op.create_table("t", sa.Column("r", sa.Integer, sa.ForeignKey("runs.id")))',
+        'op.create_table("t", sa.Column("r", sa.ForeignKey("runs.id", ondelete="RESTRICT")))',
+        'op.create_table("t", sa.ForeignKeyConstraint(["r"], ["runs.id"]))',
+        'op.create_table("t")\nop.create_index("i", "runs", ["a"], unique=True)',
+    ],
+)
+def test_the_migration_check_refuses_what_would_break_an_older_release(body: str) -> None:
+    assert _breaks_older_releases(body)
+
+
+def test_the_migration_check_allows_additions() -> None:
+    assert not _breaks_older_releases(
+        'op.create_table("t", sa.Column("a", sa.Integer, unique=True))\n'
+        'op.create_index("i", "t", ["a"], unique=True)\n'
+        'op.create_index("j", "runs", ["a"])\n'
+        'op.create_table("u", sa.Column("t", sa.ForeignKey("t.a")))\n'
+        'op.create_table("v", sa.Column("s", sa.ForeignKey("services.id")))\n'
+        'op.create_table("w", sa.Column("r", sa.ForeignKey("runs.id", ondelete="CASCADE")))\n'
+        'op.add_column("runs", sa.Column("b", sa.Integer, nullable=False, server_default="0"))\n'
+    )
