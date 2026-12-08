@@ -1107,7 +1107,8 @@ def load(
         str,
         typer.Option(
             help="ramp: climb in equal levels from --start-rps to --max-rps. step: hold the "
-            "start, then jump to the maximum."
+            "start, then jump to the maximum. soak: hold --max-rps for the whole budget, in "
+            "windows of --step-seconds, looking for what drifts."
         ),
     ] = "ramp",
     start_rps: Annotated[float, typer.Option(help="Requests a second to start at.")] = 5,
@@ -1117,8 +1118,12 @@ def load(
         float, typer.Option(help="With step: how long to hold the maximum; 0 is one step.")
     ] = 0,
     budget: Annotated[
-        str, typer.Option(help="The time box for the load, such as 90s, 5m or 1h (the most).")
-    ] = "5m",
+        str | None,
+        typer.Option(
+            help="The time box for the load, such as 90s, 5m or 1h (the most). Default: 5m, "
+            "and 10m for a soak."
+        ),
+    ] = None,
     max_concurrency: Annotated[
         int, typer.Option(help="The most requests waiting for an answer at once.")
     ] = 50,
@@ -1159,6 +1164,14 @@ def load(
             "--max-rps, up to 8 and one fewer than the CPUs.",
         ),
     ] = None,
+    metrics: Annotated[
+        str | None,
+        typer.Option(
+            help="Read the service's memory and CPU while it is loaded, as KIND=WHERE: "
+            "docker=NAME reads a container with `docker stats`. A soak looks for memory that "
+            "keeps rising."
+        ),
+    ] = None,
     keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
     """Find the rate at which a service breaks its limits. Never part of `run`.
@@ -1184,9 +1197,10 @@ def load(
             max_rps=max_rps,
             step_seconds=step_seconds,
             hold_seconds=hold_seconds,
-            budget_s=load_command.parse_duration(budget),
+            budget_s=load_command.parse_duration(budget or ("10m" if profile == "soak" else "5m")),
             max_concurrency=max_concurrency,
             workers=workers,
+            metrics=metrics,
             slo=slo,
             limits=load_command.parse_slo(slo),
             auth=tuple(auth or []),

@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple, Protocol
 
@@ -232,6 +232,7 @@ async def run_fleet(
     budget_s: float,
     clock: Clock,
     on_step: Callable[[StepResult], None] = lambda result: None,
+    drifted: Callable[[Sequence[StepResult]], bool] = lambda results: False,
 ) -> Outcome:
     """Run `plan` inside `budget_s`. Cut short by the budget or interrupted, the outcome is
     `partial` and says which."""
@@ -255,6 +256,7 @@ async def run_fleet(
                 broke=bool(result.verdict.broke),
                 outage=result.verdict.outage,
                 limited=result.verdict.limited,
+                drifted=drifted(outcome.results),
             )
             index += 1
         outcome.stopped_because = controller.stopped_because
@@ -288,10 +290,17 @@ async def run(
     budget_s: float,
     clock: Clock | None = None,
     on_step: Callable[[StepResult], None] = lambda result: None,
+    drifted: Callable[[Sequence[StepResult]], bool] = lambda results: False,
 ) -> Outcome:
     """`run_fleet` with every request sent from this process."""
     clock = clock or MonotonicClock()
     shard = Shard(send, slo=slo, max_concurrency=max_concurrency, clock=clock)
     return await run_fleet(
-        plan, _Alone(shard), slo=slo, budget_s=budget_s, clock=clock, on_step=on_step
+        plan,
+        _Alone(shard),
+        slo=slo,
+        budget_s=budget_s,
+        clock=clock,
+        on_step=on_step,
+        drifted=drifted,
     )

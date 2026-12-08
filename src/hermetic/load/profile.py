@@ -3,6 +3,8 @@
 Pure code: no clock and no network. A `ramp` climbs from `start_rps` to `max_rps` in equal
 levels; a `step` holds `start_rps` and then jumps to `max_rps`. Both end by going back to
 `start_rps`, to see whether the service recovers (judged on the second half of that step).
+A `soak` holds `max_rps` for the whole budget, as windows of `step_seconds` judged one by one, to
+see what changes with time; it ends early on drift that is conclusive.
 
 The first level that breaks the limits is run once more before it is believed. A run has that
 one confirmation only, so that it stays inside its time box: if it passes, the climb goes on,
@@ -20,7 +22,9 @@ DEFAULT_RECOVERY_S = 30.0
 RECOVERY_SHARE = 0.2  # of the budget, at most
 SLACK_S = 1.0  # left unplanned, so steps that run late do not cost the last one
 
-RAMP, CONFIRM, RECOVERY = "ramp", "confirm", "recovery"
+RAMP, CONFIRM, RECOVERY, SOAK = "ramp", "confirm", "recovery", "soak"
+MIN_WINDOWS = 6  # the fewest a soak can see a trend in
+BROKEN_WINDOWS = 2  # in a row, and the soak stops: the service is not holding the rate
 GENERATOR_LIMIT = "generator_limit"  # why a run stopped: it could not send as fast as asked
 
 
@@ -33,14 +37,15 @@ class Step:
 
 @dataclass(frozen=True)
 class Plan:
-    levels: tuple[Step, ...]  # the climb, in order
+    levels: tuple[Step, ...]  # the climb, in order; a soak's windows
     confirm_seconds: float
-    recovery: Step
+    recovery: Step | None  # a soak has none: it never leaves its rate
 
     @property
     def longest_s(self) -> float:
         """The longest the steps can take: every level, one confirmation and the recovery."""
-        return sum(s.seconds for s in self.levels) + self.confirm_seconds + self.recovery.seconds
+        recovery_s = 0 if self.recovery is None else self.recovery.seconds
+        return sum(s.seconds for s in self.levels) + self.confirm_seconds + recovery_s
 
 
 def plan(
@@ -62,6 +67,8 @@ def plan(
         raise ValueError("the rates must be positive, with the start no higher than the maximum")
     if step_seconds < 1:
         raise ValueError("a step must last at least a second")
+    if shape == "soak":
+        return _soak(max_rps, step_seconds, budget_s, stall_s)
     recovery_s = min(DEFAULT_RECOVERY_S, budget_s * RECOVERY_SHARE)
     # A request counts as hung once it has waited `stall_s`: a shorter level would never see one.
     if min(step_seconds, (shape == "step" and hold_seconds) or step_seconds) <= stall_s:
@@ -91,6 +98,19 @@ def plan(
     return Plan(levels, step_seconds, recovery)
 
 
+def _soak(rps: float, window_s: float, budget_s: float, stall_s: float) -> Plan:
+    if window_s <= stall_s:
+        raise ValueError(f"a level must last longer than {stall_s:g}s, the wait for an answer")
+    count = int((budget_s - SLACK_S) // window_s)
+    if count < MIN_WINDOWS:
+        raise ValueError(
+            f"a soak needs at least {MIN_WINDOWS} windows of --step-seconds inside its budget"
+        )
+    if rps * window_s < 2:
+        raise ValueError("the rate is too low for a window to send anything to judge")
+    return Plan(tuple(Step(SOAK, rps, window_s) for _ in range(count)), 0, None)
+
+
 def least_step_budget(step_seconds: float) -> float:
     """The smallest budget a `step` profile with no hold fits, the waits for hung requests
     aside."""
@@ -106,33 +126,63 @@ class Controller:
         self._level = 0
         self._last: Step | None = None
         self._confirmed_once = False
+        self._broken_in_a_row = 0
         self.stopped_because = "completed"
 
     def next(
-        self, *, broke: bool = False, outage: bool = False, limited: bool = False
+        self,
+        *,
+        broke: bool = False,
+        outage: bool = False,
+        limited: bool = False,
+        drifted: bool = False,
     ) -> Step | None:
         """The step to run now, or None when the run is over. `broke`, `outage` and `limited` (the
-        generator could not offer the rate) describe the step handed out before."""
+        generator could not offer the rate) describe the step handed out before; `drifted` says
+        the run so far shows drift beyond doubt."""
         last = self._last
         if last is None:
             return self._give(self._plan.levels[0])
+        if last.phase == SOAK:
+            return self._next_window(broke, outage, limited, drifted)
         if last.phase == RECOVERY:
             return None
         if outage:  # nothing to confirm: only whether it comes back
             self.stopped_because = "outage"
-            return self._give(self._plan.recovery)
+            return self._recover()
         if broke and last.phase == RAMP and not self._confirmed_once:
             self._confirmed_once = True
             return self._give(Step(CONFIRM, last.rps, self._plan.confirm_seconds))
         if broke:
             self.stopped_because = "breakpoint_found"
-            return self._give(self._plan.recovery)
+            return self._recover()
         if limited:  # a higher rate cannot be offered either
             self.stopped_because = GENERATOR_LIMIT
-            return self._give(self._plan.recovery)
+            return self._recover()
         self._level += 1
         if self._level < len(self._plan.levels):
             return self._give(self._plan.levels[self._level])
+        return self._recover()
+
+    def _next_window(self, broke: bool, outage: bool, limited: bool, drifted: bool) -> Step | None:
+        self._broken_in_a_row = self._broken_in_a_row + 1 if broke else 0
+        reasons = (
+            (outage, "outage"),
+            (self._broken_in_a_row >= BROKEN_WINDOWS, "breakpoint_found"),
+            (limited, GENERATOR_LIMIT),
+            (drifted, "drift_confirmed"),
+        )
+        for met, why in reasons:
+            if met:
+                self.stopped_because = why
+                return None
+        self._level += 1
+        if self._level < len(self._plan.levels):
+            return self._give(self._plan.levels[self._level])
+        return None
+
+    def _recover(self) -> Step:
+        assert self._plan.recovery is not None  # only a soak has none, and it does not come here
         return self._give(self._plan.recovery)
 
     def _give(self, step: Step) -> Step:

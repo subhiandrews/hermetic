@@ -4,12 +4,13 @@ write down what happened as a `LoadRun`."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import os
 import re
 import shlex
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -20,6 +21,7 @@ from hermetic import __version__
 from hermetic.contract.load import (
     MAX_FINDINGS,
     MAX_ITEMS,
+    MAX_SAMPLES,
     MAX_SERIES,
     MAX_TEXT,
     MAX_TITLE,
@@ -28,12 +30,14 @@ from hermetic.contract.load import (
     LoadProfile,
     LoadRun,
     LoadSLO,
+    ResourceSample,
 )
 from hermetic.execute import ExecuteError
 from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest import ServiceModel
 from hermetic.load import detect, engine
+from hermetic.load.metrics import MEMORY, MetricSource, MetricSourceError, load_metric_source
 from hermetic.load.profile import (
     GENERATOR_LIMIT,
     RECOVERY,
@@ -63,6 +67,7 @@ MAX_CONCURRENCY = 1000
 PREFLIGHT_SHARE = 0.1  # of the budget, at most, for checking the operations first
 _NOTED = 20  # operations left out that are named one by one
 DEFAULT_ERROR_RATE = 0.01
+SAMPLE_S = 10.0  # between readings of the metrics
 
 _DURATION = re.compile(r"(\d+(?:\.\d+)?)(s|m|h)?")
 _SECONDS = {"s": 1, "m": 60, "h": 3600}
@@ -83,6 +88,7 @@ class Settings:
     budget_s: float = 300
     max_concurrency: int = 50
     workers: int | None = None  # processes that send; None: as many as the top rate needs
+    metrics: str | None = None  # `KIND=WHERE`, read while the load runs
     slo: str = "p99=1000ms,errors=1%"
     auth: tuple[str, ...] = ()
     no_auth: bool = False
@@ -184,6 +190,8 @@ def command_line(settings: Settings) -> str:
     words += ["--max-concurrency", str(settings.max_concurrency)]
     if settings.workers:
         words += ["--workers", str(settings.workers)]
+    if settings.metrics:
+        words += ["--metrics", settings.metrics]
     for value in settings.auth:
         words += ["--auth", value]
     for scope in settings.scopes:
@@ -204,7 +212,10 @@ def _bounded(line: str) -> str | None:
 
 def repro_for(settings: Settings, rps: float) -> str | None:
     """The command that goes from the starting rate straight to `rps` and back: a step profile,
-    with the budget raised when its three levels need more. None when that cannot be run."""
+    with the budget raised when its three levels need more. None when that cannot be run. A soak
+    is seen again only by soaking again."""
+    if settings.shape == "soak":
+        return _bounded(command_line(settings))
     climb = least_step_budget(settings.step_seconds)
     needed = min(climb / (1 - PREFLIGHT_SHARE), climb + PREFLIGHT_S)  # `_preflight_s`, undone
     again = replace(
@@ -228,6 +239,58 @@ def step_line(result: detect.StepResult) -> str:
         f"{result.step.phase:<8} {result.step.rps:g} rps: {stats.sent} sent, p99 {p99}, "
         f"{stats.error_rate:.1%} errors: {verdict}"
     )
+
+
+async def _sample(
+    source: MetricSource,
+    label: str,
+    samples: list[ResourceSample],
+    failures: list[str],
+    elapsed: Callable[[], float],
+    every: float,
+) -> None:
+    """Read the source every `every` seconds until cancelled."""
+    while True:
+        at = elapsed()
+        try:
+            values = await asyncio.to_thread(source.sample)
+        except Exception as fault:  # a source can fail in any way: the load goes on
+            why = str(fault) if isinstance(fault, MetricSourceError) else type(fault).__name__
+            failures.append(why)
+        else:
+            samples.extend(
+                ResourceSample(second=int(at), name=name, value=value, source=label)
+                for name, value in values.items()
+                if math.isfinite(value)
+            )
+        await asyncio.sleep(max(0.0, every - (elapsed() - at)))
+
+
+def _memory(samples: list[ResourceSample]) -> list[tuple[float, float]]:
+    return [(s.second, s.value) for s in samples if s.name == MEMORY]
+
+
+def _latency(results: Sequence[detect.StepResult]) -> list[tuple[float, float]]:
+    return [
+        (r.started_second + r.step.seconds / 2, r.stats.p95_ms)
+        for r in results
+        if r.stats.p95_ms is not None
+    ]
+
+
+def _soak_notes(
+    elapsed_s: float, found: list[LoadFinding], watched: bool, failures: list[str]
+) -> list[str]:
+    notes = []
+    if not any(f.kind == "drift" for f in found):
+        notes.append(
+            f"no drift seen in {elapsed_s / 60:.1f} min; this does not rule out a slower leak"
+        )
+    if not watched:
+        notes.append("memory was not watched: give --metrics docker=NAME to see it")
+    if failures:
+        notes.append(f"{len(failures)} readings of the metrics failed: {failures[-1]}"[:MAX_TEXT])
+    return notes
 
 
 def _operation_name(operation: CanaryOperation) -> str:
@@ -296,6 +359,7 @@ async def run_load(
     clock: engine.Clock | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     launch: Launch | None = None,
+    sample_s: float = SAMPLE_S,
 ) -> LoadRun:
     """Load the target and return the record. `ValueError` when there is nothing to load, and
     `AuthError` when the login fails."""
@@ -306,6 +370,7 @@ async def run_load(
             "values for"
         )
     planned = make_plan(settings)
+    source = None if settings.metrics is None else load_metric_source(settings.metrics)
     if len(redact_url(settings.target)) > MAX_TEXT:  # found out before the load, not after
         raise ValueError(f"--target is longer than the {MAX_TEXT} characters a record holds")
     auth = credentials or Auth({}, {}, frozenset(), ())
@@ -331,7 +396,33 @@ async def run_load(
         def report(result: detect.StepResult) -> None:
             say(step_line(result))
 
+        samples: list[ResourceSample] = []
+        failed_samples: list[str] = []
+        sampling: asyncio.Task[None] | None = None
+        soak = settings.shape == "soak"
+
+        def drifted(results: Sequence[detect.StepResult]) -> bool:
+            return soak and detect.conclusive(_memory(samples), _latency(results))
+
+        def watch() -> None:
+            """Start reading the metrics, timed from now, as the series is."""
+            nonlocal sampling
+            if source is None:
+                return
+            began = time.monotonic()
+            sampling = asyncio.create_task(
+                _sample(
+                    source,
+                    str(settings.metrics).replace("=", ":", 1),
+                    samples,
+                    failed_samples,
+                    lambda: time.monotonic() - began,
+                    sample_s,
+                )
+            )
+
         if workers == 1:
+            watch()
             outcome = await engine.run(
                 planned,
                 sender,
@@ -340,6 +431,7 @@ async def run_load(
                 budget_s=settings.budget_s - (time.monotonic() - started),
                 clock=clock,
                 on_step=report,
+                drifted=drifted,
             )
         else:
             fleet = Workers(launch or launch_process)
@@ -358,6 +450,7 @@ async def run_load(
             try:  # until `run_fleet`, which closes them, has them
                 say(f"sending from {workers} processes")
                 fleet.go(ticking.now())
+                watch()
             except BaseException:
                 await fleet.close()
                 raise
@@ -368,20 +461,31 @@ async def run_load(
                 budget_s=settings.budget_s - (time.monotonic() - started),
                 clock=ticking,
                 on_step=report,
+                drifted=drifted,
             )
+        if sampling is not None:
+            sampling.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sampling
         exemplars = _exemplars(outcome.kept, sender)
         login_problem = sender.login_problem or outcome.login_problem
     series, series_omitted = outcome.recorder.buckets()
     found = detect.findings(outcome.results, lambda rps: repro_for(settings, rps))
+    if soak:
+        again = repro_for(settings, settings.max_rps)
+        found += detect.drift_findings(_memory(samples), _latency(outcome.results), again)
     notes = _notes(left_out, login_problem, len(loaded))
     if workers > 1:
         notes.append(f"the load was sent from {workers} processes")
+    if soak:
+        used = time.monotonic() - started if clock is None else outcome.elapsed_s
+        notes += _soak_notes(used, found, source is not None, failed_samples)
     if outcome.stopped_because == GENERATOR_LIMIT:
         notes.insert(0, _behind_note(outcome.results))
     return LoadRun(
         load_id=new_run_id(started_at),
         service=service,
-        kind=KIND,
+        kind="soak" if soak else KIND,
         target=redact_url(settings.target),
         started_at=started_at.isoformat(),
         finished_at=datetime.now(UTC).isoformat(),
@@ -402,6 +506,8 @@ async def run_load(
             command=_bounded(command_line(settings)),
         ),
         series=series,
+        samples=samples[:MAX_SAMPLES],
+        samples_omitted=max(0, len(samples) - MAX_SAMPLES),
         findings=[_pointed(f, exemplars) for f in found[:MAX_FINDINGS]],
         exemplars=exemplars,
         notes=notes,
@@ -420,6 +526,7 @@ def load(
     clock: engine.Clock | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     launch: Launch | None = None,
+    sample_s: float = SAMPLE_S,
 ) -> LoadRun:
     return asyncio.run(
         run_load(
@@ -431,5 +538,6 @@ def load(
             clock=clock,
             transport=transport,
             launch=launch,
+            sample_s=sample_s,
         )
     )
