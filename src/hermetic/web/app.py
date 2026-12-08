@@ -336,17 +336,18 @@ def create_app(
     if record_retention_days is not None and record_retention_days < 1:
         raise ValueError("record_retention_days is at least 1; None keeps the records")
     save_lock = threading.Lock()  # a file store writes a file: two saves at once must not race
+    load_lock = threading.Lock()  # the same for load runs, whose routes take it
     purged: list[Purged] = []
     if record_retention_days is not None:
-        # A store that does not say otherwise is purged under the lock its saves take.
-        locked = save_lock if getattr(store, "purge_needs_save_lock", True) else None
-        histories: list[tuple[str, object, threading.Lock | None]] = [("run", store, locked)]
+        histories: list[tuple[str, object, threading.Lock]] = [("run", store, save_lock)]
         if loads is not None:
-            histories.append(("load run", loads, None))  # it locks for itself
+            histories.append(("load run", loads, load_lock))
         for name, history, lock in histories:
             if not hasattr(history, "purge_before"):
                 raise ValueError(f"the {name} history cannot remove old records")
-            purged.append(Purged(name, cast(PurgingStore, history), lock))
+            # A store that does not say otherwise is purged under the lock its saves take.
+            held = lock if getattr(history, "purge_needs_save_lock", True) else None
+            purged.append(Purged(name, cast(PurgingStore, history), held))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -734,6 +735,6 @@ def create_app(
     if loads is not None:
         from hermetic.web.load_routes import add_load_routes  # it imports ErrorBody from here
 
-        add_load_routes(app, loads, authorize, _bearer, accounts, keep)
+        add_load_routes(app, loads, authorize, _bearer, accounts, keep, load_lock)
 
     return app

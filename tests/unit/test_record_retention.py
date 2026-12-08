@@ -217,19 +217,25 @@ def test_saves_wait_for_a_purge_unless_the_database_never_reuses_a_key(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, waits: bool
 ) -> None:
     made: list[job.Purged] = []
+    routed: list[object] = []
 
     def keep(name: str, store: PurgingStore, lock: object) -> job.Purged:
         made.append(job.Purged(name, store, lock))  # type: ignore[arg-type]
         return made[-1]
 
     monkeypatch.setattr("hermetic.web.app.Purged", keep)
-    store = (
-        SqlRunStore("postgresql://u:p@localhost/h")  # nothing connects until it is used
-        if kind == "postgresql"
-        else RUN_STORES[kind](tmp_path)
+    monkeypatch.setattr(
+        "hermetic.web.load_routes.add_load_routes", lambda *args: routed.append(args[-1])
     )
-    create_app(store, record_retention_days=1)
-    assert (made[0].lock is not None) is waits
+    if kind == "postgresql":  # nothing connects until it is used
+        url = "postgresql://u:p@localhost/h"
+        store, loads = SqlRunStore(url), SqlLoadStore(url)
+    else:
+        store, loads = RUN_STORES[kind](tmp_path), LOAD_STORES[kind](tmp_path)  # type: ignore[assignment]
+    create_app(store, loads=loads, record_retention_days=1)
+    assert [m.lock is not None for m in made] == [waits, waits]
+    if waits:  # the load purge takes the very lock the load routes save under
+        assert made[1].lock is routed[0]
 
 
 @pytest.mark.parametrize("kind", ["file", "sql"])

@@ -140,15 +140,18 @@ def add_load_routes(
     bearer: HTTPBearer,
     accounts: Accounts | None = None,
     keep: KeepBodies = DEFAULT_KEEP,
+    save_lock: threading.Lock | None = None,
 ) -> None:
     @app.exception_handler(LoadNotFoundError)
     async def load_not_found(request: Request, exc: LoadNotFoundError) -> JSONResponse:
         return JSONResponse(error_body("load run not found", ErrorCode.not_found), status_code=404)
 
-    save_lock = threading.Lock()  # a file store writes a file: two saves at once must not race
+    # A file store writes a file: two saves at once must not race. The app passes the lock a
+    # purge of this history takes.
+    lock = save_lock or threading.Lock()
 
     def save(run: LoadRun, who: Attribution | None) -> None:
-        with save_lock:
+        with lock:
             if who is None:
                 loads.save_load(run)
             else:

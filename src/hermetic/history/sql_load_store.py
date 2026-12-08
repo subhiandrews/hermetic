@@ -60,6 +60,8 @@ def _recorded_event(
 class SqlLoadStore:
     def __init__(self, location: str) -> None:
         self._engine = make_engine(location)
+        # As the run store: SQLite can give a new row the key of a deleted one.
+        self.purge_needs_save_lock = self._engine.dialect.name == "sqlite"
 
     def save_load(self, run: LoadRun) -> None:
         self._save(run, None)
