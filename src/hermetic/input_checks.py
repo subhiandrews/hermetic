@@ -242,8 +242,10 @@ def _unlikely(parameter: Parameter) -> Parameter:
     schema = parameter.json_schema
     if parameter.location != "path" or not isinstance(schema, dict):
         return parameter
-    limited = {"enum", "const", "format", "pattern", "maxLength"} & set(schema)
-    if schema.get("type") != "string" or limited:
+    limited = {"enum", "const", "format", "pattern"} & set(schema)
+    longest = schema.get("maxLength")
+    too_short = _whole(longest) and longest < len(NO_SUCH_ID)
+    if schema.get("type") != "string" or limited or too_short:
         return parameter
     return parameter.model_copy(update={"json_schema": {"const": NO_SUCH_ID}})
 
@@ -282,7 +284,8 @@ def _identifier(name: str) -> str:
 
 
 def render(operation: Operation, model: ServiceModel) -> str | None:
-    """The module of input checks for `operation`, or None when none apply or can be built."""
+    """The module of input checks for `operation`, or None when none apply. One that cannot be
+    built, or must not be sent, is a module with a skipped test that says why."""
     schema = _json_schema(operation)
     if schema is None or operation.method not in ("POST", "PUT", "PATCH", "DELETE"):
         return None
@@ -365,12 +368,12 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "",
         *mark,
         "def test_input_valid_body(hermetic_client, hermetic_warn):",
+        "    if LEFT_OUT:  # said first: the request below may fail or get no answer",
+        "        hermetic_warn(f'{LEFT_OUT} further bad bodies were left out: over the cap')",
         "    status = _valid(hermetic_client)",
         "    assert status < 500, f'the service answered {status} to a valid body'",
         "    if status >= 300:",
         "        hermetic_warn(f'the valid body got {status}, so refusals here prove nothing')",
-        "    if LEFT_OUT:",
-        "        hermetic_warn(f'{LEFT_OUT} further bad bodies were left out: over the cap')",
         "",
         "",
         *mark,

@@ -118,6 +118,7 @@ def test_a_nested_body_is_sent_with_only_the_one_thing_wrong(service: str, tmp_p
     ("schema", "path"),
     [
         ({"type": "string"}, "/users/hermetic-no-such-record"),
+        ({"type": "string", "maxLength": 255}, "/users/hermetic-no-such-record"),
         ({"type": "integer"}, "/users/2147483647"),
         ({"type": "string", "format": "uuid"}, "/users/00000000-0000-0000-0000-000000000000"),
     ],
@@ -463,3 +464,13 @@ def test_run_refuses_no_input_checks_without_generate(tmp_path: Path) -> None:
     args = ["run", str(tmp_path), "--target", "http://localhost:1", "--no-input-checks"]
     result = runner.invoke(app, args)
     assert result.exit_code == 2 and "needs --generate" in result.output
+
+
+def test_a_run_sends_only_the_capped_cases_and_says_how_many_were_not(
+    service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hermetic.input_checks.MAX_CASES", 2)
+    every = cases(USER, required_body=True)
+    valid, *bad = run(tmp_path, service)
+    assert len(bad) == 2
+    assert valid.warnings == [f"{len(every) - 2} further bad bodies were left out: over the cap"]
