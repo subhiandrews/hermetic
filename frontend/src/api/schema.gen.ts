@@ -1543,6 +1543,8 @@ export interface components {
             load_id: string;
             /** Log Excerpts */
             log_excerpts?: components["schemas"]["LogExcerpt"][];
+            /** Notes */
+            notes?: string[];
             /** Parent Run Id */
             parent_run_id?: string | null;
             /**
@@ -4347,6 +4349,15 @@ export interface operations {
             };
             /** @description Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Someone else recorded a load run with this id, or two saves of it arrived at once; send it again, and under a new id if that is refused too. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

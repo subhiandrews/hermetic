@@ -11,15 +11,15 @@ from contextlib import contextmanager
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import delete, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import ColumnElement, delete, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from hermetic.contract.load import LoadRun, LoadSummary, summarize_load
-from hermetic.history.load_store import LoadNotFoundError, LoadStoreError
-from hermetic.history.sql_models import LoadRunRow, OrgRow, ServiceRow
+from hermetic.history.load_store import LoadConflictError, LoadNotFoundError, LoadStoreError
+from hermetic.history.sql_models import AuditRow, LoadRunRow, OrgRow, ServiceRow
 from hermetic.history.sql_store import HINT, ensure_service, make_engine, scrub
-from hermetic.history.store import is_valid_run_id
+from hermetic.history.store import LEGACY_ACTOR, Attribution, is_valid_run_id
 from hermetic.service import is_valid_service
 
 Summaries = list[LoadSummary]  # alias: `list` is shadowed by the method inside the class
@@ -33,11 +33,40 @@ def _database(action: str) -> Iterator[None]:
         raise LoadStoreError(f"cannot {action} ({type(exc).__name__}): {HINT}") from None
 
 
+def _recorded_event(
+    run: LoadRun, org_id: int | None, who: Attribution, replaced: tuple[int | None] | None
+) -> AuditRow:
+    """The `load.recorded` event, shaped as `run.recorded` is: ids and who, never a body."""
+    detail: dict[str, Any] = {"service": run.service, "load_id": run.load_id}
+    if who.user_id is None:
+        detail["actor"] = LEGACY_ACTOR
+    else:
+        detail["via_token"] = who.token_id
+    if replaced is not None:
+        detail["replaced"] = True
+        detail["previous_recorded_by"] = replaced[0]
+    return AuditRow(
+        org_id=org_id,
+        actor_user_id=who.user_id,
+        action="load.recorded",
+        target=f"load:{run.service}/{run.load_id}",
+        detail=detail,
+        source_ip=who.source_ip,
+        created_at=who.now,
+    )
+
+
 class SqlLoadStore:
     def __init__(self, location: str) -> None:
         self._engine = make_engine(location)
 
     def save_load(self, run: LoadRun) -> None:
+        self._save(run, None)
+
+    def save_load_attributed(self, run: LoadRun, attribution: Attribution) -> None:
+        self._save(run, attribution)
+
+    def _save(self, run: LoadRun, who: Attribution | None) -> None:
         if not is_valid_service(run.service):
             raise LoadStoreError(f"invalid service id: {run.service!r}")
         if not is_valid_run_id(run.load_id):
@@ -51,11 +80,15 @@ class SqlLoadStore:
         ):
             org_id = session.scalar(select(OrgRow.id).order_by(OrgRow.id).limit(1))
             service_id = ensure_service(session, run.service, org_id)
-            session.execute(
-                delete(LoadRunRow).where(
-                    LoadRunRow.service_id == service_id, LoadRunRow.load_id == run.load_id
-                )
-            )
+            earlier = [LoadRunRow.service_id == service_id, LoadRunRow.load_id == run.load_id]
+            replaced = self._sender_of_earlier(session, earlier)
+            person = who.user_id if who else None
+            if replaced is not None and person is not None and replaced[0] != person:
+                raise LoadConflictError(f"load run {run.load_id!r} was recorded by someone else")
+            # A person removes only their own even here: another server process may have saved
+            # one since the check, and then the insert below meets it and is refused.
+            mine = [] if person is None else [LoadRunRow.recorded_by == person]
+            session.execute(delete(LoadRunRow).where(*earlier, *mine))
             session.add(
                 LoadRunRow(
                     service_id=service_id,
@@ -72,8 +105,25 @@ class SqlLoadStore:
                     peak_rps=summary["peak_rps"],
                     first_finding=summary["first_finding"],
                     record=data,
+                    recorded_by=person,
+                    via_token=who.token_id if who else None,
                 )
             )
+            try:
+                session.flush()
+            except IntegrityError:  # its text quotes the data
+                raise LoadConflictError(
+                    f"load run {run.load_id!r} was saved at the same moment; send it again"
+                ) from None
+            if who is not None:  # the event shares the run's transaction
+                session.add(_recorded_event(run, org_id, who, replaced))
+
+    def _sender_of_earlier(
+        self, session: Session, earlier: list[ColumnElement[bool]]
+    ) -> tuple[int | None] | None:
+        """(who sent it) for a load run already under this id, or None when there is none."""
+        found = session.execute(select(LoadRunRow.recorded_by).where(*earlier)).one_or_none()
+        return None if found is None else (found.recorded_by,)
 
     def get_load(self, service: str, load_id: str) -> LoadRun:
         if not is_valid_service(service) or not is_valid_run_id(load_id):

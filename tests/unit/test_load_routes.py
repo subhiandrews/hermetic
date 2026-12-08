@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from hermetic.contract import SCHEMA_VERSION
 from hermetic.contract.load import (
@@ -20,11 +23,16 @@ from hermetic.contract.load import (
 from hermetic.contract.record import Exchange
 from hermetic.history import FileRunStore
 from hermetic.history.file_load_store import FileLoadStore
-from hermetic.history.load_store import LoadStoreError
+from hermetic.history.load_store import LoadConflictError, LoadStoreError
+from hermetic.history.sql_load_store import SqlLoadStore
+from hermetic.history.sql_models import LoadRunRow
+from hermetic.history.sql_store import make_engine
+from hermetic.history.store import Attribution
 from hermetic.redact import REDACTED
 from hermetic.web import create_app
 from hermetic.web import load_routes as routes_module
 from hermetic.web.masking import Unmaskable
+from tests.accounts_support import Env, Person, join, make_env
 from tests.unit.test_permissions import undeclared
 
 TOKEN = "ingest-token-9c1"
@@ -206,3 +214,78 @@ def test_every_load_route_declares_its_access(tmp_path: Path, loads: FileLoadSto
     assert undeclared(app) == []
     paths = {getattr(r, "path", "") for r in app.routes}
     assert {"/api/loads", "/api/services/{service}/loads/{load_id}"} <= paths
+
+
+# --- with accounts: who sent a load run
+
+
+def _send(env: Env, secret: str, **overrides: Any) -> Any:
+    """A load run sent the way the CLI sends it: a bearer token and no cookie."""
+    client = TestClient(env.app, base_url="http://localhost")
+    return _post(client, _run(**overrides), headers={"Authorization": f"Bearer {secret}"})
+
+
+def _token(person: Person) -> dict[str, Any]:
+    reply = person.call("POST", "/api/tokens", {"name": "laptop"})
+    assert reply.status_code == 201, reply.text
+    made: dict[str, Any] = reply.json()
+    return made
+
+
+def _sent_by(env: Env) -> list[tuple[int | None, int | None]]:
+    with Session(make_engine(env.location)) as session:
+        found = session.execute(select(LoadRunRow.recorded_by, LoadRunRow.via_token)).all()
+    return [(row.recorded_by, row.via_token) for row in found]
+
+
+def _recorded(env: Env) -> list[tuple[int | None, dict[str, Any]]]:
+    return [
+        (actor, detail) for action, actor, _, detail in env.audit() if action == "load.recorded"
+    ]
+
+
+def test_who_sent_a_load_run_is_kept_and_only_they_replace_it(tmp_path: Path) -> None:
+    env = make_env(tmp_path, ingest_token=TOKEN, loads=True)
+    env.register_and_verify()
+    owner = Person(env, "owner@example.test")
+    mine = _token(owner)
+    theirs = _token(join(env, owner, "dev@example.test", "developer"))
+
+    assert _send(env, mine["secret"], partial=True).status_code == 201
+    ((me, via),) = _sent_by(env)
+    assert me is not None and via == mine["id"]
+    assert _recorded(env) == [(me, {"service": "pets", "load_id": "r1", "via_token": via})]
+
+    refused = _send(env, theirs["secret"])
+    assert refused.status_code == 409 and "someone else" in refused.json()["detail"]
+    assert _sent_by(env) == [(me, via)] and len(_recorded(env)) == 1
+
+    assert _send(env, mine["secret"]).status_code == 201  # my partial run, then the whole one
+    _, (actor, detail) = _recorded(env)
+    assert actor == me and detail["replaced"] and detail["previous_recorded_by"] == me
+
+    assert _send(env, TOKEN).status_code == 201  # the shared token replaces any, as for a run
+    assert _sent_by(env) == [(None, None)]
+    actor, detail = _recorded(env)[-1]
+    assert actor is None and detail["actor"] == "legacy shared token"
+    assert _send(env, mine["secret"]).status_code == 409  # it is no longer mine
+
+
+def test_accounts_need_a_load_history_that_records_who(tmp_path: Path) -> None:
+    env = make_env(tmp_path)
+    with pytest.raises(ValueError, match="who sent a load run"):
+        create_app(env.runs, accounts=env.accounts, loads=FileLoadStore(tmp_path / "loads"))
+
+
+def test_a_save_that_lands_between_the_check_and_the_write_is_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make_env(tmp_path, loads=True)
+    store = SqlLoadStore(env.location)
+    first = Attribution(user_id=1, token_id=1, source_ip=None, now=env.clock())
+    store.save_load_attributed(_run(), first)
+    # As another process's save would look: not there when checked, there when written.
+    monkeypatch.setattr(store, "_sender_of_earlier", lambda session, earlier: None)
+    with pytest.raises(LoadConflictError):
+        store.save_load_attributed(_run(), replace(first, user_id=2))
+    assert _sent_by(env) == [(1, 1)]

@@ -176,6 +176,13 @@ def choose_canary(model: ServiceModel, *, has_credential: bool) -> CanaryOperati
     return "every safe read in the spec needs a credential and the run has none"
 
 
+def safe_reads(model: ServiceModel, *, has_credential: bool) -> list[CanaryOperation]:
+    """Every operation a strict canary could be (see `choose_canary`), in spec order: the reads a
+    load run sends. One that needs a credential is left out when the run has none."""
+    candidates = (c for c in map(_candidate, model.operations) if c is not None)
+    return [c for c in candidates if has_credential or not c.needs_credential]
+
+
 _WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 

@@ -1618,6 +1618,15 @@
             "title": "Log Excerpts",
             "type": "array"
           },
+          "notes": {
+            "items": {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Notes",
+            "type": "array"
+          },
           "parent_run_id": {
             "anyOf": [
               {
@@ -6128,6 +6137,16 @@
               }
             },
             "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Someone else recorded a load run with this id, or two saves of it arrived at once; send it again, and under a new id if that is refused too."
           },
           "413": {
             "content": {

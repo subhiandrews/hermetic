@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from hermetic.contract.load import LoadRun, LoadSummary
-from hermetic.history.store import RunNotFoundError, RunStoreError
+from hermetic.history.store import Attribution, RunNotFoundError, RunStoreError
 
 
 class LoadStoreError(RunStoreError):
@@ -14,6 +14,11 @@ class LoadStoreError(RunStoreError):
 
 class LoadNotFoundError(RunNotFoundError):
     """No load run with that id exists for the service."""
+
+
+class LoadConflictError(LoadStoreError):
+    """A load run with that id was recorded by someone else, so a person may not replace it, or
+    another save of that id landed while this one was being written."""
 
 
 LoadSummaries = list[LoadSummary]  # alias: `list` is shadowed by the method inside the protocol
@@ -35,4 +40,15 @@ class LoadStore(Protocol):
     def list_loads(self, service: str | None = None, *, limit: int) -> LoadSummaries:
         """Return the summaries of one service's load runs, or of every service's when `service`
         is None, newest first, at most `limit`. `limit` is the caller's to validate."""
+        ...
+
+
+class AttributingLoadStore(LoadStore, Protocol):
+    """A store that records who sent a load run, with the audit event, in one transaction. Only
+    the database store does: accounts need it."""
+
+    def save_load_attributed(self, run: LoadRun, attribution: Attribution) -> None:
+        """`save_load`, keeping who sent it and writing its `load.recorded` event. A person
+        replaces only their own (`LoadConflictError`); the shared token replaces any, though a save
+        that collides with another of the same id raises it too."""
         ...

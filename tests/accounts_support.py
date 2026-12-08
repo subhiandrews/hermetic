@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from hermetic.history.migrate import upgrade
 from hermetic.history.sql_accounts import SqlAccountStore
+from hermetic.history.sql_load_store import SqlLoadStore
 from hermetic.history.sql_models import AuditRow, MembershipRow, OrgRow, UserRow
 from hermetic.history.sql_store import SqlRunStore, make_engine
 from hermetic.web import create_app
@@ -135,6 +136,7 @@ def make_env(
     store_wrapper: Any = None,
     passwords: Passwords | None = None,
     hashing_slots: int | None = None,
+    loads: bool = False,
 ) -> Env:
     location = f"sqlite:///{tmp_path / 'hermetic.db'}"
     upgrade(location)
@@ -153,7 +155,8 @@ def make_env(
         hashing_slots=HASHING_SLOTS if hashing_slots is None else hashing_slots,
     )
     runs = SqlRunStore(location)
-    app = create_app(runs, ["*"], ingest_token, accounts)
+    load_store = SqlLoadStore(location) if loads else None
+    app = create_app(runs, ["*"], ingest_token, accounts, load_store)
     return Env(
         location=location,
         store=store,

@@ -191,6 +191,9 @@ class LoadRunRow(Base):
     peak_rps: Mapped[float] = mapped_column(Float)
     first_finding: Mapped[str | None] = mapped_column(Text)
     record: Mapped[object] = mapped_column(Json)
+    # Added by migration 0009, as 0007 added them to runs: who sent it, and with which token.
+    recorded_by: Mapped[int | None] = mapped_column(BigId)
+    via_token: Mapped[int | None] = mapped_column(BigId)
 
 
 # --- accounts (migration 0005): see "Accounts" in docs/architecture.md ---

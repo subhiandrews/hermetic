@@ -6,7 +6,7 @@ import ipaddress
 import os
 import socket
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated
 
@@ -59,6 +59,8 @@ from hermetic.history import (
 from hermetic.history.extras import DashboardExtraError, needs_dashboard_extra
 from hermetic.ingest import IngestError, ServiceModel
 from hermetic.ingest import ingest as run_ingest
+from hermetic.load import command as load_command
+from hermetic.load import report as load_report
 from hermetic.logs import LogSourceError, load_log_sources
 from hermetic.net import LOOPBACK_NAMES, is_header_token
 from hermetic.provision import (
@@ -1077,6 +1079,157 @@ def run(
     broke = _broke(record, credentials, target)
     if _any_failed(record) or broke:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def load(
+    target: Annotated[
+        str,
+        typer.Option(
+            help="Base URL of the service to load. A path is chosen as for `run`. Another "
+            "machine needs --allow-remote-load."
+        ),
+    ],
+    spec: Annotated[
+        Path | None,
+        typer.Option(help="OpenAPI file: the load is the GETs it presents as safe."),
+    ] = None,
+    service: Annotated[
+        str | None, typer.Option(help="The microservice under test; default: the --spec title.")
+    ] = None,
+    profile: Annotated[
+        str,
+        typer.Option(
+            help="ramp: climb in equal levels from --start-rps to --max-rps. step: hold the "
+            "start, then jump to the maximum."
+        ),
+    ] = "ramp",
+    start_rps: Annotated[float, typer.Option(help="Requests a second to start at.")] = 5,
+    max_rps: Annotated[float, typer.Option(help="The highest rate to try.")] = 50,
+    step_seconds: Annotated[float, typer.Option(help="How long each level lasts.")] = 20,
+    hold_seconds: Annotated[
+        float, typer.Option(help="With step: how long to hold the maximum; 0 is one step.")
+    ] = 0,
+    budget: Annotated[
+        str, typer.Option(help="The time box for the load, such as 90s, 5m or 1h (the most).")
+    ] = "5m",
+    max_concurrency: Annotated[
+        int, typer.Option(help="The most requests waiting for an answer at once.")
+    ] = 50,
+    slo: Annotated[
+        str,
+        typer.Option(help="The limits a level must stay within; errors default to 1%."),
+    ] = "p99=1000ms,errors=1%",
+    auth: Annotated[
+        list[str] | None, typer.Option(help="A credential, as for `run` (repeatable).")
+    ] = None,
+    no_auth: Annotated[bool, typer.Option("--no-auth", help="Load without credentials.")] = False,
+    scope: Annotated[
+        list[str] | None, typer.Option(help="A scope to ask for with an OAuth2 login.")
+    ] = None,
+    token_origin: Annotated[
+        str | None, typer.Option(help="Another origin an OAuth2 login may go to, as for `run`.")
+    ] = None,
+    allow_remote_load: Annotated[
+        str | None,
+        typer.Option(help="The host of a target that is not this machine, to say you may load it."),
+    ] = None,
+    history_dir: Annotated[
+        str,
+        typer.Option(envvar=HISTORY_ENVVARS, help="Where the load run is stored, as for `run`."),
+    ] = ".hermetic/runs",
+    report_dir: Annotated[Path, typer.Option(help="Where file reports are written.")] = Path(
+        "hermetic-reports"
+    ),
+    report: Annotated[
+        list[str] | None,
+        typer.Option(help="Report to give (repeatable): stdout, markdown, json."),
+    ] = None,
+    config: ConfigOption = None,
+) -> None:
+    """Find the rate at which a service breaks its limits. Never part of `run`.
+
+    Only the spec's safe reads are sent, to the target only, inside the time box. Exit code 1
+    when a limit was broken (one bad step that did not repeat is not), even if the run could then
+    not be kept or reported; else 2 when it could not be done, kept or reported, or was cut
+    short.
+    """
+    formats = report or ["stdout"]
+    try:
+        given = _inputs(config, service, spec=spec)
+        spec = _spec(given)
+        if unknown := [name for name in formats if name not in load_report.FORMATS]:
+            raise ValueError(f"--report is one of {', '.join(load_report.FORMATS)}: {unknown[0]}")
+        load_command.check_ceilings(max_rps, max_concurrency)
+        settings = load_command.Settings(
+            spec=str(spec),
+            target=target,
+            shape=profile,
+            start_rps=start_rps,
+            max_rps=max_rps,
+            step_seconds=step_seconds,
+            hold_seconds=hold_seconds,
+            budget_s=load_command.parse_duration(budget),
+            max_concurrency=max_concurrency,
+            slo=slo,
+            limits=load_command.parse_slo(slo),
+            auth=tuple(auth or []),
+            no_auth=no_auth,
+            scopes=tuple(scope or []),
+            token_origin=token_origin,
+            allow_remote=allow_remote_load,
+            service=given.service,
+        )
+        load_command.make_plan(settings)  # a plan that cannot run is refused before any request
+        model = run_ingest(spec, None)
+        service_id = resolve_service(model.title, given.service)
+        check_target(target)
+        target, base_path_note = resolve_target(target, model.servers)
+        if base_path_note is not None:
+            typer.echo(f"target: {base_path_note}")
+        load_command.check_remote(target, allow_remote_load)  # before a login goes there
+        credentials = resolve_auth(
+            auth or [],
+            no_auth=no_auth,
+            model=model,
+            target=target,
+            scopes=scope or [],
+            token_origin=token_origin,
+        )
+        store = open_load_store(history_dir)  # before the load, so a typo does not waste it
+        record = load_command.load(
+            replace(settings, target=target), model, service_id, credentials, typer.echo
+        )
+    except (
+        ConfigError,
+        IngestError,
+        InvalidServiceError,
+        ExecuteError,
+        AuthError,
+        RunStoreError,
+        ValueError,
+        OSError,
+    ) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except KeyboardInterrupt as exc:  # before the run began there is nothing to keep
+        typer.echo("stopped, with nothing to keep", err=True)
+        raise typer.Exit(code=2) from exc
+    failed = False
+    try:
+        store.save_load(record)
+    except (RunStoreError, OSError) as exc:  # the load happened: still report it
+        typer.echo(f"error: the load run was not saved: {exc}", err=True)
+        failed = True
+    try:
+        load_report.publish(record, formats, report_dir, typer.echo)
+    except OSError as exc:
+        typer.echo(f"error: the report was not written: {exc}", err=True)
+        failed = True
+    if any(finding.kind != "unconfirmed_breach" for finding in record.findings):
+        raise typer.Exit(code=1)
+    if failed or record.partial:
+        raise typer.Exit(code=2)
 
 
 @app.command()
