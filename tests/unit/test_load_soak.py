@@ -23,7 +23,7 @@ from hermetic.load.detect import (
     findings,
     trend,
 )
-from hermetic.load.profile import SOAK, Controller, Step, plan
+from hermetic.load.profile import MIN_WINDOWS, SOAK, Controller, Step, plan
 from hermetic.load.series import StepStats
 from hermetic.logs.docker import Output
 from hermetic.logs.sources import LogSourceError
@@ -47,7 +47,7 @@ def test_a_soak_holds_the_top_rate_in_windows_for_its_budget() -> None:
 @pytest.mark.parametrize(
     ("options", "said"),
     [
-        ({"budget_s": 100}, "at least 6 windows"),
+        ({"budget_s": 100}, "at least 7 windows"),
         ({"stall_s": 20}, "must last longer than 20s"),
         ({"max_rps": 0.05, "start_rps": 0.05}, "too low for a window"),
     ],
@@ -64,11 +64,11 @@ def test_a_soak_that_could_say_nothing_is_refused(options: dict[str, float], sai
         ([{"broke": True}, {"broke": True}], "breakpoint_found"),
         ([{"limited": True}], "generator_limit"),
         ([{"drifted": True}], "drift_confirmed"),
-        ([{"broke": True}, {}, {"broke": True}, {}, {}, {}], "completed"),
+        ([{"broke": True}, {}, {"broke": True}, {}, {}, {}, {}], "completed"),
     ],
 )
 def test_a_soak_ends_early_only_for_a_reason(steps: list[dict[str, bool]], why: str) -> None:
-    controller = Controller(_soak(budget_s=121))
+    controller = Controller(_soak(budget_s=141))
     last: Step | None = controller.next()
     for said in steps:
         last = controller.next(**said)
@@ -104,6 +104,12 @@ def test_a_steady_rise_after_the_warm_up_is_drift() -> None:
 )
 def test_what_is_not_a_steady_rise_is_not_drift(values: list[float]) -> None:
     assert drift_findings(_points(values), [], None) == [] and not conclusive(_points(values), [])
+
+
+def test_the_shortest_soak_can_still_see_latency_drift() -> None:
+    rising = _points([20.0 + n * 20 for n in range(MIN_WINDOWS)], every=20)
+    assert drift_findings([], rising, None)
+    assert trend(rising[:-1]) is None  # and one window fewer could not
 
 
 def test_a_rise_seen_over_few_readings_is_drift_but_not_yet_conclusive() -> None:
@@ -268,7 +274,7 @@ def _run(
     spec = tmp_path / "openapi.json"
     spec.write_text(json.dumps(SPEC))
     arguments = ["load", "--spec", str(spec), "--target", "http://localhost", "--profile", "soak"]
-    arguments += ["--step-seconds", "1", "--budget", "8s", "--max-rps", "10", "--slo", "p99=500ms"]
+    arguments += ["--step-seconds", "1", "--budget", "10s", "--max-rps", "10", "--slo", "p99=500ms"]
     arguments += ["--history-dir", str(tmp_path / "runs"), "--report-dir", str(tmp_path / "r")]
     result = CliRunner().invoke(cli.app, [*arguments, *options])
     store = open_load_store(tmp_path / "runs")

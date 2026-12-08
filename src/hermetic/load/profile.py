@@ -23,7 +23,8 @@ RECOVERY_SHARE = 0.2  # of the budget, at most
 SLACK_S = 1.0  # left unplanned, so steps that run late do not cost the last one
 
 RAMP, CONFIRM, RECOVERY, SOAK = "ramp", "confirm", "recovery", "soak"
-MIN_WINDOWS = 6  # the fewest a soak can see a trend in
+# The fewest a soak can see a latency trend in: one is warm-up, and `detect.MIN_POINTS` remain.
+MIN_WINDOWS = 7
 BROKEN_WINDOWS = 2  # in a row, and the soak stops: the service is not holding the rate
 GENERATOR_LIMIT = "generator_limit"  # why a run stopped: it could not send as fast as asked
 
