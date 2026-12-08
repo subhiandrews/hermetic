@@ -263,9 +263,11 @@ class Workers:
         try:
             async with asyncio.timeout(limit_s):
                 got, value = await _receive(link.pipe)
-        except (TimeoutError, EOFError, OSError):
+        except TimeoutError:
             why = "could not start in time" if kind == "ready" else "stopped answering"
             raise WorkerError(f"a load worker {why}") from None
+        except (EOFError, OSError):  # not slow but gone: a crash
+            raise WorkerError("a load worker exited unexpectedly") from None
         if got != kind:
             raise WorkerError(f"a load worker failed: {value}")
         return value

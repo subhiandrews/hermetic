@@ -63,6 +63,28 @@ def _rates(run: LoadRun) -> list[str]:
     return rows
 
 
+def _resources(run: LoadRun) -> list[str]:
+    """Each thing watched: its first, last and highest reading."""
+    named: dict[str, list[float]] = {}
+    for sample in run.samples:
+        named.setdefault(sample.name, []).append(sample.value)
+    if not named:
+        return []
+    rows = [
+        "",
+        "## Resources",
+        "",
+        "| Reading | First | Last | Highest |",
+        "| --- | --- | --- | --- |",
+    ]
+    for name, values in named.items():
+        shown = [values[0], values[-1], max(values)]
+        scale = 1024**2 if name == "memory_bytes" else 1
+        label = "memory (MiB)" if name == "memory_bytes" else name
+        rows.append(f"| {_escape(label)} | " + " | ".join(f"{v / scale:.1f}" for v in shown) + " |")
+    return rows
+
+
 def render_markdown(run: LoadRun) -> str:
     lines = [
         f"# Load run of {_escape(run.service)}",
@@ -86,7 +108,7 @@ def render_markdown(run: LoadRun) -> str:
             lines += ["", "Run it again:", "", _fence(finding.repro)]
     if run.notes:
         lines += ["", "## Notes", "", *(f"- {_escape(note)}" for note in run.notes)]
-    lines += ["", "## Rates", "", *_rates(run), "", _RATES_NOTE]
+    lines += ["", "## Rates", "", *_rates(run), "", _RATES_NOTE, *_resources(run)]
     if run.exemplars:
         lines += ["", "## Requests kept"]
     for exemplar in run.exemplars:

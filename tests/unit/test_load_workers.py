@@ -158,7 +158,7 @@ def _silent(job: workers.Job) -> workers.Link:
 
 def test_a_worker_that_has_gone_stops_the_run_with_an_error() -> None:
     fleet = workers.Workers(_silent)
-    with pytest.raises(workers.WorkerError, match="could not start in time"):
+    with pytest.raises(workers.WorkerError, match="exited unexpectedly"):
         asyncio.run(fleet.open(_jobs(1)))
     here, _there = multiprocessing.Pipe()
     here.close()

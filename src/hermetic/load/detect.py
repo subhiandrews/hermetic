@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from hermetic.contract.load import LoadFinding, LoadSLO
 from hermetic.contract.record import NoResponse
-from hermetic.load.profile import CONFIRM, RAMP, RECOVERY, Step
+from hermetic.load.profile import CONFIRM, RAMP, RECOVERY, SOAK, Step
 from hermetic.load.series import STALLED, StepStats
 
 SKIPPED_LIMIT = 0.1  # of what a step should have sent
@@ -22,6 +22,13 @@ _CLASSES_SHOWN = 5  # in one line of evidence, which the record bounds
 
 LATENCY, ERRORS, SATURATION = "latency", "errors", "saturation"
 _KINDS = {LATENCY: "latency_knee", ERRORS: "error_spike", SATURATION: "saturation"}
+
+# Drift: a rise over a soak, read from a straight line fitted to what follows the warm-up.
+WARMUP_SHARE = 0.2  # of the readings, left out: caches and pools are still filling
+MIN_POINTS = 6  # after the warm-up
+CONCLUSIVE_POINTS = 12  # and this fit, and a soak need not go on
+CONCLUSIVE_FIT = 0.9
+Points = Sequence[tuple[float, float]]  # (second of the run, value)
 
 Repro = Callable[[float], str | None]  # the command from the start to that rate
 
@@ -95,21 +102,159 @@ def _nature(result: StepResult) -> str:
     return "Requests failed outright, so the service does not shed load cleanly."
 
 
-def findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFinding]:
-    """What a run found, the most serious first."""
+@dataclass(frozen=True)
+class Trend:
+    start: float  # of the fitted line, where the warm-up ends
+    end: float
+    seconds: float  # between the two
+    fit: float  # R squared: how much of the movement the line explains
+    points: int
+
+    @property
+    def per_minute(self) -> float:
+        return (self.end - self.start) * 60 / self.seconds
+
+
+def trend(points: Points) -> Trend | None:
+    """The line through what follows the warm-up, or None when there is too little to say."""
+    used = points[int(len(points) * WARMUP_SHARE) :]
+    if len(used) < MIN_POINTS or used[-1][0] <= used[0][0]:
+        return None
+    mean_x = sum(x for x, _ in used) / len(used)
+    mean_y = sum(y for _, y in used) / len(used)
+    spread = sum((x - mean_x) ** 2 for x, _ in used)
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in used) / spread
+    total = sum((y - mean_y) ** 2 for _, y in used)
+    left = sum((y - (mean_y + slope * (x - mean_x))) ** 2 for x, y in used)
+    first, last = used[0][0], used[-1][0]
+    return Trend(
+        start=mean_y + slope * (first - mean_x),
+        end=mean_y + slope * (last - mean_x),
+        seconds=last - first,
+        fit=1 - left / total if total else 0.0,
+        points=len(used),
+    )
+
+
+@dataclass(frozen=True)
+class _Rule:
+    what: str
+    unit: str
+    scale: float  # of the value, to the unit shown
+    growth: float  # the least rise, as a share of where it started
+    floor: float  # and the least in itself
+    fit: float
+    causes: tuple[str, ...]
+
+
+_MEMORY = _Rule(
+    "memory",
+    "MiB",
+    1024**2,
+    0.2,
+    10 * 1024**2,
+    0.8,
+    ("a memory leak", "a cache or pool that grows without a bound"),
+)
+_LATENCY_DRIFT = _Rule(
+    "p95 latency",
+    "ms",
+    1,
+    0.5,
+    20,
+    0.7,
+    ("a queue or backlog that grows", "data that accumulates and slows each request"),
+)
+
+
+def _drift(points: Points, rule: _Rule) -> Trend | None:
+    """The trend, if it is a drift by `rule`."""
+    line = trend(points)
+    if line is None or line.fit < rule.fit:
+        return None
+    return line if line.end - line.start >= max(rule.floor, rule.growth * line.start) else None
+
+
+def conclusive(memory: Points, latency: Points) -> bool:
+    """Whether a soak has seen enough: a steady drift over many readings."""
+    lines = (_drift(memory, _MEMORY), _drift(latency, _LATENCY_DRIFT))
+    return any(
+        line is not None and line.points >= CONCLUSIVE_POINTS and line.fit >= CONCLUSIVE_FIT
+        for line in lines
+    )
+
+
+def drift_findings(memory: Points, latency: Points, repro: str | None) -> list[LoadFinding]:
+    found = []
+    for points, rule in ((memory, _MEMORY), (latency, _LATENCY_DRIFT)):
+        line = _drift(points, rule)
+        if line is None:
+            continue
+        start, end = line.start / rule.scale, line.end / rule.scale
+        found.append(
+            LoadFinding(
+                kind="drift",
+                title=f"{rule.what} kept rising: {start:.0f} to {end:.0f} {rule.unit}",
+                detail=f"About {line.per_minute / rule.scale:.1f} {rule.unit} a minute over "
+                f"{line.seconds / 60:.1f} minutes at a steady rate.",
+                at_second=int(points[int(len(points) * WARMUP_SHARE)][0]),
+                evidence=[f"fit {line.fit:.2f} over {line.points} readings"],
+                probable_causes=list(rule.causes),
+                repro=repro,
+            )
+        )
+    return found
+
+
+def _soak_findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFinding]:
+    """The windows that broke a limit: two in a row are the service not holding the rate."""
     found: list[LoadFinding] = []
     gone = next((r for r in results if r.verdict.outage), None)
     if gone is not None:
-        found.append(
-            LoadFinding(
-                kind="outage",
-                title=f"stopped answering at {_rate(gone.step.rps)}",
-                detail="Every request of the step was dropped or refused a connection.",
-                at_second=gone.started_second,
-                evidence=_classes(gone.stats.errors),
-                repro=repro(gone.step.rps),
-            )
+        found.append(_outage(gone, repro))
+    broke = [bool(r.verdict.broke) and not r.verdict.outage for r in results]
+    # Two in a row, wherever they are, count over a lone bad window before them.
+    pair = next((i for i in range(len(broke) - 1) if broke[i] and broke[i + 1]), None)
+    index = pair if pair is not None else next((i for i, bad in enumerate(broke) if bad), None)
+    if index is None:
+        return found
+    result, again = results[index], pair is not None
+    minutes = result.started_second / 60
+    found.append(
+        LoadFinding(
+            kind=_KINDS[result.verdict.broke[0]] if again else "unconfirmed_breach",
+            title=f"stopped holding {_rate(result.step.rps)} after {minutes:.1f} min"
+            if again
+            else f"one bad window after {minutes:.1f} min, not repeated",
+            detail=_nature(result) if again else "",
+            at_second=result.started_second,
+            evidence=list(result.verdict.evidence),
+            repro=repro(result.step.rps),
+            confidence=None if again else "seen once",
         )
+    )
+    return found
+
+
+def _outage(gone: StepResult, repro: Repro) -> LoadFinding:
+    return LoadFinding(
+        kind="outage",
+        title=f"stopped answering at {_rate(gone.step.rps)}",
+        detail="Every request of the step was dropped or refused a connection.",
+        at_second=gone.started_second,
+        evidence=_classes(gone.stats.errors),
+        repro=repro(gone.step.rps),
+    )
+
+
+def findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFinding]:
+    """What a run found, the most serious first."""
+    if results and results[0].step.phase == SOAK:
+        return _soak_findings(results, repro)
+    found: list[LoadFinding] = []
+    gone = next((r for r in results if r.verdict.outage), None)
+    if gone is not None:
+        found.append(_outage(gone, repro))
     unconfirmed: list[StepResult] = []
     for index, result in enumerate(results):
         if result.step.phase != RAMP or not result.verdict.broke or result.verdict.outage:
