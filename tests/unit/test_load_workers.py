@@ -22,7 +22,7 @@ from typer.testing import CliRunner, Result
 
 from hermetic import cli
 from hermetic.contract.load import LoadSLO
-from hermetic.execute.auth import Auth, AuthError, Login
+from hermetic.execute.auth import Auth, AuthError
 from hermetic.history import open_load_store
 from hermetic.load import command, workers
 from hermetic.load.engine import Collected, MonotonicClock, Outcome, run_fleet
@@ -158,7 +158,7 @@ def _silent(job: workers.Job) -> workers.Link:
 
 def test_a_worker_that_has_gone_stops_the_run_with_an_error() -> None:
     fleet = workers.Workers(_silent)
-    with pytest.raises(workers.WorkerError, match="stopped answering"):
+    with pytest.raises(workers.WorkerError, match="could not start in time"):
         asyncio.run(fleet.open(_jobs(1)))
     here, _there = multiprocessing.Pipe()
     here.close()
@@ -224,30 +224,32 @@ def test_workers_that_will_not_answer_or_end_are_ended_together(
     assert all(thread.terminated for thread in threads)
 
 
-def test_workers_not_ready_in_the_time_left_are_an_error() -> None:
+def test_workers_not_ready_in_the_time_left_are_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(workers, "GRACE_S", 0.05)  # for closing them, silent as they are
+    held: list[Any] = []
+
     def never(job: workers.Job) -> workers.Link:
         here, there = multiprocessing.Pipe()
-        held.append(there)
+        held.append(there)  # open, so only the time limit can end the wait
         return workers.Link(here, _ended())
 
-    held: list[Any] = []
-    fleet = workers.Workers(never)
-
-    async def main() -> None:
-        loop = asyncio.get_running_loop()
-        loop.call_later(0.3, lambda: [end.close() for end in held])  # lets close() finish
-        await fleet.open(_jobs(), limit_s=0.05)
-
-    with pytest.raises(workers.WorkerError, match="stopped answering"):
-        asyncio.run(main())
+    started = time.monotonic()
+    with pytest.raises(workers.WorkerError, match="could not start in time"):
+        asyncio.run(workers.Workers(never).open(_jobs(), limit_s=0.05))
+    assert time.monotonic() - started < 5  # not the minute a start is otherwise given
 
 
 def test_workers_are_told_to_stop_when_they_cannot_be_told_to_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     closed: list[bool] = []
+    limits: list[float] = []
 
     class Failing(workers.Workers):
+        async def open(self, jobs: Any, limit_s: float = 0) -> None:
+            limits.append(limit_s)
+            await super().open(jobs, limit_s)
+
         def go(self, origin: float) -> None:
             raise workers.WorkerError("a load worker stopped unexpectedly")
 
@@ -259,27 +261,7 @@ def test_workers_are_told_to_stop_when_they_cannot_be_told_to_start(
     result = _command(monkeypatch, tmp_path)
     assert result.exit_code == 2 and "stopped unexpectedly" in result.output
     assert closed == [True]
-
-
-def test_after_a_refusal_each_sender_waits_for_all_of_them(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class Refused(Auth):
-        def ensure(self) -> None:
-            raise AssertionError("not due")  # pragma: no cover
-
-    sender = Sender(
-        [_operation()],
-        "http://localhost",
-        Refused({}, {}, frozenset(), (), login=Login("http://localhost", {}, None, 1, frozenset())),
-        max_concurrency=1,
-        transport=httpx.MockTransport(_ok),
-        logins_beside=3,
-    )
-    sender._login_wait = 2  # one refusal
-    sender._login_checked = time.monotonic() - 7  # 1s x 2 x 4 senders is 8
-    sender._keep_fresh()
-    assert sender._refreshing is None
+    assert 0 < limits[0] < 30  # what was left of --budget 30s
 
 
 class _Healthy(BaseHTTPRequestHandler):

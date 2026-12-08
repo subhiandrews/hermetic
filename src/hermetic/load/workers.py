@@ -119,7 +119,6 @@ async def _serve(pipe: Connection, job: Job, transport: httpx.AsyncBaseTransport
         job.auth,
         max_concurrency=job.max_concurrency,
         transport=transport,
-        logins_beside=job.shares - 1,
     ) as sender:
         pipe.send(("ready", None))
         kind, origin = await _receive(pipe)
@@ -265,7 +264,8 @@ class Workers:
             async with asyncio.timeout(limit_s):
                 got, value = await _receive(link.pipe)
         except (TimeoutError, EOFError, OSError):
-            raise WorkerError("a load worker stopped answering") from None
+            why = "could not start in time" if kind == "ready" else "stopped answering"
+            raise WorkerError(f"a load worker {why}") from None
         if got != kind:
             raise WorkerError(f"a load worker failed: {value}")
         return value

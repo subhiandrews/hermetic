@@ -120,7 +120,6 @@ class Sender:
         max_concurrency: int,
         timeout: float = REQUEST_TIMEOUT,
         transport: httpx.AsyncBaseTransport | None = None,
-        logins_beside: int = 0,
     ) -> None:
         if not operations:
             raise ValueError("there is no operation to send")
@@ -131,9 +130,6 @@ class Sender:
         self._secrets = Secrets(credentials=set(auth.all_secrets()))
         self._login_checked = float("-inf")
         self._login_wait = 1  # times LOGIN_CHECK_S; doubles with each refusal
-        # Other senders of the run that log in with the same credential: after a refusal each
-        # waits that many times longer, so together they try no more often than one would.
-        self._logins = 1 + logins_beside
         self._refreshing: asyncio.Task[None] | None = None
         self.login_problem: str | None = None  # why a token could not be replaced
         pools = math.ceil(max_concurrency / POOL_SIZE)
@@ -189,8 +185,7 @@ class Sender:
         """Start replacing a token about to expire: looked at once a second, one login at a
         time, and no request waits for it. Refusals are tried less and less often, so a
         wrong password does not lock the account."""
-        refused = self._login_wait > 1
-        wait = LOGIN_CHECK_S * self._login_wait * (self._logins if refused else 1)
+        wait = LOGIN_CHECK_S * self._login_wait
         if self._auth.login is None or time.monotonic() - self._login_checked < wait:
             return
         if self._refreshing is None or self._refreshing.done():
