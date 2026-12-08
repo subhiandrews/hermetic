@@ -118,8 +118,8 @@ def test_a_nested_body_is_sent_with_only_the_one_thing_wrong(service: str, tmp_p
     ("schema", "path"),
     [
         ({"type": "string"}, "/users/hermetic-no-such-record"),
-        ({"type": "string", "maxLength": 8}, "/users/string"),
-        (True, "/users/string"),
+        ({"type": "integer"}, "/users/2147483647"),
+        ({"type": "string", "format": "uuid"}, "/users/00000000-0000-0000-0000-000000000000"),
     ],
 )
 def test_a_text_id_is_one_no_record_has_where_the_schema_allows(
@@ -342,7 +342,7 @@ def test_accepting_bad_input_fails_where_the_spec_declares_a_refusal(
     valid, *bad = run(tmp_path, service)
     assert valid.status == "passed"
     assert {r.status for r in bad} == {"failed"}
-    assert "was accepted with 200; the spec declares a 400 or 422" in (bad[0].message or "")
+    assert "was accepted with 200; the spec declares a refusal" in (bad[0].message or "")
 
 
 def test_accepting_bad_input_only_warns_where_the_spec_declares_none(
@@ -351,7 +351,7 @@ def test_accepting_bad_input_only_warns_where_the_spec_declares_none(
     _Service.mode = "lax"
     results = run(tmp_path, service, statuses=("200",))
     assert {r.status for r in results} == {"passed"}
-    assert "declares no 400 or 422" in results[1].warnings[0]
+    assert "declares no 400, 422 or 4XX" in results[1].warnings[0]
 
 
 def test_a_server_error_fails_even_where_nothing_is_declared(service: str, tmp_path: Path) -> None:
@@ -370,7 +370,7 @@ def test_a_refusal_proves_nothing_when_the_valid_body_is_refused_too(
     results = run(tmp_path, service)
     assert {r.status for r in results} == {"passed"}
     assert "the valid body got 403" in results[0].warnings[0]
-    assert "so was the valid body (403)" in results[1].warnings[0]
+    assert "answered 403, which does not show it was checked" in results[1].warnings[0]
 
 
 def test_the_checks_run_after_every_other_test(service: str, tmp_path: Path) -> None:
@@ -382,3 +382,77 @@ def test_the_checks_run_after_every_other_test(service: str, tmp_path: Path) -> 
     )
     results = execute_suite(suite, service)
     assert results[0].test_id.startswith("test_zz_other")
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "string", "enum": ["billing"]},
+        {"type": "string", "maxLength": 8},
+        {"type": "integer", "maximum": 10},
+        {"type": "string", "format": "date"},
+        True,
+    ],
+)
+def test_a_write_whose_id_may_be_a_real_records_is_skipped(tmp_path: Path, schema: Any) -> None:
+    op = body_op("change", USER)
+    op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
+    spec = {"openapi": "3.1.0", "info": {"title": "T", "version": "1"}}
+    spec["paths"] = {"/users/{id}": {"put": op}}
+    (tmp_path / "s.json").write_text(json.dumps(spec))
+    model = ingest(tmp_path / "s.json")
+    source = render(model.operations[0], model)
+    assert source is not None and "pytest.mark.skip" in source and "client" not in source
+
+
+def test_a_parameter_that_carries_the_credential_is_not_sampled_over(tmp_path: Path) -> None:
+    op = body_op("make", USER)
+    key = {"name": "X-Key", "in": "header", "required": True, "schema": {"type": "string"}}
+    op["parameters"] = [key]
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "T", "version": "1"},
+        "paths": {"/users": {"post": op}},
+        "components": {
+            "securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "X-Key"}}
+        },
+    }
+    (tmp_path / "s.json").write_text(json.dumps(spec))
+    model = ingest(tmp_path / "s.json")
+    source = render(model.operations[0], model)
+    assert source is not None and "HEADERS = {}" in source
+
+
+def test_required_names_kept_in_another_all_of_part_reach_the_valid_body(
+    service: str, tmp_path: Path
+) -> None:
+    inner = {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}
+    schema = {"allOf": [{"required": ["article"]}, {"properties": {"article": inner}}]}
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", schema)}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    _Service.mode = "lax"
+    assert not [r for r in execute_suite(suite, service) if "KeyError" in (r.message or "")]
+    sent = [json.loads(raw) for raw in _Service.seen if raw.startswith("{")]
+    assert "title" in sent[0]["article"]  # the valid body has what both parts ask for
+
+
+def test_a_bound_too_large_to_step_past_makes_no_case() -> None:
+    schema = {"properties": {"n": {"type": "number", "maximum": 1e300, "minimum": 1}}}
+    names = [case[0] for case in cases(schema, required_body=False)]
+    assert "below_minimum_n" in names and "above_maximum_n" not in names
+
+
+def test_a_service_that_does_not_answer_is_asked_once(tmp_path: Path) -> None:
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", USER)}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    valid, *bad = execute_suite(suite, "http://127.0.0.1:1")
+    assert valid.status == "failed"
+    assert {r.status for r in bad} == {"skipped"} and not any(r.exchanges for r in bad)
+
+
+def test_run_refuses_no_input_checks_without_generate(tmp_path: Path) -> None:
+    args = ["run", str(tmp_path), "--target", "http://localhost:1", "--no-input-checks"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2 and "needs --generate" in result.output

@@ -4,13 +4,15 @@ For every operation that takes a JSON body, one module sends the smallest valid 
 gives, then bodies that are each wrong in one way: a required field left out, a field of the wrong
 type, a null, a value outside its enum or its bounds, a field a closed object does not have, an
 empty body. A server error or a dropped connection always fails. A bad body that is accepted fails
-where the spec declares a 400 or 422 for the operation, and is a warning where it does not. Where
-the valid body was refused too, a refusal shows nothing, and the result says so.
+where the spec declares a 400, 422 or 4XX for the operation, and is a warning where it does not.
+Where the valid body was refused too, or the answer is one that says nothing of the body (a
+redirect, 401, 403, 404, 409, 429), the result says that nothing was shown.
 
 A bad body can be accepted and change data, so a PUT, PATCH or DELETE with no id in its path (it
-acts on whatever the caller is) is skipped, and one with an id is sent to an id no record is
-likely to have. The tests run after every other test, so one that leaves the service broken does
-not fail the ones that came before.
+acts on whatever the caller is) is skipped, one with an id is sent to an id no record is likely
+to have, and one whose id cannot be made so (named values, a pattern, a maximum) is skipped. The
+tests run after every other test, so one that leaves the service broken does not fail the ones
+that came before.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ PREFIX = "test_input_check_"
 MAX_CASES = 30
 MAX_DEPTH = 3  # how far into nested required objects fields are broken
 NO_SUCH_ID = "hermetic-no-such-record"
-MAX_BOUND = 10_000  # no longer string than this is built to break a maxLength
+MAX_BOUND = 1_000  # no longer string than this is built to break a maxLength
 MAX_SOURCE_CHARS = 64 * 1024
 KIND = coded_tests.Kind(
     marker=MARKER,
@@ -47,6 +49,12 @@ SKIPPED = (
     "not sent: with no id in the path this acts on the caller's own record, which a bad body "
     "that is accepted could change"
 )
+SKIPPED_ID = (
+    "not sent: the spec limits the id in the path to values a real record may have, which a bad "
+    "body that is accepted could change"
+)
+# Answers that refuse a request without saying anything of its body.
+UNRELATED = (401, 403, 404, 409, 429)
 _WRONG_TYPE: dict[str, Any] = {
     "string": 12345,
     "integer": "not-a-number",
@@ -120,7 +128,9 @@ def _bounds(path: Field, schema: dict[str, Any], kind: str) -> list[Case]:
     if kind in ("integer", "number"):
         for key, label, step in (("minimum", "below", -1), ("maximum", "above", 1)):
             bound = schema.get(key)
-            if isinstance(bound, int | float) and not isinstance(bound, bool):
+            if not isinstance(bound, int | float) or isinstance(bound, bool):
+                continue
+            if bound + step != bound:  # a float too large to move by one would still be valid
                 cases.append((f"{label}_{key}_{name}", "set", path, bound + step))
     return cases
 
@@ -183,6 +193,25 @@ def cases(schema: dict[str, Any], *, required_body: bool) -> list[Case]:
     return found[:MAX_CASES]
 
 
+def _valid_body(fields: list[tuple[Field, dict[str, Any], bool]]) -> dict[str, Any]:
+    """The smallest valid body: every required field, level by level.
+
+    Built from the same fields the cases break, so a `required` list kept in another `allOf`
+    part than its property is not lost.
+    """
+    body: dict[str, Any] = {}
+    for path, schema, required in fields:
+        if not required:
+            continue
+        parent = body
+        for key in path[:-1]:
+            parent = parent[key]
+        value = sample(without_examples(for_request(schema)))
+        # An object that is entered next must be a dict for its own fields to go into.
+        parent[path[-1]] = value if isinstance(value, dict) or not _object(schema)[0] else {}
+    return body
+
+
 def _unique(schema: dict[str, Any]) -> list[tuple[Field, str]]:
     """The required string fields that can take a new value each time, as templates.
 
@@ -216,6 +245,35 @@ def _unlikely(parameter: Parameter) -> Parameter:
     return parameter.model_copy(update={"json_schema": {"const": NO_SUCH_ID}})
 
 
+def _safe_id(parameter: Parameter) -> bool:
+    """Whether the value sent for this path parameter (after `_unlikely`) is no real record's."""
+    schema = parameter.json_schema
+    if not isinstance(schema, dict):
+        return False
+    if schema.get("const") == NO_SUCH_ID:
+        return True
+    if {"enum", "const", "pattern", "maximum", "exclusiveMaximum", "allOf"} & set(schema):
+        return False
+    kind = _type(schema)[0]
+    return kind == "integer" or (kind == "string" and schema.get("format") == "uuid")
+
+
+def _skipped(mark: list[str], reason: str) -> str:
+    return "\n".join(
+        [
+            MARKER,
+            "import pytest",
+            "",
+            "",
+            *mark,
+            f"@pytest.mark.skip(reason={reason!r})",
+            "def test_input_checks():",
+            "    pass",
+            "",
+        ]
+    )
+
+
 def _identifier(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name)[:60]
 
@@ -226,32 +284,27 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
     if schema is None or operation.method not in ("POST", "PUT", "PATCH", "DELETE"):
         return None
     mark = [f"@pytest.mark.operation({operation.operation_id!r})", "@pytest.mark.hermetic_last"]
-    has_id = any(p.location == "path" for p in operation.parameters)
-    if operation.method != "POST" and not has_id:
-        return "\n".join(
-            [
-                MARKER,
-                "import pytest",
-                "",
-                "",
-                *mark,
-                f"@pytest.mark.skip(reason={SKIPPED!r})",
-                "def test_input_checks():",
-                "    pass",
-                "",
-            ]
-        )
+    parameters = [_unlikely(p) for p in operation.parameters]
+    ids = [p for p in parameters if p.location == "path"]
+    if operation.method != "POST":
+        if not ids:
+            return _skipped(mark, SKIPPED)
+        if not all(_safe_id(p) for p in ids):
+            return _skipped(mark, SKIPPED_ID)
+    # A parameter that carries a credential is left to the run's own, never sampled over it.
+    carriers = frozenset(s.name.lower() for s in model.security_schemes.values() if s.name)
     assert operation.request_body is not None  # it has a JSON schema
     try:
         found = cases(schema, required_body=operation.request_body.required)
-        body = sample(without_examples(for_request(schema)))
+        fields = _walk(schema).fields
+        body = _valid_body(fields)
         # The same path, query and header values as a probe: required ones only, and ids that
         # no record is likely to have. The body is built here, so an optional one counts too.
-        bare = {"request_body": None, "parameters": [_unlikely(p) for p in operation.parameters]}
-        probe = build_probe(operation.model_copy(update=bare))
+        bare = {"request_body": None, "parameters": parameters}
+        probe = build_probe(operation.model_copy(update=bare), carriers)
     except ProvisionError:  # a bound in the spec too large to sample
         return None
-    if not found or probe is None or not isinstance(body, dict):
+    if not fields or probe is None:
         return None
     refuses = any(r.status.upper() in ("400", "422", "4XX") for r in operation.responses)
     names: list[str] = []
@@ -271,7 +324,8 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         f"HEADERS = {probe.headers!r}",
         f"BODY = {body!r}  # the valid body",
         f"UNIQUE = {_unique(schema)!r}  # fields given a new value in every request",
-        f"DECLARES_REFUSAL = {refuses!r}  # the spec declares a 400 or 422",
+        f"DECLARES_REFUSAL = {refuses!r}  # the spec declares a 400, 422 or 4XX",
+        f"UNRELATED = {UNRELATED!r}  # refusals that say nothing of the body",
         f"CASES = {found!r}",
         f"NAMES = {names!r}",
         "_VALID = []  # the status the valid body got, once it has been sent",
@@ -279,7 +333,9 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "",
         "def _parent(body, path):",
         "    for key in path[:-1]:",
-        "        body = body.setdefault(key, {})",
+        "        if not isinstance(body.get(key), dict):",
+        "            body[key] = {}",
+        "        body = body[key]",
         "    return body",
         "",
         "",
@@ -296,7 +352,10 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "",
         "def _valid(client):",
         "    if not _VALID:",
-        "        _VALID.append(_send(client, json=_body()).status_code)",
+        "        _VALID.append(None)  # sent once, even when no answer comes",
+        "        _VALID[0] = _send(client, json=_body()).status_code",
+        "    if _VALID[0] is None:",
+        "        pytest.skip('the valid body got no answer, so nothing more is sent')",
         "    return _VALID[0]",
         "",
         "",
@@ -323,10 +382,12 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "    sent = {} if action == 'none' else {'json': body}",
         "    status = _send(hermetic_client, **sent).status_code",
         "    assert status < 500, f'{name}: the service answered {status}'",
-        "    if status < 300:",
+        "    if 200 <= status < 300:",
         "        accepted = f'{name}: the bad body was accepted with {status}'",
-        "        assert not DECLARES_REFUSAL, f'{accepted}; the spec declares a 400 or 422'",
-        "        hermetic_warn(f'{accepted}; the spec declares no 400 or 422')",
+        "        assert not DECLARES_REFUSAL, f'{accepted}; the spec declares a refusal'",
+        "        hermetic_warn(f'{accepted}; the spec declares no 400, 422 or 4XX')",
+        "    elif status < 400 or status in UNRELATED:",
+        "        hermetic_warn(f'{name}: answered {status}, which does not show it was checked')",
         "    elif not 200 <= valid < 300:",
         "        hermetic_warn(f'{name}: refused, but so was the valid body ({valid})')",
     ]

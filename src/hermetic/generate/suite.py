@@ -188,10 +188,10 @@ def generate_suite(
     of these is part of an operation's fragment hash, so a change to one rewrites nothing by
     itself: use `force`.
 
-    With `inputs`, so are the input checks of `hermetic.input_checks`.
-
     With `security`, the authentication probes of `hermetic.security` are brought in line with
     the spec as well, after the functional tests, and their changes are returned with theirs.
+
+    With `inputs`, so are the input checks of `hermetic.input_checks`.
 
     Every new test is authored and validated before any file is written, so an authoring or
     validation failure leaves the suite and the manifest as they were, and the first one in

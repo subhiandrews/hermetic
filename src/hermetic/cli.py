@@ -984,6 +984,11 @@ def run(
     if model_id is not None and not generate_first:
         typer.echo("error: --model needs --generate: it picks what writes the tests", err=True)
         raise typer.Exit(code=2)
+    if not input_checks and not generate_first:
+        typer.echo(
+            "error: --no-input-checks needs --generate: it changes what is written", err=True
+        )
+        raise typer.Exit(code=2)
     if fail_on_break is True and not canary:
         typer.echo("error: --fail-on-break needs the canary: drop --no-canary", err=True)
         raise typer.Exit(code=2)
