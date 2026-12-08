@@ -1618,6 +1618,8 @@ export interface components {
             budget_s: number;
             /** Elapsed S */
             elapsed_s: number;
+            /** Error Rate */
+            error_rate?: number | null;
             /** Findings */
             findings: number;
             /** First Finding */
@@ -1626,6 +1628,16 @@ export interface components {
             kind: string;
             /** Load Id */
             load_id: string;
+            /** Max Rps */
+            max_rps?: number | null;
+            /** Memory End Bytes */
+            memory_end_bytes?: number | null;
+            /** Memory Start Bytes */
+            memory_start_bytes?: number | null;
+            /** P99 Typical Ms */
+            p99_typical_ms?: number | null;
+            /** P99 Worst Ms */
+            p99_worst_ms?: number | null;
             /** Parent Run Id */
             parent_run_id: string | null;
             /** Partial */
@@ -1634,6 +1646,10 @@ export interface components {
             peak_rps: number;
             /** Service */
             service: string;
+            /** Shape */
+            shape?: string | null;
+            /** Start Rps */
+            start_rps?: number | null;
             /** Started At */
             started_at: string;
             /** Stopped Because */

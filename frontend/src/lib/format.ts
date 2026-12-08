@@ -28,6 +28,12 @@ export function formatWhen(iso: string, now: Date = new Date()): string {
   return `${monthDay.format(date)}, ${time}`;
 }
 
+/** "Dec 2": a place on an axis of runs. */
+export function formatDay(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : monthDay.format(date);
+}
+
 /** "Dec 2, 09:42:31": a test's start. */
 export function formatStarted(iso: string): string {
   const date = new Date(iso);

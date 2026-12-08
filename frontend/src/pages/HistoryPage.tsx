@@ -7,7 +7,7 @@ import { ChevronRight } from "../components/Icons";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
 import { formatWhen, headlinePercent, isFailing, passRate, plural, total } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
-import { loadsPath } from "../lib/load";
+import { loadsPath, trendsPath } from "../lib/load";
 import { versionLabel } from "./ServicesPage";
 
 export function runPath(run: Pick<RunSummary, "service" | "run_id">, tab?: string): string {
@@ -62,11 +62,18 @@ export function HistoryPage() {
         <h1>{service}</h1>
         {latest?.service_version ? <span className="chip tabular">{versionLabel(latest.service_version)}</span> : null}
         {latest ? <StatePill failing={isFailing(latest)} words={SERVICE_WORDS} /> : null}
-        {loads.length > 0 ? (
-          <Link className="back push-right" to={loadsPath(service)}>
-            Load runs ({loads.length >= LOAD_LIMIT ? `${LOAD_LIMIT}+` : loads.length}) →
-          </Link>
-        ) : null}
+        <span className="head-actions">
+          {latest || loads.length > 0 ? (
+            <Link className="back" to={trendsPath(service)}>
+              Trends →
+            </Link>
+          ) : null}
+          {loads.length > 0 ? (
+            <Link className="back" to={loadsPath(service)}>
+              Load runs ({loads.length >= LOAD_LIMIT ? `${LOAD_LIMIT}+` : loads.length}) →
+            </Link>
+          ) : null}
+        </span>
       </div>
 
       {runs.isPending ? <Loading what="the history" /> : null}

@@ -4,7 +4,7 @@ import { useLoads } from "../api/hooks";
 import type { LoadSummary } from "../api/types";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
 import { formatWhen, plural } from "../lib/format";
-import { formatNumber, formatSpan, kindWords, loadPath, stoppedWords } from "../lib/load";
+import { formatNumber, formatSpan, kindWords, loadPath, stoppedWords, trendsPath } from "../lib/load";
 import { useTitle } from "../lib/useTitle";
 
 function LoadRow({ load }: { load: LoadSummary }) {
@@ -59,6 +59,9 @@ export function LoadsPage() {
       <div>
         <h1>Load runs</h1>
         <p className="lead">Stress and soak runs of {service}, newest first.</p>
+        <Link className="back" to={trendsPath(service)}>
+          Trends →
+        </Link>
       </div>
       {loads.isPending ? <Loading what="the load runs" /> : null}
       {loads.isError ? (

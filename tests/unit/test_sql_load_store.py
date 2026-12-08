@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -9,11 +10,18 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from hermetic.contract.load import LoadBucket, LoadFinding, LoadProfile, LoadRun
+from hermetic.contract.load import (
+    LoadBucket,
+    LoadFinding,
+    LoadProfile,
+    LoadRun,
+    ResourceSample,
+    summarize_load,
+)
 from hermetic.history.file_load_store import FileLoadStore
 from hermetic.history.load_store import LoadNotFoundError, LoadStore, LoadStoreError
-from hermetic.history.migrate import upgrade
-from hermetic.history.sql_load_store import SqlLoadStore
+from hermetic.history.migrate import MigrationError, upgrade
+from hermetic.history.sql_load_store import SqlLoadStore, fill_load_trends
 from hermetic.history.sql_models import LoadRunRow, ServiceRow
 from hermetic.history.sql_store import SqlRunStore, make_engine
 from tests.factories import make_record
@@ -159,3 +167,72 @@ def test_a_database_that_was_not_upgraded_says_how_to_fix_it(tmp_path: Path) -> 
     ):
         with pytest.raises(LoadStoreError, match="hermetic db upgrade"):
             call()
+
+
+def test_a_summary_holds_what_a_chart_over_many_runs_needs(store: LoadStore) -> None:
+    run = _run(
+        series=[
+            LoadBucket(second=0, completed=100, p99_ms=10),
+            LoadBucket(second=1, completed=100, p99_ms=30, errors={"503": 4}),
+            LoadBucket(second=2, completed=0),
+            LoadBucket(second=3, completed=200, p99_ms=900),
+        ],
+        samples=[
+            ResourceSample(second=9, name="memory_bytes", value=300, source="docker:a"),
+            ResourceSample(second=1, name="memory_bytes", value=100, source="docker:a"),
+            ResourceSample(second=2, name="memory_bytes", value=7000, source="docker:b"),
+            ResourceSample(second=1, name="cpu_percent", value=5, source="docker:a"),
+        ],
+    )
+    store.save_load(run)
+    [summary] = store.list_loads("pets", limit=10)
+    assert summary == summarize_load(run)
+    assert (summary.shape, summary.start_rps, summary.max_rps) == ("ramp", 0, 0)
+    assert (summary.p99_typical_ms, summary.p99_worst_ms) == (30, 900)
+    assert summary.error_rate == 0.01
+    assert (summary.memory_start_bytes, summary.memory_end_bytes) == (100, 300)
+
+
+def test_a_summary_of_a_run_that_measured_nothing_has_no_figures() -> None:
+    summary = summarize_load(_run())
+    assert summary.p99_typical_ms is None and summary.p99_worst_ms is None
+    assert summary.error_rate is None and summary.memory_end_bytes is None
+
+
+def test_an_index_entry_without_the_trend_fields_is_read_again(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path)
+    store.save_load(_run(series=[LoadBucket(second=0, completed=1, p99_ms=5)]))
+    store.list_loads("pets", limit=10)  # builds the index
+    index = tmp_path / "pets" / "loads" / "index.json"
+    old = [{k: v for k, v in e.items() if k != "shape"} for e in json.loads(index.read_text())]
+    old[0]["p99_worst_ms"] = None
+    index.write_text(json.dumps(old))
+    [summary] = store.list_loads("pets", limit=10)
+    assert summary.shape == "ramp" and summary.p99_worst_ms == 5
+    assert json.loads(index.read_text())[0]["shape"] == "ramp"
+
+
+def test_an_upgrade_fills_the_trend_of_runs_saved_without_it(tmp_path: Path) -> None:
+    location = _location(tmp_path)
+    store = SqlLoadStore(location)
+    store.save_load(_run("old", series=[LoadBucket(second=0, completed=1, p99_ms=5)]))
+    store.save_load(_run("broken"))
+    with make_engine(location).begin() as connection:
+        connection.execute(text("UPDATE load_runs SET trend = NULL"))
+        connection.execute(text("UPDATE load_runs SET record = '{}' WHERE load_id = 'broken'"))
+    assert {s.shape for s in store.list_loads(limit=10)} == {None}
+    upgrade(location)
+    found = {s.load_id: s.p99_worst_ms for s in store.list_loads(limit=10)}
+    assert found == {"old": 5, "broken": None}
+    assert fill_load_trends(location) == 0  # the unreadable one stays as it is
+
+
+def test_an_upgrade_that_cannot_fill_trends_is_a_migration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(location: str) -> int:
+        raise LoadStoreError("cannot fill load run trends")
+
+    monkeypatch.setattr("hermetic.history.migrate.fill_load_trends", broken)
+    with pytest.raises(MigrationError, match="cannot fill load run trends"):
+        _location(tmp_path)

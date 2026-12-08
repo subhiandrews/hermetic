@@ -2,10 +2,10 @@
 
 Each service's `loads` folder also holds an `index.json` of summaries, as a service's runs do, so
 a listing orders by `started_at` and reads no full record. The index is reconciled with the run
-files on every listing: a missing or corrupt index is rebuilt, and entries are added or dropped
-to match the files. A save that cannot update the index deletes it, so no old summary outlives a
-re-save. One lock covers the index's read-modify-write within a process: one server per history
-directory is assumed.
+files on every listing: a missing or corrupt index is rebuilt, entries are added or dropped to
+match the files, and one written by an older version is read again from its file. A save that
+cannot update the index deletes it, so no old summary outlives a re-save. One lock covers the
+index's read-modify-write within a process: one server per history directory is assumed.
 """
 
 from __future__ import annotations
@@ -123,7 +123,8 @@ class FileLoadStore:
             except (OSError, UnicodeDecodeError, ValidationError):
                 listed = []
             files = {p.stem for p in directory.glob("*.json") if p.name != INDEX_NAME}
-            kept = [s for s in listed if s.load_id in files]
+            # An entry without a shape was written before the trend fields: read its file again.
+            kept = [s for s in listed if s.load_id in files and s.shape is not None]
             known = {s.load_id for s in kept}
             added: Summaries = []
             for load_id in sorted(files - known):
