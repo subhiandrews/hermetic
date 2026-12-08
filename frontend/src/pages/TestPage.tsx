@@ -20,6 +20,8 @@ export function requestText(exchange: Exchange): string {
   if (exchange.request_body !== null && exchange.request_body !== "") {
     lines.push("", exchange.request_body);
     if (exchange.request_body_complete === false) lines.push("(the body above is not complete)");
+  } else if (exchange.request_body_dropped) {
+    lines.push("", "(the body was not kept)");
   }
   return lines.join("\n");
 }
@@ -31,6 +33,8 @@ export function responseText(exchange: Exchange): string {
   const lines = headerLines(exchange.response_headers);
   if (exchange.response_body !== null && exchange.response_body !== "") {
     lines.push("", exchange.response_body);
+  } else if (exchange.response_body_dropped) {
+    lines.push("", "(the body was not kept)");
   }
   return lines.join("\n");
 }

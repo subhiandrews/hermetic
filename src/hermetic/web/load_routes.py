@@ -44,6 +44,7 @@ from hermetic.history.load_store import (
     LoadStoreError,
 )
 from hermetic.history.store import Attribution, is_valid_run_id
+from hermetic.keep import DEFAULT_KEEP, KeepBodies, trim_load
 from hermetic.web.app import ErrorBody
 from hermetic.web.auth.network import client_ip
 from hermetic.web.auth.permissions import DASHBOARD_READ, INGEST, declare
@@ -138,6 +139,7 @@ def add_load_routes(
     authorize: Callable[[Request], Awaitable[IngestActor | None]],
     bearer: HTTPBearer,
     accounts: Accounts | None = None,
+    keep: KeepBodies = DEFAULT_KEEP,
 ) -> None:
     @app.exception_handler(LoadNotFoundError)
     async def load_not_found(request: Request, exc: LoadNotFoundError) -> JSONResponse:
@@ -248,6 +250,8 @@ def add_load_routes(
             run = await run_in_threadpool(mask_load, run)
         except Unmaskable as exc:
             raise HTTPException(422, str(exc)) from None
+        # After masking, which learns from what is about to go.
+        run = await run_in_threadpool(trim_load, run, keep)
         who = None
         if actor is not None and accounts is not None:
             who = Attribution(

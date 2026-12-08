@@ -16,7 +16,7 @@ from hermetic import __version__
 from hermetic.agent import DEFAULT_MODEL, ClaudeAuthor, ClaudeInferrer, choose_model
 from hermetic.config import CONFIG_NAME, ConfigError, load_config
 from hermetic.coverage.sources import CoverageSourceError, load_coverage_source
-from hermetic.db_cli import DATABASE_URL_ENV, db_app
+from hermetic.db_cli import DATABASE_URL_ENV, KeepBodiesOption, db_app, keep_choice
 from hermetic.discover import (
     DependenciesError,
     DependencyInferrer,
@@ -59,6 +59,7 @@ from hermetic.history import (
 from hermetic.history.extras import DashboardExtraError, needs_dashboard_extra
 from hermetic.ingest import IngestError, ServiceModel
 from hermetic.ingest import ingest as run_ingest
+from hermetic.keep import DEFAULT_KEEP, trim_load
 from hermetic.load import command as load_command
 from hermetic.load import report as load_report
 from hermetic.load.profile import GENERATOR_LIMIT
@@ -932,6 +933,7 @@ def run(
         ),
     ] = None,
     config: ConfigOption = None,
+    keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
     """Run a suite against a target, record the run and publish reports.
 
@@ -941,6 +943,7 @@ def run(
     operations declare security needs --auth or --no-auth, so a missing secret cannot pass
     as a result.
     """
+    keep = keep_choice(keep_bodies)  # a typo must not cost a run
     try:
         given = _inputs(config, service, spec=spec, docs=docs, suite=suite)
     except ConfigError as exc:
@@ -1055,6 +1058,7 @@ def run(
             coverage=coverage_source,
             canary=canary,
             fail_on_break=fail_on_break is not False and canary and spec is not None,
+            keep=keep,
         )
     except (
         IngestError,
@@ -1147,6 +1151,7 @@ def load(
         typer.Option(help="Report to give (repeatable): stdout, markdown, json."),
     ] = None,
     config: ConfigOption = None,
+    keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
     """Find the rate at which a service breaks its limits. Never part of `run`.
 
@@ -1155,6 +1160,7 @@ def load(
     not be kept or reported; else 2 when it could not be done, kept or reported, was cut short,
     or could not send as fast as asked.
     """
+    keep = keep_choice(keep_bodies)
     formats = report or ["stdout"]
     try:
         given = _inputs(config, service, spec=spec)
@@ -1216,6 +1222,7 @@ def load(
     except KeyboardInterrupt as exc:  # before the run began there is nothing to keep
         typer.echo("stopped, with nothing to keep", err=True)
         raise typer.Exit(code=2) from exc
+    record = trim_load(record, keep)
     failed = False
     try:
         store.save_load(record)
@@ -1338,10 +1345,12 @@ def serve(
             "can use it. Off by default.",
         ),
     ] = False,
+    keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
     """Serve the run history as the dashboard's API; with HERMETIC_API_TOKEN, accept runs.
 
     On a database history the server also keeps accounts (see docs/dashboard.md)."""
+    keep = keep_choice(keep_bodies)
     # Only `serve` needs the server (the dashboard extra), so the other commands skip its import.
     try:
         with needs_dashboard_extra():
@@ -1428,7 +1437,7 @@ def serve(
     for note in plan.notes:
         typer.echo(note, err=True)
     uvicorn.run(
-        create_app(store, hosts, token, plan.accounts, loads),
+        create_app(store, hosts, token, plan.accounts, loads, keep),
         host=host,
         port=port,
     )

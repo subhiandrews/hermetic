@@ -54,6 +54,9 @@ class Exchange(_Frozen):
     # older records.
     no_response: NoResponse | None = None
     sent_at: str | None = None  # when the request was sent (ISO 8601, UTC); older records: none
+    # True when there was a body and it was left out of the record on purpose (`--keep-bodies`).
+    request_body_dropped: bool = False
+    response_body_dropped: bool = False
 
 
 class LineMark(_Frozen):

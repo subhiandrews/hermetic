@@ -10,6 +10,7 @@ import typer
 from hermetic.history import FileRunStore, RunStoreError
 from hermetic.history.extras import DashboardExtraError, needs_dashboard_extra
 from hermetic.history.importer import import_runs
+from hermetic.keep import DEFAULT_KEEP, KeepBodies, parse_keep
 
 DATABASE_URL_ENV = "HERMETIC_DATABASE_URL"
 
@@ -19,6 +20,25 @@ db_app = typer.Typer(
     add_completion=False,
     pretty_exceptions_show_locals=False,  # a URL carries a password
 )
+
+KeepBodiesOption = Annotated[
+    str,
+    typer.Option(
+        "--keep-bodies",
+        envvar="HERMETIC_KEEP_BODIES",
+        help="Which request and response bodies and log lines are stored: `failures` (of what "
+        "failed), `all` or `none`. They can hold personal data, which masking leaves.",
+    ),
+]
+
+
+def keep_choice(value: str) -> KeepBodies:
+    try:
+        return parse_keep(value)
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from None
+
 
 DatabaseUrl = Annotated[
     str,
@@ -86,14 +106,16 @@ def import_command(
         Path, typer.Argument(help="A history directory of JSON runs, for example .hermetic/runs.")
     ],
     database_url: DatabaseUrl,
+    keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
     """Copy the runs in a history directory into the database. Safe to run again."""
+    keep = keep_choice(keep_bodies)
     try:
         with needs_dashboard_extra():
             from hermetic.history.sql_store import SqlRunStore
 
             destination = SqlRunStore(database_url)
-        result = import_runs(FileRunStore(source), destination)
+        result = import_runs(FileRunStore(source), destination, keep)
     except RunStoreError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
