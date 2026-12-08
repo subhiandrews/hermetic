@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from hermetic.contract.record import Exchange
 from hermetic.history import FileRunStore
 from hermetic.history.file_load_store import FileLoadStore
 from hermetic.history.importer import import_runs
+from hermetic.history.load_store import LoadStoreError
 from hermetic.history.migrate import head_revision, upgrade
 from hermetic.history.sql_load_store import SqlLoadStore
 from hermetic.history.sql_store import SqlRunStore, make_engine
@@ -192,3 +194,46 @@ def test_import_keeps_of_a_load_run_only_what_keep_bodies_allows(tmp_path: Path)
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     assert "Ada" not in SqlLoadStore(url).get_load("alpha", "l1").model_dump_json()
+
+
+@pytest.mark.parametrize(("load_id", "service"), [("other", "alpha"), ("l2", "beta")])
+def test_a_load_record_that_does_not_match_its_file_is_skipped(
+    tmp_path: Path, load_id: str, service: str
+) -> None:
+    FileLoadStore(tmp_path / "runs").save_load(make_load("l1", "alpha"))
+    odd = tmp_path / "runs" / "alpha" / "loads" / "l2.json"
+    odd.write_text(make_load(load_id, service).model_dump_json())
+    url = database(tmp_path)
+    upgrade(url)
+    result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
+    assert result.exit_code == 0, result.output
+    assert "skipped 1 load runs" in result.output
+    assert [s.load_id for s in SqlLoadStore(url).list_loads(limit=10)] == ["l1"]
+
+
+def test_a_failed_import_says_that_running_it_again_is_safe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_history(tmp_path / "runs")
+    FileLoadStore(tmp_path / "runs").save_load(make_load("l1", "alpha"))
+    url = database(tmp_path)
+    upgrade(url)
+
+    def fail(self: SqlLoadStore, run: LoadRun) -> None:
+        raise LoadStoreError("the database went away")
+
+    monkeypatch.setattr(SqlLoadStore, "save_load", fail)
+    result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
+    assert result.exit_code == 1
+    assert "the database went away" in result.output
+    assert "running it again is safe" in result.output
+
+
+def test_a_purge_leaves_the_run_that_a_mismatched_file_names(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path)
+    store.save_load(make_load("l1", "alpha").model_copy(update={"started_at": "2030-01-01"}))
+    (tmp_path / "alpha" / "loads" / "l2.json").write_text(
+        make_load("l1", "alpha").model_dump_json()
+    )
+    assert store.purge_before(datetime(2029, 1, 1, tzinfo=UTC)) == 0
+    assert store.get_load("alpha", "l1").started_at == "2030-01-01"
