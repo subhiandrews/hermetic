@@ -3,6 +3,7 @@ test_run_store.py, which runs against this store too."""
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from hermetic.history.migrate import (
     _config,
     current_revision,
     head_revision,
+    is_newer,
     upgrade,
 )
 from hermetic.history.sql_models import Base, PayloadRow, RunRow, ServiceRow, TestResultRow
@@ -469,7 +471,7 @@ def test_an_unreachable_database_is_a_migration_error_that_hides_the_url(tmp_pat
         assert "hunter2" not in str(raised.value)
 
 
-def test_a_database_stamped_by_a_newer_version_is_a_migration_error(tmp_path: Path) -> None:
+def test_an_unknown_revision_is_a_migration_error(tmp_path: Path) -> None:
     location = database(tmp_path)
     upgrade(location)
     with make_engine(location).begin() as connection:
@@ -477,6 +479,25 @@ def test_a_database_stamped_by_a_newer_version_is_a_migration_error(tmp_path: Pa
     with pytest.raises(MigrationError) as raised:
         upgrade(location)
     assert "from_the_future" not in str(raised.value)
+
+
+def test_this_version_works_against_a_newer_releases_database(tmp_path: Path) -> None:
+    location = database(tmp_path)
+    upgrade(location)
+    with make_engine(location).begin() as connection:  # what a later release might add
+        connection.execute(text("ALTER TABLE runs ADD COLUMN from_later TEXT"))
+        connection.execute(text("CREATE TABLE later_things (id INTEGER PRIMARY KEY)"))
+        connection.execute(text("UPDATE alembic_version SET version_num = '9999'"))
+    assert upgrade(location) == current_revision(location) == "9999"  # left as it is
+    store = SqlRunStore(location)
+    store.save(rich_record())
+    assert [run.run_id for run in store.list("default")] == ["r1"]
+
+
+def test_only_a_later_number_is_a_newer_revision() -> None:
+    assert is_newer("9999")
+    for revision in (None, head_revision(), "0001", "from_the_future", ""):
+        assert not is_newer(revision)
 
 
 def test_a_long_service_version_is_kept(url: str) -> None:
@@ -506,5 +527,23 @@ def test_migrations_only_add() -> None:
     assert scripts
     for script in scripts:
         source = script.read_text()
-        for forbidden in ("drop_", "alter_column", "rename_table", "execute(", "def downgrade"):
+        for forbidden in (
+            "drop_",
+            "alter_column",
+            "rename_table",
+            "execute(",
+            "def downgrade",
+            # A rule on a table an older release writes to could refuse its writes.
+            "create_unique_constraint",
+            "create_foreign_key",
+            "create_check_constraint",
+        ):
             assert forbidden not in source, f"{script.name} uses {forbidden}"
+        for call in ast.walk(ast.parse(source)):
+            if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "add_column":
+                column = call.args[1]
+                assert isinstance(column, ast.Call)
+                keywords = {k.arg: k.value for k in column.keywords}
+                required = ast.unparse(keywords.get("nullable", ast.Constant(True))) == "False"
+                # An older release inserts rows without the column.
+                assert not required or "server_default" in keywords, script.name

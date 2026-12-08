@@ -76,7 +76,9 @@ def upgrade_command(database_url: DatabaseUrl) -> None:
     except (migrate.MigrationError, RunStoreError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
-    if before == revision:
+    if migrate.is_newer(revision):
+        typer.echo(f"database is from a newer Hermetic (revision {revision}): left as it is")
+    elif before == revision:
         typer.echo(f"database is up to date (revision {revision})")
     else:
         typer.echo(f"database is at revision {revision} (was {before or 'empty'})")
@@ -95,7 +97,9 @@ def status_command(database_url: DatabaseUrl) -> None:
         raise typer.Exit(code=1) from None
     head = migrate.head_revision()
     typer.echo(f"database revision: {current or 'none'}; this version expects: {head}")
-    if current != head:
+    if migrate.is_newer(current):
+        typer.echo("the database is from a newer Hermetic, which this version works with")
+    elif current != head:
         typer.echo("run `hermetic db upgrade`", err=True)
         raise typer.Exit(code=1)
 

@@ -8,12 +8,14 @@ from typing import Any
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from typer.testing import CliRunner
 
 from hermetic.cli import app
 from hermetic.history.accounts import AccountError
 from hermetic.history.migrate import _config, upgrade
 from hermetic.history.sql_accounts import SqlAccountStore
+from hermetic.history.sql_store import make_engine
 from hermetic.web.auth.mail import LogMailer, SmtpMailer, SmtpSettings
 from hermetic.web.auth.setup import (
     AccountOptions,
@@ -70,6 +72,14 @@ def test_a_database_behind_head_is_refused_whatever_flags_are_given(tmp_path: Pa
         with pytest.raises(AccountSetupError, match="revision 0004, this version needs 0009") as e:
             plan_accounts(url, options)
         assert "run `hermetic db upgrade`" in str(e.value)
+
+
+def test_a_database_from_a_newer_release_is_served_with_a_note(tmp_path: Path) -> None:
+    url = database(tmp_path)
+    with make_engine(url).begin() as connection:
+        connection.execute(text("UPDATE alembic_version SET version_num = '9999'"))
+    plan = plan_accounts(url, AccountOptions())
+    assert any("revision 9999, newer than" in note for note in plan.notes)
 
 
 def test_an_uninitialised_database_is_refused_with_the_upgrade_hint(tmp_path: Path) -> None:

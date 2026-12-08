@@ -5,13 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 from typer.testing import CliRunner
 
 from hermetic.cli import app
 from hermetic.history import FileRunStore
 from hermetic.history.importer import import_runs
 from hermetic.history.migrate import head_revision, upgrade
-from hermetic.history.sql_store import SqlRunStore
+from hermetic.history.sql_store import SqlRunStore, make_engine
 from hermetic.history.store import RunStoreError
 from tests.factories import make_record, make_result
 
@@ -47,6 +48,16 @@ def test_status_exits_non_zero_until_the_database_is_upgraded(tmp_path: Path) ->
     upgrade(url)
     current = runner.invoke(app, ["db", "status", "--database-url", url])
     assert current.exit_code == 0 and head_revision() in current.output
+
+
+def test_a_newer_releases_database_passes_upgrade_and_status(tmp_path: Path) -> None:
+    url = database(tmp_path)
+    upgrade(url)
+    with make_engine(url).begin() as connection:
+        connection.execute(text("UPDATE alembic_version SET version_num = '9999'"))
+    for command, said in (("upgrade", "left as it is"), ("status", "newer Hermetic")):
+        result = runner.invoke(app, ["db", command, "--database-url", url])
+        assert result.exit_code == 0 and said in result.output
 
 
 @pytest.mark.parametrize("command", ["upgrade", "status"])
