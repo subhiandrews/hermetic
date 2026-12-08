@@ -114,6 +114,24 @@ describe("Load run list", () => {
   });
 });
 
+describe("Load run lists at the server's cap", () => {
+  const many = Array.from({ length: 500 }, (_, index) => summary({ load_id: `id-${index}` }));
+
+  it("say that older runs are not counted", async () => {
+    stubApi({
+      "/api/services$": () => [],
+      "/api/loads$": () => many,
+      "/api/services/podinfo/loads$": () => many,
+      "/api/services/podinfo/runs$": () => [],
+    });
+    const view = renderApp("/");
+    expect(await screen.findByText(/Only the newest 500 load runs were checked/)).toBeInTheDocument();
+    view.unmount();
+    renderApp("/services/podinfo");
+    expect(await screen.findByRole("link", { name: "Load runs (500+) →" })).toBeInTheDocument();
+  });
+});
+
 describe("Load run", () => {
   it("shows what was asked, the charts and a reading at the cursor", async () => {
     stub(load());

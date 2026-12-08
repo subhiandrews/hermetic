@@ -1,4 +1,5 @@
 import { Link, useParams } from "react-router-dom";
+import { LOAD_LIMIT } from "../api/client";
 import { useLoads, useRuns } from "../api/hooks";
 import type { RunSummary } from "../api/types";
 import { RUN_WORDS, SERVICE_WORDS, StatePill } from "../components/Badges";
@@ -63,7 +64,7 @@ export function HistoryPage() {
         {latest ? <StatePill failing={isFailing(latest)} words={SERVICE_WORDS} /> : null}
         {loads.length > 0 ? (
           <Link className="back push-right" to={loadsPath(service)}>
-            Load runs ({loads.length}) →
+            Load runs ({loads.length >= LOAD_LIMIT ? `${LOAD_LIMIT}+` : loads.length}) →
           </Link>
         ) : null}
       </div>

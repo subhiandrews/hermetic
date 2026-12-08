@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { LOAD_LIMIT } from "../api/client";
 import { useAllLoads, useServices } from "../api/hooks";
 import type { LoadSummary, RunSummary, ServiceSummary } from "../api/types";
 import { SERVICE_WORDS, StatePill } from "../components/Badges";
@@ -198,6 +199,12 @@ export function ServicesPage() {
         </div>
       ) : null}
       {loadOnly.length > 0 ? <LoadOnly loads={loadOnly} /> : null}
+      {services.isSuccess && (loads.data?.length ?? 0) >= LOAD_LIMIT ? (
+        <p className="foot">
+          Only the newest {LOAD_LIMIT} load runs were checked for services with load runs only: one with older runs
+          may be missing, and its count may be low.
+        </p>
+      ) : null}
       {all.length > 0 ? (
         <p className="foot">
           Trend bars: tall red = failing run, medium green = passing run, short amber = only skips. Oldest on the
