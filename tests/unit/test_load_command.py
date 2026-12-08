@@ -54,7 +54,7 @@ def _healthy(request: httpx.Request) -> httpx.Response:
 
 
 def _breaking() -> Callable[[httpx.Request], httpx.Response]:
-    """Answers the check and the first level, then fails."""
+    """Answers the check and half of the first level, then fails."""
     seen: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -245,7 +245,8 @@ def test_durations_and_limits_are_read() -> None:
     assert [command.parse_duration(t) for t in ("90", "90s", "5m", "1h")] == [90, 90, 300, 3600]
     both = command.parse_slo("p99=500ms, errors=2%")
     assert (both.p99_ms, both.error_rate) == (500, 0.02)
-    assert command.parse_slo("p99=200").error_rate is None
+    assert command.parse_slo("p99=200").error_rate == 0.01  # fast failures never pass
+    assert command.parse_slo("errors=5%").p99_ms is None
     with pytest.raises(ValueError):
         command.parse_slo("p99=0")
 
@@ -343,10 +344,13 @@ def test_the_exit_code_follows_what_was_found_first(
 
 def test_many_operations_left_out_and_a_failed_login_are_noted() -> None:
     left = [LeftOut(f"GET /{n}", "404") for n in range(25)]
-    notes = command._notes(left, "refused")
+    notes = command._notes(left, "refused", 3)
     assert len(notes) == 22
     assert notes[-2] == "not loaded: 5 more operations"
     assert notes[-1].endswith("refused")
+    assert command._notes([], None, 60) == [
+        "60 operations were loaded; the profile lists the first 50"
+    ]
 
 
 def test_a_curl_too_long_for_the_record_is_left_out() -> None:
@@ -387,6 +391,7 @@ def test_a_report_leaves_out_what_a_finding_and_a_request_do_not_have() -> None:
         ("bearer=API_TOKEN", True),
         ("basic=USER_VAR:PASS_VAR", True),
         ("oauth2-client=ID_VAR:SECRET_VAR", True),
+        ("oauth2-client@main=ID_VAR:SECRET_VAR", True),
         ("login=login.json", True),
         ("header:X.Trace.Auth=AUTH_VAR", True),
         ("query:app.token=TOKEN_VAR", True),
@@ -397,3 +402,12 @@ def test_a_report_leaves_out_what_a_finding_and_a_request_do_not_have() -> None:
 def test_a_server_keeps_variable_names_of_auth_and_nothing_else(value: str, kept: bool) -> None:
     run = _record(command=f"hermetic load --auth {value}")
     assert (value in (mask_load(run).profile.command or "")) is kept
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["hermetic load --password login=zqmarker9X7wLk", "hermetic load --token bearer=ZQMARKER9X7"],
+)
+def test_only_the_value_of_auth_is_taken_as_names(line: str) -> None:
+    masked = mask_load(_record(command=line)).profile.command or ""
+    assert "zqmarker9X7wLk" not in masked and "ZQMARKER9X7" not in masked

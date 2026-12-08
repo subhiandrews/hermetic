@@ -25,6 +25,7 @@ export const KNOWN_ACTIONS = [
   "invite.revoked",
   "invite.sent",
   "legacy_token.changed",
+  "load.recorded",
   "member.left",
   "member.removed",
   "member.role_changed",

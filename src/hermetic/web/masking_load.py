@@ -82,7 +82,7 @@ _VAR = r"[A-Z_][A-Z0-9_]*"
 # The `--auth` values of `hermetic` itself: they name environment variables, or a login file.
 _HEADER_NAME = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}"  # as `--auth header:` takes it
 _HERMETIC_AUTH = re.compile(
-    rf"bearer={_VAR}|(?:basic|oauth2-password|oauth2-client)={_VAR}:{_VAR}(?:@[\w.-]+)?"
+    rf"bearer={_VAR}|(?:basic|(?:oauth2-password|oauth2-client)(?:@[\w.-]+)?)={_VAR}:{_VAR}"
     rf"|header:{_HEADER_NAME}={_VAR}|query:[\w.~-]{{1,100}}={_VAR}|login=[\w./-]+"
 )
 
@@ -128,7 +128,10 @@ def _option_secrets(line: str) -> list[str]:
     found: list[str] = []
     words = shlex.split(line)
     if words[:1] == ["hermetic"]:  # its `--auth` takes variable names, which a repro needs
-        words = ["$NAMED" if _HERMETIC_AUTH.fullmatch(w) else w for w in words]
+        words = [
+            "$NAMED" if before == "--auth" and _HERMETIC_AUTH.fullmatch(w) else w
+            for before, w in zip(["", *words], words, strict=False)
+        ]
     for name, value in _assignments(words):
         if not _names_credential(name) or _PLACEHOLDER.fullmatch(value) or "://" in value:
             continue

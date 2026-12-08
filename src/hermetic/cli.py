@@ -1117,7 +1117,8 @@ def load(
         int, typer.Option(help="The most requests waiting for an answer at once.")
     ] = 50,
     slo: Annotated[
-        str, typer.Option(help="The limits a level must stay within.")
+        str,
+        typer.Option(help="The limits a level must stay within; errors default to 1%."),
     ] = "p99=1000ms,errors=1%",
     auth: Annotated[
         list[str] | None, typer.Option(help="A credential, as for `run` (repeatable).")
@@ -1149,8 +1150,8 @@ def load(
     """Find the rate at which a service breaks its limits. Never part of `run`.
 
     Only the spec's safe reads are sent, to the target only, inside the time box. Exit code 1
-    when a limit was broken, 2 when the run could not be done, kept or reported, or was cut
-    short with nothing found.
+    when a limit was broken (even if the run could then not be kept or reported); else 2 when it
+    could not be done, kept or reported, or was cut short.
     """
     formats = report or ["stdout"]
     try:

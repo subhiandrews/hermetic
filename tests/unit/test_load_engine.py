@@ -6,6 +6,7 @@ import asyncio
 import threading
 import time
 from collections.abc import AsyncIterator
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -346,7 +347,23 @@ def test_a_refused_refresh_is_noted_and_not_tried_for_every_request(
             assert [r.status for r in replies] == [200, 200, 200]
             return sender
 
-    assert asyncio.run(main()).login_problem == "refused"
+    sender = asyncio.run(main())
+    assert sender.login_problem == "refused" and sender._login_wait == 4  # two refusals
+
+
+def test_a_token_that_is_replaced_ends_the_longer_waits() -> None:
+    login = _Login("first-token-9X7wLkP3", "next-token-4Hn8QzR2")
+
+    async def main() -> Sender:
+        async with _with_login(login) as sender:
+            sender._login_checked, sender._login_wait = float("-inf"), 8
+            await sender()
+            assert sender._refreshing is not None
+            await sender._refreshing
+            return sender
+
+    sender = asyncio.run(main())
+    assert (sender._login_wait, login.calls, sender.login_problem) == (1, 2, None)
 
 
 def test_a_login_that_cannot_start_stops_the_run_before_it_begins() -> None:
@@ -448,6 +465,23 @@ def test_no_cookie_is_sent_back_and_a_large_concurrency_has_several_pools() -> N
 
     assert asyncio.run(main()) == [3, 0, 0, 0]
     assert seen == [None, None, None]
+
+
+def test_an_operation_that_cannot_be_sent_is_left_out_not_fatal() -> None:
+    bad = replace(_operation("/bad"), headers={"X-Name": "caf\u00e9"})
+
+    async def main() -> list[LeftOut]:
+        async with Sender(
+            [bad, _operation()],
+            "http://localhost",
+            _auth(),
+            max_concurrency=2,
+            transport=httpx.MockTransport(lambda r: httpx.Response(200)),
+        ) as sender:
+            return await sender.preflight()
+
+    (left,) = asyncio.run(main())
+    assert left == LeftOut("GET /bad", "could not be sent: UnicodeEncodeError")
 
 
 def test_nothing_that_answers_means_nothing_to_load() -> None:

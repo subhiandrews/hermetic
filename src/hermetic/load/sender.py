@@ -47,6 +47,7 @@ from hermetic.trace import HEADER, new_trace_id, traceparent
 
 REQUEST_TIMEOUT = 30.0
 LOGIN_CHECK_S = 1.0  # how often a token is looked at for replacing
+_LONGEST_WAIT = 60  # times that, between tries of a login that keeps being refused
 PREFLIGHT_S = 30.0  # for all the checks together, however many operations there are
 PREFLIGHT_AT_ONCE = 10  # so a slow operation does not use up the others' time
 POOL_SIZE = 50  # connections in one pool: httpx's cost of a large one grows with its square
@@ -128,6 +129,7 @@ class Sender:
         self._allowed = origin_of(target)
         self._secrets = Secrets(credentials=set(auth.all_secrets()))
         self._login_checked = float("-inf")
+        self._login_wait = 1  # times LOGIN_CHECK_S; doubles with each refusal
         self._refreshing: asyncio.Task[None] | None = None
         self.login_problem: str | None = None  # why a token could not be replaced
         pools = math.ceil(max_concurrency / POOL_SIZE)
@@ -181,8 +183,10 @@ class Sender:
 
     def _keep_fresh(self) -> None:
         """Start replacing a token about to expire: looked at once a second, one login at a
-        time, and no request waits for it."""
-        if self._auth.login is None or time.monotonic() - self._login_checked < LOGIN_CHECK_S:
+        time, and no request waits for it. Refusals are tried less and less often, so a
+        wrong password does not lock the account."""
+        wait = LOGIN_CHECK_S * self._login_wait
+        if self._auth.login is None or time.monotonic() - self._login_checked < wait:
             return
         if self._refreshing is None or self._refreshing.done():
             self._refreshing = asyncio.create_task(self._refresh())
@@ -190,8 +194,10 @@ class Sender:
     async def _refresh(self) -> None:
         try:
             await _on_a_thread(self._auth.ensure)
+            self._login_wait = 1
         except AuthError as error:
-            if self.login_problem is None:  # once: it is tried again every second
+            self._login_wait = min(self._login_wait * 2, _LONGEST_WAIT)
+            if self.login_problem is None:  # once: it is tried again later
                 self.login_problem = str(error)
                 _logger.warning("the token could not be replaced: %s", error)
         finally:
@@ -214,6 +220,8 @@ class Sender:
                     reply = await self._request(operation)
             except TimeoutError:
                 return "not checked in time"
+            except Exception as fault:  # an example in the spec that cannot be sent, say
+                return f"could not be sent: {type(fault).__name__}"
             if reply.status is not None and 200 <= reply.status < 300:
                 return None
             return str(reply.status or reply.no_response)

@@ -2,8 +2,8 @@
 
 Reads are the dashboard's (`DASHBOARD_READ`); sending a run is `INGEST`, with the same tokens
 and the same server-side masking as a functional run (see `masking_load`). Only the `LoadStore`
-protocol is used. A load run is not attributed to the person who sent it yet: the audit event
-`run.recorded` is the functional run's.
+protocol is used. With accounts, who sent a load run is kept with it and written to the audit
+trail as `load.recorded`, and a person cannot replace one that someone else recorded.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import json
 import logging
 import threading
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import FastAPI, HTTPException, Query, Request, Security
 from fastapi import Path as PathParam
@@ -36,11 +36,18 @@ from hermetic.contract.load import (
     summarize_load,
 )
 from hermetic.contract.record import Exchange, LineMark, LogExcerpt
-from hermetic.history.load_store import LoadNotFoundError, LoadStore, LoadStoreError
-from hermetic.history.store import is_valid_run_id
+from hermetic.history.load_store import (
+    AttributingLoadStore,
+    LoadConflictError,
+    LoadNotFoundError,
+    LoadStore,
+    LoadStoreError,
+)
+from hermetic.history.store import Attribution, is_valid_run_id
 from hermetic.web.app import ErrorBody
+from hermetic.web.auth.network import client_ip
 from hermetic.web.auth.permissions import DASHBOARD_READ, INGEST, declare
-from hermetic.web.auth.service import IngestActor
+from hermetic.web.auth.service import Accounts, IngestActor
 from hermetic.web.body import read_limited
 from hermetic.web.errors import ErrorCode, error_body
 from hermetic.web.masking import Unmaskable
@@ -78,6 +85,10 @@ _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
     },
     403: {
         "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet.",
+        "model": ErrorBody,
+    },
+    409: {
+        "description": "Someone else recorded a load run with this id; send it under a new id.",
         "model": ErrorBody,
     },
     413: {"description": "The body is larger than 10 MiB.", "model": ErrorBody},
@@ -123,6 +134,7 @@ def add_load_routes(
     loads: LoadStore,
     authorize: Callable[[Request], Awaitable[IngestActor | None]],
     bearer: HTTPBearer,
+    accounts: Accounts | None = None,
 ) -> None:
     @app.exception_handler(LoadNotFoundError)
     async def load_not_found(request: Request, exc: LoadNotFoundError) -> JSONResponse:
@@ -130,9 +142,12 @@ def add_load_routes(
 
     save_lock = threading.Lock()  # a file store writes a file: two saves at once must not race
 
-    def save(run: LoadRun) -> None:
+    def save(run: LoadRun, who: Attribution | None) -> None:
         with save_lock:
-            loads.save_load(run)
+            if who is None:
+                loads.save_load(run)
+            else:
+                cast(AttributingLoadStore, loads).save_load_attributed(run, who)
 
     @app.get(
         "/api/loads",
@@ -205,7 +220,7 @@ def add_load_routes(
         """Store a load run under `service`. Needs `Authorization: Bearer <token>`. The record's
         `service` must equal the address and its `load_id` must be valid. Credentials in it are
         masked before it is stored. Answers with the run's summary."""
-        await authorize(request)  # before the body is read: a stranger costs no body
+        actor = await authorize(request)  # before the body is read: a stranger costs no body
         body = await read_limited(request, MAX_LOAD_BYTES, "the load run")
         try:
             run = await run_in_threadpool(LoadRun.model_validate_json, body)
@@ -230,8 +245,20 @@ def add_load_routes(
             run = await run_in_threadpool(mask_load, run)
         except Unmaskable as exc:
             raise HTTPException(422, str(exc)) from None
+        who = None
+        if actor is not None and accounts is not None:
+            who = Attribution(
+                user_id=actor.user_id,
+                token_id=actor.token_id,
+                source_ip=client_ip(request, accounts.trusted_proxy, accounts.proxy_hops),
+                now=accounts.clock(),
+            )
         try:
-            await run_in_threadpool(save, run)  # file I/O must not block the loop
+            await run_in_threadpool(save, run, who)  # file I/O must not block the loop
+        except LoadConflictError:
+            raise HTTPException(
+                409, "a load run with this id was recorded by someone else; send it under a new id"
+            ) from None
         except LoadStoreError as exc:  # the message can quote stored data: log only the kind
             _logger.warning("load run could not be saved (%s)", type(exc).__name__)
             raise HTTPException(500, "the load run could not be saved") from exc

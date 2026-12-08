@@ -6138,6 +6138,16 @@
             },
             "description": "Ingest is off: the server has no `HERMETIC_API_TOKEN` and no accounts yet."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Someone else recorded a load run with this id; send it under a new id."
+          },
           "413": {
             "content": {
               "application/json": {

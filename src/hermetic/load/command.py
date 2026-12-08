@@ -46,6 +46,7 @@ MAX_RPS = 5000.0
 MAX_CONCURRENCY = 1000
 PREFLIGHT_SHARE = 0.1  # of the budget, at most, for checking the operations first
 _NOTED = 20  # operations left out that are named one by one
+DEFAULT_ERROR_RATE = 0.01
 
 _DURATION = re.compile(r"(\d+(?:\.\d+)?)(s|m|h)?")
 _SECONDS = {"s": 1, "m": 60, "h": 3600}
@@ -87,8 +88,9 @@ def parse_duration(text: str) -> float:
 
 
 def parse_slo(text: str) -> LoadSLO:
-    """`p99=500ms,errors=1%`, either part alone being enough."""
-    values: dict[str, float] = {}
+    """`p99=500ms,errors=1%`. Latency is checked only when named; errors are always checked, at
+    1% when not named, so a service that fails fast cannot pass."""
+    values: dict[str, float] = {"error_rate": DEFAULT_ERROR_RATE}
     for part in text.split(","):
         found = _SLO_PART.fullmatch(part.strip())
         if found is None:
@@ -199,10 +201,12 @@ def _operation_name(operation: CanaryOperation) -> str:
     return f"{operation.method} {operation.template}"[:MAX_TITLE]
 
 
-def _notes(left_out: list[LeftOut], login_problem: str | None) -> list[str]:
+def _notes(left_out: list[LeftOut], login_problem: str | None, loaded: int) -> list[str]:
     notes = [f"not loaded: {o.operation} ({o.why})"[:MAX_TEXT] for o in left_out[:_NOTED]]
     if len(left_out) > _NOTED:
         notes.append(f"not loaded: {len(left_out) - _NOTED} more operations")
+    if loaded > MAX_ITEMS:
+        notes.append(f"{loaded} operations were loaded; the profile lists the first {MAX_ITEMS}")
     if login_problem:
         notes.append(
             f"the token could not be replaced, so later failures may be its: {login_problem}"[
@@ -317,7 +321,7 @@ async def run_load(
         series=series,
         findings=[_pointed(f, exemplars) for f in found[:MAX_FINDINGS]],
         exemplars=exemplars,
-        notes=_notes(left_out, login_problem),
+        notes=_notes(left_out, login_problem, len(loaded)),
         series_omitted=series_omitted,
         findings_omitted=max(0, len(found) - MAX_FINDINGS),
     )

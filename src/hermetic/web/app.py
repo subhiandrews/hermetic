@@ -317,6 +317,8 @@ def create_app(
     if accounts is not None:
         if not hasattr(store, "save_attributed"):
             raise ValueError("accounts need a history that records who sent a run (a database)")
+        if loads is not None and not hasattr(loads, "save_load_attributed"):
+            raise ValueError("accounts need a load history that records who sent a load run")
         accounts.legacy_configured = bool(ingest_token)
     # Entries are compared like a `Host` header, by name: "example.test:8080" is "example.test".
     allowed = frozenset(hostname(host) for host in allowed_hosts)
@@ -707,6 +709,6 @@ def create_app(
     if loads is not None:
         from hermetic.web.load_routes import add_load_routes  # it imports ErrorBody from here
 
-        add_load_routes(app, loads, authorize, _bearer)
+        add_load_routes(app, loads, authorize, _bearer, accounts)
 
     return app
