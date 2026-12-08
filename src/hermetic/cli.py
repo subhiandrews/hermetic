@@ -57,6 +57,7 @@ from hermetic.history import (
     open_store,
 )
 from hermetic.history.extras import DashboardExtraError, needs_dashboard_extra
+from hermetic.history.location import is_database_url
 from hermetic.ingest import IngestError, ServiceModel
 from hermetic.ingest import ingest as run_ingest
 from hermetic.keep import DEFAULT_KEEP, trim_load
@@ -1345,6 +1346,18 @@ def serve(
             "can use it. Off by default.",
         ),
     ] = False,
+    record_retention_days: Annotated[
+        int | None,
+        typer.Option(
+            "--record-retention-days",
+            envvar="HERMETIC_RECORD_RETENTION_DAYS",
+            min=0,
+            max=36500,
+            help="Days run and load records are kept; 0 keeps them for ever. A job at startup "
+            "and then daily removes older ones, by when each run began. Default: 90 for a "
+            "database history, and for ever for a directory.",
+        ),
+    ] = None,
     keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
     """Serve the run history as the dashboard's API; with HERMETIC_API_TOKEN, accept runs.
@@ -1436,14 +1449,25 @@ def serve(
         raise typer.Exit(code=2) from None
     for note in plan.notes:
         typer.echo(note, err=True)
+    retention = record_retention_days
+    if retention is None and is_database_url(history_dir):
+        retention = DEFAULT_RECORD_RETENTION_DAYS
+    retention = retention or None  # 0: for ever
+    if retention is not None:
+        typer.echo(
+            f"retention: run and load records older than {retention} days are removed now and "
+            "daily (--record-retention-days; 0 keeps them)",
+            err=True,
+        )
     uvicorn.run(
-        create_app(store, hosts, token, plan.accounts, loads, keep),
+        create_app(store, hosts, token, plan.accounts, loads, keep, retention),
         host=host,
         port=port,
     )
 
 
 MIN_TOKEN_LENGTH = 32
+DEFAULT_RECORD_RETENTION_DAYS = 90  # for a database history
 
 
 def _binds_every_interface(listen: str) -> bool:

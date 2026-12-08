@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
@@ -18,8 +19,8 @@ from sqlalchemy.orm import Session
 from hermetic.contract.load import LoadRun, LoadSummary, summarize_load
 from hermetic.history.load_store import LoadConflictError, LoadNotFoundError, LoadStoreError
 from hermetic.history.sql_models import AuditRow, LoadRunRow, OrgRow, ServiceRow
-from hermetic.history.sql_store import HINT, ensure_service, make_engine, scrub
-from hermetic.history.store import LEGACY_ACTOR, Attribution, is_valid_run_id
+from hermetic.history.sql_store import HINT, PURGE_BATCH, ensure_service, make_engine, scrub
+from hermetic.history.store import LEGACY_ACTOR, Attribution, is_valid_run_id, older_than
 from hermetic.service import is_valid_service
 
 Summaries = list[LoadSummary]  # alias: `list` is shadowed by the method inside the class
@@ -59,6 +60,8 @@ def _recorded_event(
 class SqlLoadStore:
     def __init__(self, location: str) -> None:
         self._engine = make_engine(location)
+        # As the run store: SQLite can give a new row the key of a deleted one.
+        self.purge_needs_save_lock = self._engine.dialect.name == "sqlite"
 
     def save_load(self, run: LoadRun) -> None:
         self._save(run, None)
@@ -140,6 +143,20 @@ class SqlLoadStore:
             return LoadRun.model_validate(record)
         except ValidationError:  # its text quotes the data
             raise LoadStoreError(f"load run {load_id} is corrupt") from None
+
+    def purge_before(self, cutoff: datetime) -> int:
+        with _database("remove old load runs"), Session(self._engine) as session:
+            rows = session.execute(select(LoadRunRow.id, LoadRunRow.started_at)).all()
+        old = [pk for pk, started_at in rows if older_than(started_at, cutoff)]
+        for start in range(0, len(old), PURGE_BATCH):  # a transaction each, so none is long
+            batch = old[start : start + PURGE_BATCH]
+            with (
+                _database("remove old load runs"),
+                Session(self._engine) as session,
+                session.begin(),
+            ):
+                session.execute(delete(LoadRunRow).where(LoadRunRow.id.in_(batch)))
+        return len(old)
 
     def list_loads(self, service: str | None = None, *, limit: int) -> Summaries:
         query = (

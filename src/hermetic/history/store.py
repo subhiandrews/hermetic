@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 from hermetic.contract.coverage import RunCoverage
@@ -115,6 +115,27 @@ class RunStore(Protocol):
     def canary(self, service: str, run_id: str) -> RunCanary:
         """Return the run's canary report (None inside when it recorded none), or raise
         RunNotFoundError. A store need not load the run's results for this."""
+        ...
+
+
+def older_than(started_at: str, cutoff: datetime) -> bool:
+    """Whether a record that says it began at `started_at` (ISO 8601; UTC when it names no zone)
+    began before `cutoff`. One whose time cannot be read is not old: nothing is deleted on a
+    guess."""
+    try:
+        when = datetime.fromisoformat(started_at)
+        return (when if when.tzinfo else when.replace(tzinfo=UTC)) < cutoff
+    except (ValueError, OverflowError):
+        return False
+
+
+class PurgingStore(Protocol):
+    """A store whose old records can be removed. Apart from `RunStore` and `LoadStore`, so that
+    an implementer of those need not offer it. The server makes saves wait for a purge unless the
+    store has `purge_needs_save_lock` set to False."""
+
+    def purge_before(self, cutoff: datetime) -> int:
+        """Remove the records that began before `cutoff` (`older_than`); the number removed."""
         ...
 
 

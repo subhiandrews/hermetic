@@ -8,6 +8,7 @@ import logging
 import os
 import tempfile
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
@@ -27,7 +28,12 @@ from hermetic.contract.record import (
     summarize,
 )
 from hermetic.history.results import failed_curls, find_result, results_page
-from hermetic.history.store import RunNotFoundError, RunStoreError, is_valid_run_id
+from hermetic.history.store import (
+    RunNotFoundError,
+    RunStoreError,
+    is_valid_run_id,
+    older_than,
+)
 from hermetic.service import DEFAULT_SERVICE, is_valid_service
 
 _logger = logging.getLogger("hermetic.history")
@@ -105,6 +111,24 @@ class _ServiceDir:
     def list(self) -> Summaries:
         return _newest_first(self._read_index())
 
+    def purge_before(self, cutoff: datetime) -> int:
+        summaries = self._read_index()
+        # An id from the index becomes a path: one that is not a run id is never used as one.
+        old = {
+            s.run_id
+            for s in summaries
+            if is_valid_run_id(s.run_id) and older_than(s.started_at, cutoff)
+        }
+        if not old:
+            return 0
+        try:
+            for run_id in old:
+                (self._root / f"{run_id}.json").unlink(missing_ok=True)
+            self._write_index([s for s in summaries if s.run_id not in old])
+        except OSError as exc:
+            raise RunStoreError(f"cannot remove old runs from {self._root}: {exc}") from exc
+        return len(old)
+
     def _read_index(self) -> Summaries:
         """The index, reconciled with the run files.
 
@@ -160,6 +184,10 @@ class _ServiceDir:
 
 
 class FileRunStore:
+    def purge_before(self, cutoff: datetime) -> int:
+        self._migrate_flat_history()
+        return sum(self._dir(name).purge_before(cutoff) for name in self._service_names())
+
     def __init__(self, root: Path) -> None:
         self._root = root
         self._dirs: dict[str, _ServiceDir] = {}  # keeps each directory's unreadable-file memory
