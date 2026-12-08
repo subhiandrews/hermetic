@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
+from hermetic.history.load_store import LoadStore
 from hermetic.history.store import RunStore, RunStoreError
-from hermetic.keep import DEFAULT_KEEP, KeepBodies, trim_run
+from hermetic.keep import DEFAULT_KEEP, KeepBodies, trim_load, trim_run
 
 
 @dataclass(frozen=True)
 class ImportResult:
     runs: int
-    services: int
+    services: frozenset[str]
     skipped: int = 0
 
 
@@ -34,4 +36,23 @@ def import_runs(
         destination.save(trim_run(record, keep))
         services.add(summary.service)
         runs += 1
-    return ImportResult(runs=runs, services=len(services), skipped=skipped)
+    return ImportResult(runs=runs, services=frozenset(services), skipped=skipped)
+
+
+def import_loads(
+    source: LoadStore, destination: LoadStore, keep: KeepBodies = DEFAULT_KEEP
+) -> ImportResult:
+    """The same for load runs, which are kept apart from test runs."""
+    services: set[str] = set()
+    runs = 0
+    skipped = 0
+    for summary in source.list_loads(limit=sys.maxsize):
+        try:
+            record = source.get_load(summary.service, summary.load_id)
+        except RunStoreError:
+            skipped += 1
+            continue
+        destination.save_load(trim_load(record, keep))
+        services.add(summary.service)
+        runs += 1
+    return ImportResult(runs=runs, services=frozenset(services), skipped=skipped)
