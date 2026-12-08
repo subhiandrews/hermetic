@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The fast pre-commit checks: lint, format and types. The full suite and the coverage gate run
-# in CI (and by hand: `uv run pytest --cov`); they are too slow to run on every commit.
+# in CI (and by hand: `uv run pytest -n auto --cov`); they are too slow to run on every commit.
 #
 # The checks cover the working tree, not just what is staged, so unstaged edits can fail a
 # commit whose staged content is clean. The hooks are best-effort; CI is the gate.

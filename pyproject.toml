@@ -57,6 +57,7 @@ Issues = "https://github.com/subhiandrews/hermetic/issues"
 dev = [
   "mypy>=1.10",
   "pytest-cov>=5",
+  "pytest-xdist>=3.8",
   "ruff>=0.5",
   "types-pyyaml>=6.0.12.20261122",
 ]
