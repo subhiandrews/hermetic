@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -210,7 +211,7 @@ def test_a_load_record_that_does_not_match_its_file_is_skipped(
     assert [s.load_id for s in SqlLoadStore(url).list_loads(limit=10)] == ["l1"]
 
 
-def test_a_failed_load_import_says_the_test_runs_are_already_in(
+def test_a_failed_import_says_that_running_it_again_is_safe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_history(tmp_path / "runs")
@@ -225,4 +226,14 @@ def test_a_failed_load_import_says_the_test_runs_are_already_in(
     result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
     assert result.exit_code == 1
     assert "the database went away" in result.output
-    assert "3 test runs were imported before this" in result.output
+    assert "running it again is safe" in result.output
+
+
+def test_a_purge_leaves_the_run_that_a_mismatched_file_names(tmp_path: Path) -> None:
+    store = FileLoadStore(tmp_path)
+    store.save_load(make_load("l1", "alpha").model_copy(update={"started_at": "2030-01-01"}))
+    (tmp_path / "alpha" / "loads" / "l2.json").write_text(
+        make_load("l1", "alpha").model_dump_json()
+    )
+    assert store.purge_before(datetime(2029, 1, 1, tzinfo=UTC)) == 0
+    assert store.get_load("alpha", "l1").started_at == "2030-01-01"

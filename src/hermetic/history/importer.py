@@ -42,9 +42,7 @@ def import_runs(
 def import_loads(
     source: FileLoadStore, destination: LoadStore, keep: KeepBodies = DEFAULT_KEEP
 ) -> ImportResult:
-    """The same for load runs, which are kept apart from test runs. A record that names another
-    service or id than its file does is skipped too: it would be stored under a name the history
-    does not file it by, or one the database refuses."""
+    """The same for load runs, which are kept apart from test runs."""
     services: set[str] = set()
     runs = 0
     skipped = 0
@@ -52,9 +50,6 @@ def import_loads(
         try:
             record = source.get_load(service, load_id)
         except RunStoreError:
-            skipped += 1
-            continue
-        if (record.service, record.load_id) != (service, load_id):
             skipped += 1
             continue
         destination.save_load(trim_load(record, keep))

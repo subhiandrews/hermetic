@@ -75,9 +75,14 @@ class FileLoadStore:
         except (OSError, UnicodeDecodeError) as exc:
             raise LoadStoreError(f"cannot read load run {load_id}: {exc}") from exc
         try:
-            return LoadRun.model_validate_json(text)
+            run = LoadRun.model_validate_json(text)
         except ValidationError:  # its text quotes the stored data, so it is not passed on
             raise LoadStoreError(f"load run {load_id} is corrupt") from None
+        # A listing and a purge name files by what is in them, so a record that names another
+        # service or id could get a different run's file deleted.
+        if (run.service, run.load_id) != (service, load_id):
+            raise LoadStoreError(f"load run {load_id} does not match its file")
+        return run
 
     def list_loads(self, service: str | None = None, *, limit: int) -> Summaries:
         services = self._service_names() if service is None else [service]
