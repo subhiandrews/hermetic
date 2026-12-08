@@ -188,6 +188,9 @@ async function del<T>(path: string): Promise<T> {
   return (await (await send("DELETE", path, undefined)).json()) as T;
 }
 
+/** The test runs one list request returns: the server's default. */
+export const RUN_LIMIT = 200;
+
 /** The most load runs one list request returns. */
 export const LOAD_LIMIT = 500;
 

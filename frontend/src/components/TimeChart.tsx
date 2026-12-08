@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { formatAt, formatNumber, ticks } from "../lib/load";
 
-export type Tone = "s1" | "s2" | "s3" | "asked" | "bad";
+export type Tone = "s1" | "s2" | "s3" | "asked" | "bad" | "good" | "warn";
 
 export interface Line {
   name: string;
   tone: Tone;
-  /** In time order; a null value is a gap in the line. */
-  points: [second: number, value: number | null][];
+  /** In order along the x axis (seconds, or a run's place); a null value is a gap in the line. */
+  points: [x: number, value: number | null][];
 }
 
 interface Props {
@@ -21,6 +21,14 @@ interface Props {
   markers: { second: number; label: string }[];
   /** A limit the run was asked to stay within, drawn when it is near enough to the data. */
   limit?: number | null;
+  /** What an x position is called; seconds from the start of a run unless given. */
+  xLabel?: (x: number) => string;
+  /** Mark every point: for points that are each a thing of their own, such as runs. */
+  dots?: boolean;
+  /** The values are counts, so the axis has no fractions. */
+  whole?: boolean;
+  /** Called when the chart is clicked, with the x position clicked. */
+  onPick?: (x: number) => void;
 }
 
 const HEIGHT = 170;
@@ -54,20 +62,29 @@ function valueAt(points: Line["points"], second: number): number | null {
   return best?.[1] ?? null;
 }
 
-export function TimeChart({ title, unit, lines, end, cursor, onCursor, markers, limit }: Props) {
+export function TimeChart(props: Props) {
+  const { title, unit, lines, end, cursor, onCursor, markers, limit, xLabel = formatAt, dots, whole, onPick } = props;
   const { ref, width } = useWidth();
   let max = 0;
   for (const line of lines) for (const [, value] of line.points) if (value !== null && value > max) max = value;
   // A limit far above the data would flatten it, so it is named instead of drawn.
   const drawLimit = typeof limit === "number" && limit <= max * 3;
-  const steps = ticks(drawLimit ? Math.max(max, limit) : max);
+  const all = ticks(drawLimit ? Math.max(max, limit) : max);
+  const steps = whole ? all.filter((step) => Number.isInteger(step)) : all;
   const top = steps[steps.length - 1] as number;
   const inner = Math.max(width - LEFT - RIGHT, 1);
   const x = (second: number) => LEFT + (end > 0 ? (second / end) * inner : inner / 2);
   const y = (value: number) => TOP + (1 - Math.max(value, 0) / top) * (HEIGHT - TOP - BOTTOM);
-  const times = end > 0 ? ticks(end, width < 500 ? 3 : 6).filter((second) => second <= end) : [0];
+  const wanted = width < 500 ? 3 : 6;
+  // Only whole positions are named: a run's place is never a fraction.
+  const times = end > 0 ? ticks(end, wanted).filter((at) => at <= end && Number.isInteger(at)) : [0];
+  const under = (clientX: number, box: Element) => {
+    const share = (clientX - box.getBoundingClientRect().left - LEFT) / inner;
+    return Math.round(Math.min(1, Math.max(0, share)) * end);
+  };
   const suffix = unit ? ` ${unit}` : "";
 
+  const every = dots === true;
   const path = (points: Line["points"]): { line: string; dots: [number, number][] } => {
     let text = "";
     const dots: [number, number][] = [];
@@ -76,7 +93,7 @@ export function TimeChart({ title, unit, lines, end, cursor, onCursor, markers, 
       const joined = index > 0 && points[index - 1]?.[1] !== null;
       const goesOn = index + 1 < points.length && points[index + 1]?.[1] !== null;
       text += `${joined ? "L" : "M"}${x(second).toFixed(1)} ${y(value).toFixed(1)}`;
-      if (!joined && !goesOn) dots.push([x(second), y(value)]);
+      if (every || (!joined && !goesOn)) dots.push([x(second), y(value)]);
     });
     return { line: text, dots };
   };
@@ -116,12 +133,9 @@ export function TimeChart({ title, unit, lines, end, cursor, onCursor, markers, 
           height={HEIGHT}
           className="chart-svg"
           role="img"
-          aria-label={`${title} over time, highest ${formatNumber(max)}${suffix}`}
-          onPointerMove={(event) => {
-            const left = event.currentTarget.getBoundingClientRect().left;
-            const share = (event.clientX - left - LEFT) / inner;
-            onCursor(Math.round(Math.min(1, Math.max(0, share)) * end));
-          }}
+          aria-label={`${title} over ${dots ? "runs" : "time"}, highest ${formatNumber(max)}${suffix}`}
+          onPointerMove={(event) => onCursor(under(event.clientX, event.currentTarget))}
+          onClick={onPick ? (event) => onPick(under(event.clientX, event.currentTarget)) : undefined}
           onPointerLeave={() => onCursor(null)}
         >
           {steps.map((step) => (
@@ -133,8 +147,8 @@ export function TimeChart({ title, unit, lines, end, cursor, onCursor, markers, 
             </g>
           ))}
           {times.map((second) => (
-            <text key={second} className="chart-tick" x={x(second)} y={HEIGHT - 6} textAnchor="middle">
-              {formatAt(second)}
+            <text key={second} className="chart-tick" x={x(second)} y={HEIGHT - 6} textAnchor={second === end && end > 0 ? "end" : "middle"}>
+              {xLabel(second)}
             </text>
           ))}
           {markers.map((marker) => (

@@ -4,6 +4,10 @@ export function loadsPath(service: string): string {
   return `/services/${encodeURIComponent(service)}/loads`;
 }
 
+export function trendsPath(service: string): string {
+  return `/services/${encodeURIComponent(service)}/trends`;
+}
+
 export function loadPath(load: { service: string; load_id: string }): string {
   return `${loadsPath(load.service)}/${encodeURIComponent(load.load_id)}`;
 }
