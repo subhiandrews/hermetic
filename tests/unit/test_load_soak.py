@@ -214,6 +214,7 @@ def test_a_source_is_named_as_kind_and_place_and_may_be_a_plugin(
         ("broken=x", "'broken' failed to load: no module"),
         ("refusing=x", "^not for you$"),
         ("faulty=x", "'faulty' could not be created"),
+        ("docker=--all", "a container name or id"),  # the built-in, refused before docker
     ):
         with pytest.raises(metrics.MetricSourceError, match=said):
             metrics.load_metric_source(value)

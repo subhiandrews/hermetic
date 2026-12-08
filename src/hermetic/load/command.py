@@ -59,6 +59,7 @@ from hermetic.net import LOOPBACK_NAMES
 from hermetic.redact import redact_url
 from hermetic.report.curl import build_curl
 from hermetic.runner import new_run_id
+from hermetic.text import printable
 
 KIND = "stress"
 MAX_BUDGET_S = float(MAX_SERIES)  # the record holds a bucket a second
@@ -261,7 +262,7 @@ async def _sample(
             ]
         except Exception as fault:  # a source can fail or answer anything: the load goes on
             why = str(fault) if isinstance(fault, MetricSourceError) else type(fault).__name__
-            failures.append(why)
+            failures.append(printable(why)[:300])  # a plugin's text, shown in a note
         else:
             samples.extend(read)
         await asyncio.sleep(max(0.0, every - (elapsed() - at)))
