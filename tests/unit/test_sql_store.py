@@ -518,6 +518,67 @@ def test_the_migrations_build_exactly_the_tables_the_store_uses(url: str) -> Non
     assert differences == []
 
 
+def _breaks_older_releases(source: str) -> list[str]:
+    """What in a migration would lose an older release data or refuse its writes."""
+    found = [
+        name
+        for name in (
+            "drop_",
+            "alter_column",
+            "rename_table",
+            "execute(",
+            "def downgrade",
+            "batch_alter_table",
+            "create_unique_constraint",
+            "create_foreign_key",
+            "create_check_constraint",
+            "create_primary_key",
+            "create_exclude_constraint",
+        )
+        if name in source
+    ]
+    calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+
+    def named(call: ast.Call) -> str:
+        return str(getattr(call.func, "attr", getattr(call.func, "id", "")))
+
+    def argument(call: ast.Call, position: int, name: str) -> ast.expr | None:
+        if len(call.args) > position:
+            return call.args[position]
+        return next((k.value for k in call.keywords if k.arg == name), None)
+
+    def true(call: ast.Call, name: str) -> bool:
+        return any(k.arg == name and ast.unparse(k.value) == "True" for k in call.keywords)
+
+    # A table the same script creates has no older writer, so it may have any rule.
+    created = {
+        ast.unparse(table)
+        for call in calls
+        if named(call) == "create_table" and (table := argument(call, 0, "name")) is not None
+    }
+    for call in calls:
+        if named(call) == "create_index" and true(call, "unique"):
+            table = argument(call, 1, "table_name")
+            if table is None or ast.unparse(table) not in created:
+                found.append("a unique index on an existing table")
+        if named(call) != "add_column":
+            continue
+        column = argument(call, 1, "column")
+        if not isinstance(column, ast.Call) or named(column) != "Column":
+            found.append("a column this check cannot read")
+            continue
+        inner = {named(node) for node in ast.walk(column) if isinstance(node, ast.Call)}
+        if inner & {"ForeignKey", "UniqueConstraint", "CheckConstraint"} or true(column, "unique"):
+            found.append("a column with a constraint")
+        # An older release inserts rows without the column.
+        required = any(
+            k.arg == "nullable" and ast.unparse(k.value) == "False" for k in column.keywords
+        )
+        if required and not any(k.arg == "server_default" for k in column.keywords):
+            found.append("a required column with no default")
+    return found
+
+
 def test_migrations_only_add() -> None:
     # The upgrade rule (docs/architecture.md, Database): a release never drops, renames or
     # retypes, so an older version keeps working against a newer schema and a failed upgrade
@@ -526,24 +587,31 @@ def test_migrations_only_add() -> None:
     scripts = sorted(versions.glob("[0-9]*.py"))
     assert scripts
     for script in scripts:
-        source = script.read_text()
-        for forbidden in (
-            "drop_",
-            "alter_column",
-            "rename_table",
-            "execute(",
-            "def downgrade",
-            # A rule on a table an older release writes to could refuse its writes.
-            "create_unique_constraint",
-            "create_foreign_key",
-            "create_check_constraint",
-        ):
-            assert forbidden not in source, f"{script.name} uses {forbidden}"
-        for call in ast.walk(ast.parse(source)):
-            if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "add_column":
-                column = call.args[1]
-                assert isinstance(column, ast.Call)
-                keywords = {k.arg: k.value for k in column.keywords}
-                required = ast.unparse(keywords.get("nullable", ast.Constant(True))) == "False"
-                # An older release inserts rows without the column.
-                assert not required or "server_default" in keywords, script.name
+        assert _breaks_older_releases(script.read_text()) == [], script.name
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'op.create_index("i", "runs", ["a"], unique=True)',
+        'op.create_index("i", table_name="runs", columns=["a"], unique=True)',
+        'op.add_column("runs", sa.Column("a", sa.Integer, sa.ForeignKey("t.id")))',
+        'op.add_column("runs", sa.Column("a", sa.Integer, unique=True))',
+        'op.add_column("runs", sa.Column("a", sa.Integer, sa.CheckConstraint("a > 0")))',
+        'op.add_column("runs", column=sa.Column("a", sa.Integer, nullable=False))',
+        'op.add_column("runs", make_column())',
+        'with op.batch_alter_table("runs") as table: pass',
+        'op.create_unique_constraint("u", "runs", ["a"])',
+    ],
+)
+def test_the_migration_check_refuses_what_would_break_an_older_release(body: str) -> None:
+    assert _breaks_older_releases(body)
+
+
+def test_the_migration_check_allows_additions() -> None:
+    assert not _breaks_older_releases(
+        'op.create_table("t", sa.Column("a", sa.Integer, unique=True))\n'
+        'op.create_index("i", "t", ["a"], unique=True)\n'
+        'op.create_index("j", "runs", ["a"])\n'
+        'op.add_column("runs", sa.Column("b", sa.Integer, nullable=False, server_default="0"))\n'
+    )
