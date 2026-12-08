@@ -10,6 +10,7 @@ import json
 import multiprocessing
 import signal
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,11 +18,11 @@ from typing import Any
 
 import httpx
 import pytest
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from hermetic import cli
 from hermetic.contract.load import LoadSLO
-from hermetic.execute.auth import Auth, AuthError
+from hermetic.execute.auth import Auth, AuthError, Login
 from hermetic.history import open_load_store
 from hermetic.load import command, workers
 from hermetic.load.engine import Collected, MonotonicClock, Outcome, run_fleet
@@ -47,12 +48,27 @@ def _ok(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200)
 
 
+class _Thread(threading.Thread):
+    """A thread as a worker process, with what ending one needs."""
+
+    terminated = False
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+
+def _ended() -> _Thread:
+    thread = _Thread(target=lambda: None)
+    thread.start()
+    return thread
+
+
 def _threads(handler: Any = _ok) -> workers.Launch:
     transport = httpx.MockTransport(handler)
 
     def launch(job: workers.Job) -> workers.Link:
         here, there = multiprocessing.Pipe()
-        thread = threading.Thread(target=workers.work, args=(there, job, transport), daemon=True)
+        thread = _Thread(target=workers.work, args=(there, job, transport), daemon=True)
         thread.start()
         return workers.Link(here, thread)
 
@@ -137,9 +153,7 @@ def _silent(job: workers.Job) -> workers.Link:
     """A worker whose end of the pipe is already closed."""
     here, there = multiprocessing.Pipe()
     there.close()
-    done = threading.Thread(target=lambda: None)
-    done.start()
-    return workers.Link(here, done)
+    return workers.Link(here, _ended())
 
 
 def test_a_worker_that_has_gone_stops_the_run_with_an_error() -> None:
@@ -148,7 +162,7 @@ def test_a_worker_that_has_gone_stops_the_run_with_an_error() -> None:
         asyncio.run(fleet.open(_jobs(1)))
     here, _there = multiprocessing.Pipe()
     here.close()
-    fleet._links = [workers.Link(here, threading.current_thread())]
+    fleet._links = [workers.Link(here, _ended())]
     with pytest.raises(workers.WorkerError, match="stopped unexpectedly"):
         fleet.go(0)
 
@@ -184,11 +198,88 @@ def test_an_answer_that_came_too_late_is_passed_over_when_closing() -> None:
     seen = Collected({}, [], None)
     there.send(("step", Tally()))
     there.send(("closed", seen))
-    done = threading.Thread(target=lambda: None)
-    done.start()
     fleet = workers.Workers()
-    fleet._links = [workers.Link(here, done)]
+    fleet._links = [workers.Link(here, _ended())]
     assert asyncio.run(fleet.close()) == [seen]
+
+
+def test_workers_that_will_not_answer_or_end_are_ended_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(workers, "GRACE_S", 0.2)
+    monkeypatch.setattr(workers, "EXIT_S", 0.05)
+    stuck = threading.Event()
+    threads = [_Thread(target=stuck.wait, daemon=True) for _ in range(5)]
+    ends = []
+    fleet = workers.Workers()
+    for thread in threads:
+        thread.start()
+        here, there = multiprocessing.Pipe()
+        ends.append(there)  # open, and silent
+        fleet._links.append(workers.Link(here, thread))
+    started = time.monotonic()
+    assert asyncio.run(fleet.close()) == []
+    stuck.set()
+    assert time.monotonic() - started < 5 * 0.2  # not one after another
+    assert all(thread.terminated for thread in threads)
+
+
+def test_workers_not_ready_in_the_time_left_are_an_error() -> None:
+    def never(job: workers.Job) -> workers.Link:
+        here, there = multiprocessing.Pipe()
+        held.append(there)
+        return workers.Link(here, _ended())
+
+    held: list[Any] = []
+    fleet = workers.Workers(never)
+
+    async def main() -> None:
+        loop = asyncio.get_running_loop()
+        loop.call_later(0.3, lambda: [end.close() for end in held])  # lets close() finish
+        await fleet.open(_jobs(), limit_s=0.05)
+
+    with pytest.raises(workers.WorkerError, match="stopped answering"):
+        asyncio.run(main())
+
+
+def test_workers_are_told_to_stop_when_they_cannot_be_told_to_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    closed: list[bool] = []
+
+    class Failing(workers.Workers):
+        def go(self, origin: float) -> None:
+            raise workers.WorkerError("a load worker stopped unexpectedly")
+
+        async def close(self) -> list[Collected]:
+            closed.append(True)
+            return await super().close()
+
+    monkeypatch.setattr(command, "Workers", Failing)
+    result = _command(monkeypatch, tmp_path)
+    assert result.exit_code == 2 and "stopped unexpectedly" in result.output
+    assert closed == [True]
+
+
+def test_after_a_refusal_each_sender_waits_for_all_of_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Refused(Auth):
+        def ensure(self) -> None:
+            raise AssertionError("not due")  # pragma: no cover
+
+    sender = Sender(
+        [_operation()],
+        "http://localhost",
+        Refused({}, {}, frozenset(), (), login=Login("http://localhost", {}, None, 1, frozenset())),
+        max_concurrency=1,
+        transport=httpx.MockTransport(_ok),
+        logins_beside=3,
+    )
+    sender._login_wait = 2  # one refusal
+    sender._login_checked = time.monotonic() - 7  # 1s x 2 x 4 senders is 8
+    sender._keep_fresh()
+    assert sender._refreshing is None
 
 
 class _Healthy(BaseHTTPRequestHandler):
@@ -219,9 +310,7 @@ def test_real_processes_send_the_load(service: str) -> None:
     assert kept.status_code == 200 and "k-123456789" not in kept.model_dump_json()
 
 
-def test_the_command_sends_from_the_workers_asked_for(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def _command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Result:
     monkeypatch.setattr(command, "launch_process", _threads())
     mocked = httpx.MockTransport(_ok)
     monkeypatch.setattr(command, "Sender", lambda *a, **k: Sender(*a, **{**k, "transport": mocked}))
@@ -229,7 +318,13 @@ def test_the_command_sends_from_the_workers_asked_for(
     spec.write_text(json.dumps(SPEC))
     arguments = ["load", "--spec", str(spec), "--target", "http://localhost", "--workers", "2"]
     arguments += ["--step-seconds", "2", "--budget", "30s", "--max-rps", "10"]
-    result = CliRunner().invoke(cli.app, [*arguments, "--history-dir", str(tmp_path / "runs")])
+    return CliRunner().invoke(cli.app, [*arguments, "--history-dir", str(tmp_path / "runs")])
+
+
+def test_the_command_sends_from_the_workers_asked_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result = _command(monkeypatch, tmp_path)
     assert result.exit_code == 0, result.output
     assert "sending from 2 processes" in result.output
     store = open_load_store(tmp_path / "runs")

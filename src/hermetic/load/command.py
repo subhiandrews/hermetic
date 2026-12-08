@@ -351,11 +351,16 @@ async def run_load(
                     settings.limits,
                     settings.max_concurrency,
                     workers,
-                )
+                ),
+                settings.budget_s - (time.monotonic() - started),
             )
-            say(f"sending from {workers} processes")
             ticking = engine.MonotonicClock()  # the one every worker reads
-            fleet.go(ticking.now())
+            try:  # until `run_fleet`, which closes them, has them
+                say(f"sending from {workers} processes")
+                fleet.go(ticking.now())
+            except BaseException:
+                await fleet.close()
+                raise
             outcome = await engine.run_fleet(
                 planned,
                 fleet,

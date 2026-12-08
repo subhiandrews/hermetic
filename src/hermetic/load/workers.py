@@ -37,6 +37,7 @@ MAX_WORKERS = 32
 STARTUP_S = 5.0  # left in the budget for the workers to start
 READY_LIMIT_S = 60.0
 GRACE_S = 15.0  # how long past what it was asked to do a worker is waited for
+EXIT_S = 5.0  # how long a worker that has answered, or never will, has to end by itself
 POLL_S = 0.005
 
 
@@ -118,6 +119,7 @@ async def _serve(pipe: Connection, job: Job, transport: httpx.AsyncBaseTransport
         job.auth,
         max_concurrency=job.max_concurrency,
         transport=transport,
+        logins_beside=job.shares - 1,
     ) as sender:
         pipe.send(("ready", None))
         kind, origin = await _receive(pipe)
@@ -168,6 +170,10 @@ def work(pipe: Connection, job: Job, transport: httpx.AsyncBaseTransport | None 
 class Process(Protocol):
     def join(self, timeout: float | None = None) -> None: ...
 
+    def is_alive(self) -> bool: ...
+
+    def terminate(self) -> None: ...
+
 
 class Link(NamedTuple):
     pipe: Connection
@@ -194,13 +200,16 @@ class Workers:
         self._launch = launch
         self._links: list[Link] = []
 
-    async def open(self, jobs: Sequence[Job]) -> None:
-        """Start a worker for each job and wait until all can send; `WorkerError` if one cannot."""
+    async def open(self, jobs: Sequence[Job], limit_s: float = READY_LIMIT_S) -> None:
+        """Start a worker for each job and wait until all can send, `limit_s` for all of them
+        together; `WorkerError` if one cannot."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + min(limit_s, READY_LIMIT_S)
         try:
             for job in jobs:
                 self._links.append(self._launch(job))
             for link in self._links:
-                await self._expect(link, "ready", READY_LIMIT_S)
+                await self._expect(link, "ready", max(0.0, deadline - loop.time()))
         except BaseException:
             await self.close()
             raise
@@ -219,23 +228,29 @@ class Workers:
             await self._expect(link, "drain", max(0.0, left_s) + GRACE_S)
 
     async def close(self) -> list[Collected]:
-        """Stop the workers and take what they saw; one that has died gives nothing."""
+        """Stop the workers and take what they saw; one that has died gives nothing. They are
+        waited for together, and one that will not end is ended."""
         links, self._links = self._links, []
         for link in links:
             with contextlib.suppress(OSError):
                 link.pipe.send(("stop", None))
-        collected: list[Collected] = []
-        for link in links:
-            # A worker that never started closes the pipe without a word.
-            with contextlib.suppress(TimeoutError, EOFError, OSError):
-                async with asyncio.timeout(GRACE_S):
+        answers = await asyncio.gather(*(self._finish(link) for link in links))
+        return [answer for answer in answers if answer is not None]
+
+    async def _finish(self, link: Link) -> Collected | None:
+        collected: Collected | None = None
+        # A worker that never started closes the pipe without a word.
+        with contextlib.suppress(TimeoutError, EOFError, OSError):
+            async with asyncio.timeout(GRACE_S):
+                kind, value = await _receive(link.pipe)
+                while kind not in ("closed", "failed"):  # an answer that came too late
                     kind, value = await _receive(link.pipe)
-                    while kind not in ("closed", "failed"):  # an answer that came too late
-                        kind, value = await _receive(link.pipe)
-                if kind == "closed":
-                    collected.append(value)
-            link.pipe.close()
-            link.process.join(GRACE_S)
+            if kind == "closed":
+                collected = value
+        link.pipe.close()
+        await asyncio.to_thread(link.process.join, EXIT_S)  # not to hold up the others
+        if link.process.is_alive():
+            link.process.terminate()
         return collected
 
     def _tell(self, kind: str, value: object) -> None:
