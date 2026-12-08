@@ -33,7 +33,13 @@ from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest import ServiceModel
 from hermetic.load import detect, engine
-from hermetic.load.profile import Plan, least_step_budget, plan
+from hermetic.load.profile import (
+    GENERATOR_LIMIT,
+    RECOVERY,
+    Plan,
+    least_step_budget,
+    plan,
+)
 from hermetic.load.sender import PREFLIGHT_S, LeftOut, Sender
 from hermetic.net import LOOPBACK_NAMES
 from hermetic.redact import redact_url
@@ -216,6 +222,16 @@ def _notes(left_out: list[LeftOut], login_problem: str | None, loaded: int) -> l
     return notes
 
 
+def _behind_note(results: list[detect.StepResult]) -> str:
+    """What the rate the generator could not offer was, and what it did send."""
+    last = next(r for r in reversed(results) if r.verdict.limited and r.step.phase != RECOVERY)
+    return (
+        f"the load generator could not keep up at {last.step.rps:g} rps (it sent about "
+        f"{last.stats.sent / last.step.seconds:.0f} a second), so the run stopped climbing: the "
+        "service's limit is not known above that"
+    )
+
+
 def _exemplars(kept: list[engine.Kept], sender: Sender) -> list[LoadExemplar]:
     exemplars = []
     for item in kept:
@@ -295,6 +311,9 @@ async def run_load(
         login_problem = sender.login_problem
     series, series_omitted = outcome.recorder.buckets()
     found = detect.findings(outcome.results, lambda rps: repro_for(settings, rps))
+    notes = _notes(left_out, login_problem, len(loaded))
+    if outcome.stopped_because == GENERATOR_LIMIT:
+        notes.insert(0, _behind_note(outcome.results))
     return LoadRun(
         load_id=new_run_id(started_at),
         service=service,
@@ -321,7 +340,7 @@ async def run_load(
         series=series,
         findings=[_pointed(f, exemplars) for f in found[:MAX_FINDINGS]],
         exemplars=exemplars,
-        notes=_notes(left_out, login_problem, len(loaded)),
+        notes=notes,
         series_omitted=series_omitted,
         findings_omitted=max(0, len(found) - MAX_FINDINGS),
     )

@@ -30,6 +30,7 @@ class Verdict:
     broke: tuple[str, ...] = ()  # which of latency, errors and saturation
     evidence: tuple[str, ...] = ()
     outage: bool = False
+    limited: bool = False  # the generator could not offer the rate: no fault of the service
 
 
 @dataclass(frozen=True)
@@ -59,12 +60,21 @@ def judge(stats: StepStats, slo: LoadSLO) -> Verdict:
         classes = ", ".join(_classes(stats.errors))
         evidence.append(f"{stats.error_rate:.1%} errors, over {slo.error_rate:.1%} ({classes})")
     planned = stats.sent + stats.skipped
+    limited = False
     if planned and stats.skipped / planned > SKIPPED_LIMIT:
-        broke.append(SATURATION)
-        evidence.append(f"{stats.skipped} of {planned} requests due were not sent")
+        full = stats.skipped - stats.behind
+        if full / planned > SKIPPED_LIMIT and full >= stats.behind:
+            broke.append(SATURATION)
+            evidence.append(f"{full} of {planned} requests due were not sent: too many waiting")
+        else:
+            limited = True
+            evidence.append(
+                f"{stats.skipped} of {planned} requests due were not sent: "
+                "the load generator fell behind"
+            )
     gone = sum(stats.errors.get(name, 0) for name in _GONE)
     outage = stats.completed > 0 and gone == stats.completed
-    return Verdict(tuple(broke), tuple(evidence), outage)
+    return Verdict(tuple(broke), tuple(evidence), outage, limited)
 
 
 def _rate(rps: float) -> str:
@@ -146,7 +156,11 @@ def findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFinding]:
 def _breakpoint(
     result: StepResult, before: Sequence[StepResult], repro: Repro, confidence: str | None
 ) -> LoadFinding:
-    healthy = [r.step.rps for r in before if r.step.phase == RAMP and not r.verdict.broke]
+    healthy = [
+        r.step.rps
+        for r in before
+        if r.step.phase == RAMP and not r.verdict.broke and not r.verdict.limited
+    ]
     last = f"healthy at {_rate(max(healthy))}" if healthy else "no healthy level seen"
     # Latency usually moves before errors do, so a step that broke both is called by latency.
     return LoadFinding(

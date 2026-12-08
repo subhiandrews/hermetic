@@ -45,6 +45,7 @@ class StepStats:
     p50_ms: float | None
     p95_ms: float | None
     p99_ms: float | None
+    behind: int = 0  # of `skipped`: the generator's doing, not the service's
 
     @property
     def error_rate(self) -> float:
@@ -55,6 +56,7 @@ class StepStats:
 class _Tally:
     sent: int = 0
     skipped: int = 0
+    behind: int = 0
     completed: int = 0
     in_flight: int = 0
     target_rps: float = 0
@@ -86,10 +88,12 @@ class Recorder:
         self._step(step).sent += 1
         return self._tokens
 
-    def skipped(self, step: int, at: float, *, target_rps: float) -> None:
-        """Note a request that was due and not sent."""
+    def skipped(self, step: int, at: float, *, target_rps: float, behind: bool = False) -> None:
+        """Note a request that was due and not sent; `behind` when the generator was the cause."""
         self._second(at).target_rps = target_rps
-        self._step(step).skipped += 1
+        tally = self._step(step)
+        tally.skipped += 1
+        tally.behind += behind
 
     def done(self, token: int, at: float, error: str | None = None) -> None:
         step, sent_at = self._waiting.pop(token)
@@ -113,6 +117,7 @@ class Recorder:
         return StepStats(
             sent=tally.sent,
             skipped=tally.skipped,
+            behind=tally.behind,
             completed=tally.completed + len(ages),
             errors=errors,
             p50_ms=percentile(latencies, 0.50),

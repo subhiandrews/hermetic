@@ -72,11 +72,12 @@ def _invoke(
     *options: str,
     handler: Callable[[httpx.Request], httpx.Response] = _healthy,
     spec: dict[str, Any] = SPEC,
+    clock: FakeClock | None = None,
 ) -> Result:
     monkeypatch.setattr(
         command,
         "load",
-        partial(command.load, clock=FakeClock(), transport=httpx.MockTransport(handler)),
+        partial(command.load, clock=clock or FakeClock(), transport=httpx.MockTransport(handler)),
     )
     arguments = [
         "load",
@@ -342,6 +343,28 @@ def test_the_exit_code_follows_what_was_found_first(
     arguments = ["load", "--spec", str(_spec(tmp_path)), "--target", "http://localhost"]
     result = runner.invoke(cli.app, [*arguments, "--history-dir", str(tmp_path / "runs")])
     assert result.exit_code == code, result.output
+
+
+class _SlowClock(FakeClock):
+    """Every sleep runs far over, as for a generator that cannot keep up."""
+
+    async def sleep(self, seconds: float) -> None:
+        await super().sleep(seconds + 5)
+
+
+def test_a_generator_that_cannot_keep_up_is_not_a_finding_and_exits_2(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result = _invoke(
+        monkeypatch, tmp_path, "--report", "stdout", "--report", "markdown", clock=_SlowClock()
+    )
+    assert result.exit_code == 2, result.output
+    saved = _saved(tmp_path)
+    assert saved.stopped_because == "generator_limit" and saved.findings == []
+    assert saved.notes[0].startswith("the load generator could not keep up at 5 rps")
+    assert "no limit was broken at the rates that were reached" in result.output
+    (written,) = (tmp_path / "reports").glob("*.md")
+    assert "No limit was broken at the rates that were reached." in written.read_text()
 
 
 def test_many_operations_left_out_and_a_failed_login_are_noted() -> None:
