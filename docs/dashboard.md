@@ -127,6 +127,7 @@ Set these in `docker/.env` (or the environment).
 | `HERMETIC_DB_PASSWORD` | none, required | The database password. Letters and digits only |
 | `HERMETIC_API_TOKEN` | none | The legacy shared token that lets `hermetic run --history-dir <url>` record runs; 32 or more characters. Deprecated once the dashboard has accounts: use personal API tokens, and turn this off (see "Turning off the shared token"). On the CLI side the same variable holds the personal token |
 | `HERMETIC_KEEP_BODIES` | `failures` | Which request and response bodies and log lines the server stores of what is sent to it: `failures` (of what failed), `all` or `none`. They can hold personal data. Runs already stored are not rewritten |
+| `HERMETIC_RECORD_RETENTION_DAYS` | `90` | Days run and load records are kept, counted from when each run began; `0` keeps them for ever. Older ones are removed at startup and then daily. See "Keeping personal data safe" |
 | `HERMETIC_BIND` | `127.0.0.1` | The address the page is published on |
 | `HERMETIC_PORT` | `8080` | The port it is published on |
 
@@ -174,6 +175,17 @@ An Admin or the Owner (a Viewer or Developer sees nothing) can read what happene
 - `GET /api/audit/export?format=csv` (or `format=json`) downloads everything that matches the same filters. The export is itself written to the trail. In the CSV a cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with a single quote, so a name someone chose cannot run as a spreadsheet formula. A browser request that says it comes from another site (`Sec-Fetch-Site: cross-site` or `same-site`) is refused with 403, so a link on another page cannot start an export; opening the URL yourself, the dashboard's own link and scripts that send no such header are served.
 
 No one can edit or delete an event. Events older than `HERMETIC_AUDIT_RETENTION_DAYS` (default 400) are removed by a job that runs at startup and then daily. An event holds the person's id, the request's source IP and small details; an invitation's event holds the email it went to. The IP and the email are personal data kept for that long, and removing a person does not remove their past events. What is kept, and why, is in [architecture.md](architecture.md) under Accounts.
+
+## Keeping personal data safe
+
+A run record can hold personal data a tested service returned: in the bodies and log lines of failures, and also in URLs, headers and failure messages. Hermetic masks credentials, not personal data, and does not encrypt what it stores. What protects it is how much is kept, for how long, and where.
+
+- **Test with made-up data.** It is the only choice that keeps personal data out altogether.
+- **Keep less.** `HERMETIC_KEEP_BODIES=none` stores no body or log line.
+- **Keep it for less long.** `HERMETIC_RECORD_RETENTION_DAYS` (90 by default). Removed runs cannot be brought back, and a backup still holds them until it expires too. `hermetic db import` of old runs brings in records the next pass removes.
+- **Encrypt the disk** the database is on, or use a managed database with encryption at rest, and **encrypt backups**: `pg_dump` output is plain text.
+- **Serve over TLS.** Put a TLS proxy in front of any dashboard another machine reaches; the compose file publishes on loopback only.
+- **A history kept as files** (`.hermetic/runs`) is readable by whoever can read the directory: restrict its permissions, and do not commit it. `hermetic serve` over a directory removes nothing unless a retention is set.
 
 ## Use your own PostgreSQL
 

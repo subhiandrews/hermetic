@@ -14,6 +14,7 @@ import contextlib
 import heapq
 import json
 import threading
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
@@ -21,7 +22,7 @@ from pydantic import TypeAdapter, ValidationError
 from hermetic.contract.load import LoadRun, LoadSummary, summarize_load
 from hermetic.history.file_store import INDEX_NAME, write_atomic
 from hermetic.history.load_store import LoadNotFoundError, LoadStoreError
-from hermetic.history.store import is_valid_run_id
+from hermetic.history.store import is_valid_run_id, older_than
 from hermetic.service import is_valid_service
 
 LOADS_DIR = "loads"
@@ -80,6 +81,22 @@ class FileLoadStore:
             if is_valid_service(name):
                 found.extend(self._index(name))
         return heapq.nlargest(limit, found, key=lambda s: (s.started_at, s.load_id))
+
+    def purge_before(self, cutoff: datetime) -> int:
+        removed = 0
+        for name in self._service_names():
+            old = [s for s in self._index(name) if older_than(s.started_at, cutoff)]
+            for summary in old:
+                try:
+                    (self._root / name / LOADS_DIR / f"{summary.load_id}.json").unlink(
+                        missing_ok=True
+                    )
+                except OSError as exc:
+                    raise LoadStoreError(f"cannot remove old load runs: {exc}") from exc
+            if old:
+                self._index(name)  # drops the entries whose files are gone
+            removed += len(old)
+        return removed
 
     def _index(self, service: str) -> Summaries:
         """The service's summaries, reconciled with its run files: an entry whose file is gone

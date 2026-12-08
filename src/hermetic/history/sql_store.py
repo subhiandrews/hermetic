@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any, cast
 
 from pydantic import ValidationError
@@ -51,12 +52,14 @@ from hermetic.history.store import (
     RunNotFoundError,
     RunStoreError,
     is_valid_run_id,
+    older_than,
 )
 from hermetic.service import is_valid_service
 
 Summaries = list[RunSummary]  # aliases: `list` is shadowed by the method inside the class
 Services = list[ServiceSummary]
 
+PURGE_BATCH = 500  # runs removed in one transaction
 HINT = "is the database initialised? run `hermetic db upgrade`"
 _RUN_COLUMNS = (
     "schema_version",
@@ -478,6 +481,19 @@ class SqlRunStore:
         with _database("list runs"), Session(self._engine) as session:
             return [_summary(row) for row in session.execute(query)]
 
+    def purge_before(self, cutoff: datetime) -> int:
+        with _database("remove old runs"), Session(self._engine) as session:
+            rows = session.execute(select(RunRow.id, RunRow.started_at)).all()
+        old = [pk for pk, started_at in rows if older_than(started_at, cutoff)]
+        for start in range(0, len(old), PURGE_BATCH):  # a transaction each, so none is long
+            batch = old[start : start + PURGE_BATCH]
+            with _database("remove old runs"), Session(self._engine) as session, session.begin():
+                results = select(TestResultRow.id).where(TestResultRow.run_pk.in_(batch))
+                session.execute(delete(PayloadRow).where(PayloadRow.result_id.in_(results)))
+                session.execute(delete(TestResultRow).where(TestResultRow.run_pk.in_(batch)))
+                session.execute(delete(RunRow).where(RunRow.id.in_(batch)))
+        return len(old)
+
     def services(self) -> Services:
         counts = (
             select(ServiceRow.id, ServiceRow.name, func.count(RunRow.id))
@@ -494,6 +510,8 @@ class SqlRunStore:
                         _summaries().where(RunRow.service_id == service_id).limit(RECENT_RUNS)
                     )
                 ]
+                if not recent:  # removed since they were counted
+                    continue
                 found.append(
                     ServiceSummary(service=name, runs=runs, latest=recent[0], recent=recent)
                 )

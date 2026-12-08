@@ -52,7 +52,7 @@ from hermetic.history import (
 )
 from hermetic.history.accounts import AccountError
 from hermetic.history.load_store import LoadStore
-from hermetic.history.store import AttributingRunStore, Attribution
+from hermetic.history.store import AttributingRunStore, Attribution, PurgingStore
 from hermetic.keep import DEFAULT_KEEP, KeepBodies, trim_run
 from hermetic.net import LOOPBACK_NAMES
 from hermetic.web.auth.audit_routes import add_audit_routes
@@ -66,7 +66,7 @@ from hermetic.web.auth.token_routes import add_token_routes
 from hermetic.web.body import read_limited
 from hermetic.web.errors import ErrorCode, Refusal, error_body, error_code
 from hermetic.web.masking import Unmaskable, mask_record
-from hermetic.web.retention import run_retention
+from hermetic.web.retention import Purged, run_record_retention, run_retention
 
 LOOPBACK_HOSTS = tuple(f"[{n}]" if ":" in n else n for n in LOOPBACK_NAMES)  # as in a Host header
 WILDCARD = "*"
@@ -305,6 +305,7 @@ def create_app(
     accounts: Accounts | None = None,
     loads: LoadStore | None = None,
     keep: KeepBodies = DEFAULT_KEEP,
+    record_retention_days: int | None = None,
 ) -> FastAPI:
     """The app over `store`. `allowed_hosts` are the host names it answers to; "*" allows any.
 
@@ -317,6 +318,9 @@ def create_app(
     those routes do not exist.
 
     `keep` is which bodies and log lines are stored of what is sent in, whatever the sender kept.
+
+    With `record_retention_days`, run and load records older than that are removed at startup and
+    then daily; None keeps them for ever.
     """
     if accounts is not None:
         if not hasattr(store, "save_attributed"):
@@ -329,14 +333,27 @@ def create_app(
     if "" in allowed:  # it would also match a request that sends no Host header
         raise ValueError("an allowed host cannot be empty")
 
+    save_lock = threading.Lock()  # a file store writes a file: two saves at once must not race
+    purged: list[Purged] = []
+    if record_retention_days is not None:
+        histories: list[tuple[str, object, threading.Lock | None]] = [("run", store, save_lock)]
+        if loads is not None:
+            histories.append(("load run", loads, None))  # it locks for itself
+        for name, history, lock in histories:
+            if not hasattr(history, "purge_before"):
+                raise ValueError(f"the {name} history cannot remove old records")
+            purged.append(Purged(name, cast(PurgingStore, history), lock))
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        # With accounts the server holds an audit trail: the retention job runs with it.
-        job = asyncio.create_task(run_retention(accounts)) if accounts is not None else None
+        # With accounts the server holds an audit trail: its retention job runs with it.
+        jobs = [asyncio.create_task(run_retention(accounts))] if accounts is not None else []
+        if record_retention_days is not None:
+            jobs.append(asyncio.create_task(run_record_retention(purged, record_retention_days)))
         try:
             yield
         finally:
-            if job is not None:
+            for job in jobs:
                 job.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await job
@@ -426,8 +443,6 @@ def create_app(
         return JSONResponse(
             error_body("the run history could not be read", ErrorCode.error), status_code=500
         )
-
-    save_lock = threading.Lock()
 
     def save_run(record: RunRecord) -> None:
         # A file store reads its index, then writes it: two saves at once would drop an entry.
