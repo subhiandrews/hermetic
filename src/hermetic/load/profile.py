@@ -50,6 +50,7 @@ def plan(
     step_seconds: float,
     budget_s: float,
     hold_seconds: float = 0,
+    stall_s: float = 0,
 ) -> Plan:
     """The plan, or `ValueError` when it cannot be run inside `budget_s`. A confirmation and the
     recovery are set aside first, so a long climb cannot starve them."""
@@ -61,6 +62,11 @@ def plan(
     if step_seconds < 1:
         raise ValueError("a step must last at least a second")
     recovery_s = min(DEFAULT_RECOVERY_S, budget_s * RECOVERY_SHARE)
+    # A request counts as hung once it has waited `stall_s`: a shorter level would never see one.
+    if min(step_seconds, hold_seconds or step_seconds) <= stall_s:
+        raise ValueError(f"a level must last longer than {stall_s:g}s, the wait for an answer")
+    if recovery_s / 2 <= stall_s:
+        raise ValueError("the budget is too short for the recovery to see requests that hang")
     recovery = Step(RECOVERY, start_rps, recovery_s)
     if start_rps * recovery_s < 2:  # its second half, which is judged, must send something
         raise ValueError("the start rate is too low for the recovery to send anything to judge")
@@ -71,7 +77,9 @@ def plan(
         if count < wanted:
             raise ValueError("the budget is too short for its steps, a confirmation and a recovery")
         rise = (max_rps - start_rps) / (count - 1) if count > 1 else 0.0
-        levels = tuple(Step(RAMP, start_rps + rise * n, step_seconds) for n in range(count))
+        levels = tuple(
+            Step(RAMP, round(start_rps + rise * n, 2), step_seconds) for n in range(count)
+        )
     elif shape == "step":
         hold = hold_seconds or step_seconds
         if step_seconds + hold > climb_s:
@@ -80,6 +88,13 @@ def plan(
     else:
         raise ValueError(f"unknown profile shape: {shape!r}")
     return Plan(levels, step_seconds, recovery)
+
+
+def least_step_budget(step_seconds: float) -> float:
+    """The smallest budget a `step` profile with no hold fits, the waits for hung requests
+    aside."""
+    climb_s = 3 * step_seconds + SLACK_S  # two levels and a confirmation
+    return min(climb_s / (1 - RECOVERY_SHARE), climb_s + DEFAULT_RECOVERY_S)
 
 
 class Controller:

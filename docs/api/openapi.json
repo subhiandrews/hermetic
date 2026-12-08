@@ -1618,6 +1618,15 @@
             "title": "Log Excerpts",
             "type": "array"
           },
+          "notes": {
+            "items": {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Notes",
+            "type": "array"
+          },
           "parent_run_id": {
             "anyOf": [
               {

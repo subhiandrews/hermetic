@@ -22,7 +22,7 @@ _CLASSES_SHOWN = 5  # in one line of evidence, which the record bounds
 LATENCY, ERRORS, SATURATION = "latency", "errors", "saturation"
 _KINDS = {LATENCY: "latency_knee", ERRORS: "error_spike", SATURATION: "saturation"}
 
-Repro = Callable[[float], str | None]  # the command that runs only the level of that rate
+Repro = Callable[[float], str | None]  # the command from the start to that rate
 
 
 @dataclass(frozen=True)

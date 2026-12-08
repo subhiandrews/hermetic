@@ -71,6 +71,11 @@ class Outcome:
     elapsed_s: float = 0
 
 
+def stall_after(slo: LoadSLO) -> float:
+    """How long a request may wait before it counts as hung."""
+    return slo.p99_ms / 1000 if slo.p99_ms else STALL_S
+
+
 class _Run:
     def __init__(
         self,
@@ -85,7 +90,7 @@ class _Run:
         self._max_concurrency = max_concurrency
         self._clock = clock
         self._on_step = on_step
-        self._stall_s = slo.p99_ms / 1000 if slo.p99_ms else STALL_S
+        self._stall_s = stall_after(slo)
         self._waiting: set[asyncio.Task[None]] = set()
         self._failures: dict[str, Kept] = {}  # the first of each error class
         self._slowest: tuple[float, Kept] | None = None

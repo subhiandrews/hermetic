@@ -416,6 +416,40 @@ def test_an_operation_not_checked_in_time_is_left_out() -> None:
     assert loaded == ["/pets", "/pets"]
 
 
+def test_a_slow_first_operation_does_not_use_up_the_others_time() -> None:
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pets":
+            await asyncio.Event().wait()
+        return httpx.Response(200)
+
+    left_out, loaded = _preflight(answer, limit_s=0.05)
+    assert left_out == [LeftOut("GET /pets", "not checked in time")]
+    assert loaded == ["/owners", "/owners"]
+
+
+def test_no_cookie_is_sent_back_and_a_large_concurrency_has_several_pools() -> None:
+    seen: list[str | None] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("cookie"))
+        return httpx.Response(200, headers={"set-cookie": "sid=abc123456"})
+
+    async def main() -> list[int]:
+        async with Sender(
+            [_operation()],
+            "http://localhost",
+            _auth(),
+            max_concurrency=120,
+            transport=httpx.MockTransport(answer),
+        ) as sender:
+            await sender()
+            await asyncio.gather(sender(), sender())
+            return [len(sender._clients), *sender._busy]
+
+    assert asyncio.run(main()) == [3, 0, 0, 0]
+    assert seen == [None, None, None]
+
+
 def test_nothing_that_answers_means_nothing_to_load() -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
@@ -426,21 +460,28 @@ def test_nothing_that_answers_means_nothing_to_load() -> None:
 
 def test_a_hung_login_does_not_hold_up_the_end_of_the_run() -> None:
     release = threading.Event()
+    hanging = threading.Event()
 
     class Hung(_Login):
         def ensure(self) -> None:
             self.calls += 1
             if self.calls > 1:
+                hanging.set()
                 release.wait(10)
 
+    login = Hung()
+
     async def main() -> None:
-        async with _with_login(Hung()) as sender:
+        async with _with_login(login) as sender:
             sender._login_checked = float("-inf")
             await sender()
+            while not hanging.is_set():
+                await asyncio.sleep(0.01)
 
     started = time.monotonic()
     asyncio.run(main())  # closes the loop and its executor
     assert time.monotonic() - started < 5
+    assert login.calls == 2
     release.set()
 
 
@@ -468,7 +509,7 @@ def test_only_the_target_is_called_and_there_must_be_something_to_send() -> None
     async def main() -> None:
         async with Sender([_operation()], "http://localhost", _auth(), max_concurrency=1) as sender:
             with pytest.raises(httpx.UnsupportedProtocol):
-                await sender._client.get("http://elsewhere.invalid/")
+                await sender._clients[0].get("http://elsewhere.invalid/")
 
     asyncio.run(main())
     with pytest.raises(ValueError):

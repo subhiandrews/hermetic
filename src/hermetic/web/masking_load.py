@@ -78,6 +78,15 @@ _PLACEHOLDER = re.compile(r"\$\{?\w+\}?")
 _COMMANDS = frozenset({"command", "repro"})  # shell command lines: their option values are learned
 
 
+_VAR = r"[A-Z_][A-Z0-9_]*"
+# The `--auth` values of `hermetic` itself: they name environment variables, or a login file.
+_HEADER_NAME = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}"  # as `--auth header:` takes it
+_HERMETIC_AUTH = re.compile(
+    rf"bearer={_VAR}|(?:basic|oauth2-password|oauth2-client)={_VAR}:{_VAR}(?:@[\w.-]+)?"
+    rf"|header:{_HEADER_NAME}={_VAR}|query:[\w.~-]{{1,100}}={_VAR}|login=[\w./-]+"
+)
+
+
 def _shell_line(text: str) -> bool:
     try:
         shlex.split(text)
@@ -117,7 +126,10 @@ def _option_secrets(line: str) -> list[str]:
     Of `user:password` the password is a credential by itself too. This is best-effort: free-form
     command lines cannot be read completely, so producers write secrets as variables."""
     found: list[str] = []
-    for name, value in _assignments(shlex.split(line)):
+    words = shlex.split(line)
+    if words[:1] == ["hermetic"]:  # its `--auth` takes variable names, which a repro needs
+        words = ["$NAMED" if _HERMETIC_AUTH.fullmatch(w) else w for w in words]
+    for name, value in _assignments(words):
         if not _names_credential(name) or _PLACEHOLDER.fullmatch(value) or "://" in value:
             continue
         for part in (value, value.partition(":")[2]):

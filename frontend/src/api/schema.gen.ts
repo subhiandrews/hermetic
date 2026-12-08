@@ -1543,6 +1543,8 @@ export interface components {
             load_id: string;
             /** Log Excerpts */
             log_excerpts?: components["schemas"]["LogExcerpt"][];
+            /** Notes */
+            notes?: string[];
             /** Parent Run Id */
             parent_run_id?: string | null;
             /**

@@ -18,7 +18,7 @@ from hermetic.contract.service import SERVICE_PATTERN
 # `kind` is a plain string, not a Literal, so a new kind is an additive change that an older reader
 # still parses. Known kinds: stress, soak, concurrency, recovery.
 # `stopped_because` is a plain string too. Known values: completed (the profile ran to its end),
-# budget (the time box ran out), breakpoint_found (a level broke the SLO),
+# budget (the time box ran out), breakpoint_found (a break was confirmed, or a second level broke),
 # drift_confirmed (a soak saw a conclusive slope), outage (the service stopped answering),
 # interrupted (the user stopped it).
 
@@ -121,7 +121,8 @@ class LoadFinding(_Frozen):
     probable_causes: list[Title] = Field(
         default_factory=list, max_length=MAX_ITEMS
     )  # ideas, not conclusions
-    # The command that runs only the failing step: a shell line, as `LoadProfile.command`.
+    # The command that goes from the starting rate to the failing one: a shell line, as
+    # `LoadProfile.command`.
     repro: Text | None = None
     exemplar: int | None = None  # index into `LoadRun.exemplars`, when one shows it
     confidence: Title | None = None  # how sure it is, when it is not confirmed
@@ -171,6 +172,9 @@ class LoadRun(_Frozen):
     findings: list[LoadFinding] = Field(default_factory=list, max_length=MAX_FINDINGS)
     exemplars: list[LoadExemplar] = Field(default_factory=list, max_length=MAX_EXEMPLARS)
     log_excerpts: list[LogExcerpt] = Field(default_factory=list, max_length=MAX_LOG_EXCERPTS)
+    # What a reader should know before trusting the figures: operations not loaded, a token that
+    # could not be replaced.
+    notes: list[Text] = Field(default_factory=list, max_length=MAX_ITEMS)
     # How much of each capped list was left out, so a reader knows the record is cut.
     series_omitted: int = 0
     samples_omitted: int = 0

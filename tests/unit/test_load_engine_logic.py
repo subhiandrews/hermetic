@@ -55,6 +55,9 @@ def test_a_step_profile_jumps_and_holds() -> None:
         ("ramp", {"budget_s": 20, "max_rps": 10}),
         ("step", {"budget_s": 40}),
         ("spiral", {}),
+        ("ramp", {"stall_s": 20}),  # a level no longer than the wait for an answer
+        ("step", {"stall_s": 5, "hold_seconds": 4}),
+        ("ramp", {"stall_s": 16}),  # a recovery whose judged half is no longer than it
         ("ramp", {"start_rps": 0.05, "budget_s": 100}),  # a recovery that sends nothing
         ("step", {"hold_seconds": -5}),
         ("ramp", {"max_rps": float("inf")}),

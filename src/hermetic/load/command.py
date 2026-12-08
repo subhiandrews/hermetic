@@ -1,0 +1,338 @@
+"""What `hermetic load` does once its options are read: check the operations, run the plan and
+write down what happened as a `LoadRun`."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import re
+import shlex
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from urllib.parse import urlsplit
+
+import httpx
+
+from hermetic import __version__
+from hermetic.contract.load import (
+    MAX_FINDINGS,
+    MAX_ITEMS,
+    MAX_SERIES,
+    MAX_TEXT,
+    MAX_TITLE,
+    LoadExemplar,
+    LoadFinding,
+    LoadProfile,
+    LoadRun,
+    LoadSLO,
+)
+from hermetic.execute import ExecuteError
+from hermetic.execute.auth import Auth
+from hermetic.execute.canary import CanaryOperation, safe_reads
+from hermetic.ingest import ServiceModel
+from hermetic.load import detect, engine
+from hermetic.load.profile import Plan, least_step_budget, plan
+from hermetic.load.sender import PREFLIGHT_S, LeftOut, Sender
+from hermetic.net import LOOPBACK_NAMES
+from hermetic.redact import redact_url
+from hermetic.report.curl import build_curl
+from hermetic.runner import new_run_id
+
+KIND = "stress"
+MAX_BUDGET_S = float(MAX_SERIES)  # the record holds a bucket a second
+MAX_RPS = 5000.0
+MAX_CONCURRENCY = 1000
+PREFLIGHT_SHARE = 0.1  # of the budget, at most, for checking the operations first
+_NOTED = 20  # operations left out that are named one by one
+
+_DURATION = re.compile(r"(\d+(?:\.\d+)?)(s|m|h)?")
+_SECONDS = {"s": 1, "m": 60, "h": 3600}
+_SLO_PART = re.compile(r"(p99)=(\d+(?:\.\d+)?)(?:ms)?|(errors)=(\d+(?:\.\d+)?)%")
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The options of one load run, as the command line gives them."""
+
+    spec: str
+    target: str  # resolved: with the base path of the spec's servers
+    shape: str = "ramp"
+    start_rps: float = 5
+    max_rps: float = 50
+    step_seconds: float = 20
+    hold_seconds: float = 0
+    budget_s: float = 300
+    max_concurrency: int = 50
+    slo: str = "p99=1000ms,errors=1%"
+    auth: tuple[str, ...] = ()
+    no_auth: bool = False
+    scopes: tuple[str, ...] = ()
+    token_origin: str | None = None
+    allow_remote: str | None = None
+    service: str | None = None
+    limits: LoadSLO = field(default_factory=LoadSLO)  # `slo`, read
+
+
+def parse_duration(text: str) -> float:
+    """`90`, `90s`, `5m` or `1h` as seconds, no longer than the longest run."""
+    found = _DURATION.fullmatch(text.strip())
+    if found is None:
+        raise ValueError("--budget is a time such as 90s, 5m or 1h")
+    seconds = float(found[1]) * _SECONDS[found[2] or "s"]
+    if not 0 < seconds <= MAX_BUDGET_S:
+        raise ValueError(f"--budget must be more than 0 and at most {MAX_BUDGET_S:.0f} seconds")
+    return seconds
+
+
+def parse_slo(text: str) -> LoadSLO:
+    """`p99=500ms,errors=1%`, either part alone being enough."""
+    values: dict[str, float] = {}
+    for part in text.split(","):
+        found = _SLO_PART.fullmatch(part.strip())
+        if found is None:
+            raise ValueError("--slo is written as p99=500ms,errors=1% (one part is enough)")
+        if found[1]:
+            values["p99_ms"] = float(found[2])
+        else:
+            values["error_rate"] = float(found[4]) / 100
+    if values.get("p99_ms") == 0 or values.get("error_rate", 0) >= 1:
+        raise ValueError("--slo needs a latency above 0 and an error share below 100%")
+    return LoadSLO(**values)
+
+
+def check_ceilings(max_rps: float, max_concurrency: int) -> None:
+    if max_rps > MAX_RPS:
+        raise ValueError(f"--max-rps is at most {MAX_RPS:.0f}")
+    if not 1 <= max_concurrency <= MAX_CONCURRENCY:
+        raise ValueError(f"--max-concurrency is between 1 and {MAX_CONCURRENCY}")
+
+
+def check_remote(target: str, allowed: str | None) -> None:
+    """Load goes to this machine, unless the run names the other host it means to load."""
+    host = (urlsplit(target).hostname or "").lower()
+    if host in LOOPBACK_NAMES or (allowed or "").lower().strip("[]") == host:
+        return
+    raise ExecuteError(
+        f"the target is on {host}, not this machine. Load testing can take a service down: to "
+        f"load it anyway, and only if you may, pass --allow-remote-load {host}"
+    )
+
+
+def make_plan(settings: Settings) -> Plan:
+    """The plan inside what the budget leaves once the operations are checked."""
+    return plan(
+        settings.shape,
+        start_rps=settings.start_rps,
+        max_rps=settings.max_rps,
+        step_seconds=settings.step_seconds,
+        hold_seconds=settings.hold_seconds,
+        budget_s=settings.budget_s - _preflight_s(settings.budget_s),
+        stall_s=engine.stall_after(settings.limits),
+    )
+
+
+def _preflight_s(budget_s: float) -> float:
+    return min(PREFLIGHT_S, budget_s * PREFLIGHT_SHARE)
+
+
+def command_line(settings: Settings) -> str:
+    """The command that runs this again. Credentials are the variable names `--auth` takes."""
+    words = ["hermetic", "load", "--spec", settings.spec, "--target", redact_url(settings.target)]
+    if settings.service:
+        words += ["--service", settings.service]
+    words += ["--profile", settings.shape]
+    words += ["--start-rps", f"{settings.start_rps:g}", "--max-rps", f"{settings.max_rps:g}"]
+    words += ["--step-seconds", f"{settings.step_seconds:g}"]
+    if settings.hold_seconds:
+        words += ["--hold-seconds", f"{settings.hold_seconds:g}"]
+    words += ["--budget", f"{settings.budget_s:g}s", "--slo", settings.slo]
+    words += ["--max-concurrency", str(settings.max_concurrency)]
+    for value in settings.auth:
+        words += ["--auth", value]
+    for scope in settings.scopes:
+        words += ["--scope", scope]
+    if settings.token_origin:
+        words += ["--token-origin", settings.token_origin]
+    if settings.allow_remote:
+        words += ["--allow-remote-load", settings.allow_remote]
+    if settings.no_auth:  # last: a reader that takes the next word as its value finds none
+        words.append("--no-auth")
+    return shlex.join(words)
+
+
+def _bounded(line: str) -> str | None:
+    """A command line the record can hold, or none: a cut one would not run, nor mask."""
+    return line if len(line) <= MAX_TEXT else None
+
+
+def repro_for(settings: Settings, rps: float) -> str | None:
+    """The command that goes from the starting rate straight to `rps` and back: a step profile,
+    with the budget raised when its three levels need more. None when that cannot be run."""
+    climb = least_step_budget(settings.step_seconds)
+    needed = min(climb / (1 - PREFLIGHT_SHARE), climb + PREFLIGHT_S)  # `_preflight_s`, undone
+    again = replace(
+        settings,
+        shape="step",
+        max_rps=rps,
+        hold_seconds=0,
+        budget_s=max(settings.budget_s, float(math.floor(needed) + 1)),
+    )
+    if again.budget_s > MAX_BUDGET_S:
+        return None
+    return _bounded(command_line(again))
+
+
+def step_line(result: detect.StepResult) -> str:
+    """One line of progress."""
+    stats = result.stats
+    p99 = "-" if stats.p99_ms is None else f"{stats.p99_ms:.0f} ms"
+    verdict = "; ".join(result.verdict.evidence) or "within limits"
+    return (
+        f"{result.step.phase:<8} {result.step.rps:g} rps: {stats.sent} sent, p99 {p99}, "
+        f"{stats.error_rate:.1%} errors: {verdict}"
+    )
+
+
+def _operation_name(operation: CanaryOperation) -> str:
+    return f"{operation.method} {operation.template}"[:MAX_TITLE]
+
+
+def _notes(left_out: list[LeftOut], login_problem: str | None) -> list[str]:
+    notes = [f"not loaded: {o.operation} ({o.why})"[:MAX_TEXT] for o in left_out[:_NOTED]]
+    if len(left_out) > _NOTED:
+        notes.append(f"not loaded: {len(left_out) - _NOTED} more operations")
+    if login_problem:
+        notes.append(
+            f"the token could not be replaced, so later failures may be its: {login_problem}"[
+                :MAX_TEXT
+            ]
+        )
+    return notes
+
+
+def _exemplars(kept: list[engine.Kept], sender: Sender) -> list[LoadExemplar]:
+    exemplars = []
+    for item in kept:
+        exchange = sender.remask(item.reply.exchange())
+        curl = build_curl(exchange)
+        exemplars.append(
+            LoadExemplar(
+                reason=item.reason,
+                exchange=exchange,
+                trace_id=item.reply.trace_id,
+                curl=curl if len(curl) <= MAX_TEXT else None,
+                at_second=item.at_second,
+            )
+        )
+    return exemplars
+
+
+def _pointed(finding: LoadFinding, exemplars: list[LoadExemplar]) -> LoadFinding:
+    """The finding with the first failed request kept from where it began, if there is one."""
+    for index, exemplar in enumerate(exemplars):
+        seen, began = exemplar.at_second, finding.at_second
+        failed = exemplar.reason.startswith("first ")
+        if failed and seen is not None and began is not None and seen >= began:
+            return finding.model_copy(update={"exemplar": index})
+    return finding
+
+
+async def run_load(
+    settings: Settings,
+    model: ServiceModel,
+    service: str,
+    credentials: Auth | None,
+    say: Callable[[str], None],
+    *,
+    clock: engine.Clock | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> LoadRun:
+    """Load the target and return the record. `ValueError` when there is nothing to load, and
+    `AuthError` when the login fails."""
+    operations = safe_reads(model, has_credential=credentials is not None)
+    if not operations:
+        raise ValueError(
+            "the spec has no operation that is safe to load: a GET whose parameters it gives "
+            "values for"
+        )
+    planned = make_plan(settings)
+    if len(redact_url(settings.target)) > MAX_TEXT:  # found out before the load, not after
+        raise ValueError(f"--target is longer than the {MAX_TEXT} characters a record holds")
+    auth = credentials or Auth({}, {}, frozenset(), ())
+    started_at = datetime.now(UTC)
+    started = time.monotonic()
+    async with Sender(
+        operations,
+        settings.target,
+        auth,
+        max_concurrency=settings.max_concurrency,
+        transport=transport,
+    ) as sender:
+        left_out = await sender.preflight(_preflight_s(settings.budget_s))
+        for item in left_out:
+            say(f"not loaded: {item.operation} ({item.why})")
+        loaded = [_operation_name(o) for o in sender.operations]
+        say(
+            f"loading {len(loaded)} operation(s), up to {planned.longest_s:.0f}s "
+            "(Ctrl-C stops and keeps the results)"
+        )
+        outcome = await engine.run(
+            planned,
+            sender,
+            slo=settings.limits,
+            max_concurrency=settings.max_concurrency,
+            budget_s=settings.budget_s - (time.monotonic() - started),
+            clock=clock,
+            on_step=lambda result: say(step_line(result)),
+        )
+        exemplars = _exemplars(outcome.kept, sender)
+        login_problem = sender.login_problem
+    series, series_omitted = outcome.recorder.buckets()
+    found = detect.findings(outcome.results, lambda rps: repro_for(settings, rps))
+    return LoadRun(
+        load_id=new_run_id(started_at),
+        service=service,
+        kind=KIND,
+        target=redact_url(settings.target),
+        started_at=started_at.isoformat(),
+        finished_at=datetime.now(UTC).isoformat(),
+        tool_version=__version__,
+        budget_s=settings.budget_s,
+        elapsed_s=time.monotonic() - started if clock is None else outcome.elapsed_s,
+        partial=outcome.partial,
+        stopped_because=outcome.stopped_because,
+        profile=LoadProfile(
+            shape=settings.shape,
+            start_rps=settings.start_rps,
+            max_rps=settings.max_rps,
+            step_seconds=settings.step_seconds,
+            hold_seconds=settings.hold_seconds,
+            max_concurrency=settings.max_concurrency,
+            slo=settings.limits,
+            operations=loaded[:MAX_ITEMS],
+            command=_bounded(command_line(settings)),
+        ),
+        series=series,
+        findings=[_pointed(f, exemplars) for f in found[:MAX_FINDINGS]],
+        exemplars=exemplars,
+        notes=_notes(left_out, login_problem),
+        series_omitted=series_omitted,
+        findings_omitted=max(0, len(found) - MAX_FINDINGS),
+    )
+
+
+def load(
+    settings: Settings,
+    model: ServiceModel,
+    service: str,
+    credentials: Auth | None,
+    say: Callable[[str], None],
+    *,
+    clock: engine.Clock | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> LoadRun:
+    return asyncio.run(
+        run_load(settings, model, service, credentials, say, clock=clock, transport=transport)
+    )

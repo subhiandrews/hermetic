@@ -17,10 +17,12 @@ import asyncio
 import contextlib
 import itertools
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from types import TracebackType
 from typing import NamedTuple
 
@@ -46,6 +48,8 @@ from hermetic.trace import HEADER, new_trace_id, traceparent
 REQUEST_TIMEOUT = 30.0
 LOGIN_CHECK_S = 1.0  # how often a token is looked at for replacing
 PREFLIGHT_S = 30.0  # for all the checks together, however many operations there are
+PREFLIGHT_AT_ONCE = 10  # so a slow operation does not use up the others' time
+POOL_SIZE = 50  # connections in one pool: httpx's cost of a large one grows with its square
 _NAMED = 5  # operations named when none can be loaded
 
 _logger = logging.getLogger(__name__)
@@ -126,24 +130,32 @@ class Sender:
         self._login_checked = float("-inf")
         self._refreshing: asyncio.Task[None] | None = None
         self.login_problem: str | None = None  # why a token could not be replaced
-        self._client = httpx.AsyncClient(
-            base_url=target,
-            timeout=timeout,
-            follow_redirects=False,
-            mounts=dict.fromkeys(NO_PROXY),
-            limits=httpx.Limits(
-                max_connections=max_concurrency, max_keepalive_connections=max_concurrency
-            ),
-            event_hooks={"request": [self._guard]},
-            transport=transport,
-        )
+        pools = math.ceil(max_concurrency / POOL_SIZE)
+        size = math.ceil(max_concurrency / pools)
+        # No cookie is kept, as the canary keeps none: one would tie the load to a session or to
+        # one instance behind a balancer.
+        cookies = CookieJar(DefaultCookiePolicy(allowed_domains=[]))
+        self._clients = [
+            httpx.AsyncClient(
+                base_url=target,
+                timeout=timeout,
+                follow_redirects=False,
+                cookies=cookies,
+                mounts=dict.fromkeys(NO_PROXY),
+                limits=httpx.Limits(max_connections=size, max_keepalive_connections=size),
+                event_hooks={"request": [self._guard]},
+                transport=transport,
+            )
+            for _ in range(pools)
+        ]
+        self._busy = [0] * pools  # requests waiting in each
 
     async def __aenter__(self) -> Sender:
         """Log in before anything is timed; `AuthError` when it cannot be done."""
         try:
             await _on_a_thread(self._auth.ensure)
         except BaseException:
-            await self._client.aclose()
+            await self._close()
             raise
         self._login_checked = time.monotonic()
         return self
@@ -157,7 +169,11 @@ class Sender:
         # A login already on its thread cannot be stopped, and nothing waits for it.
         if self._refreshing is not None:
             self._refreshing.cancel()
-        await self._client.aclose()
+        await self._close()
+
+    async def _close(self) -> None:
+        for client in self._clients:
+            await client.aclose()
 
     async def _guard(self, request: httpx.Request) -> None:
         if origin_of(str(request.url)) != self._allowed:
@@ -181,24 +197,35 @@ class Sender:
         finally:
             self._login_checked = time.monotonic()  # a refused login waits like a good one
 
+    @property
+    def operations(self) -> list[CanaryOperation]:
+        """What is being loaded."""
+        return list(self._operations)
+
     async def preflight(self, limit_s: float = PREFLIGHT_S) -> list[LeftOut]:
         """Send each operation once and load only those that answer with success; the others
         are returned. `ValueError` when none does."""
-        answering: list[CanaryOperation] = []
-        left_out: list[LeftOut] = []
         deadline = asyncio.get_running_loop().time() + limit_s
-        for operation in self._operations:
-            name = f"{operation.method} {operation.template}"
+        gate = asyncio.Semaphore(PREFLIGHT_AT_ONCE)
+
+        async def refusal(operation: CanaryOperation) -> str | None:
             try:
-                async with asyncio.timeout_at(deadline):
+                async with asyncio.timeout_at(deadline), gate:
                     reply = await self._request(operation)
             except TimeoutError:
-                left_out.append(LeftOut(name, "not checked in time"))
-                continue
+                return "not checked in time"
             if reply.status is not None and 200 <= reply.status < 300:
+                return None
+            return str(reply.status or reply.no_response)
+
+        reasons = await asyncio.gather(*(refusal(o) for o in self._operations))
+        answering: list[CanaryOperation] = []
+        left_out: list[LeftOut] = []
+        for operation, why in zip(self._operations, reasons, strict=True):
+            if why is None:
                 answering.append(operation)
             else:
-                left_out.append(LeftOut(name, str(reply.status or reply.no_response)))
+                left_out.append(LeftOut(f"{operation.method} {operation.template}", why))
         if not answering:
             named = ", ".join(f"{o.operation} ({o.why})" for o in left_out[:_NAMED])
             raise ValueError(f"no operation answered with success: {named}")
@@ -220,7 +247,9 @@ class Sender:
                 HEADER: traceparent(trace_id),
             }
         )
-        request = self._client.build_request(
+        slot = min(range(len(self._clients)), key=self._busy.__getitem__)
+        client = self._clients[slot]
+        request = client.build_request(
             operation.method,
             operation.path,
             params={**operation.query, **self._auth.params},
@@ -231,8 +260,9 @@ class Sender:
         no_response: NoResponse | None = None
         sent_at = datetime.now(UTC).isoformat()
         started = time.perf_counter()
+        self._busy[slot] += 1
         try:
-            answer = await self._client.send(request, stream=True)
+            answer = await client.send(request, stream=True)
             try:
                 content, omitted = await _read(answer)
             finally:
@@ -241,6 +271,8 @@ class Sender:
         except httpx.TransportError as error:  # a body cut off is no answer either
             kind = no_answer_kind(error)
             no_response = "other" if kind == "login" else kind  # a login is not a request
+        finally:
+            self._busy[slot] -= 1
         duration_ms = (time.perf_counter() - started) * 1000
 
         def exchange() -> Exchange:
