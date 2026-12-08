@@ -35,13 +35,13 @@ Requires Docker with Compose v2. Pick one.
 
 ```bash
 mkdir hermetic-dashboard && cd hermetic-dashboard
-curl -fsSLO https://raw.githubusercontent.com/subhiandrews/hermetic/v0.14.0/docker/docker-compose.dashboard.yml
+curl -fsSLO https://raw.githubusercontent.com/subhiandrews/hermetic/v0.14.1/docker/docker-compose.dashboard.yml
 echo "HERMETIC_DB_PASSWORD=$(openssl rand -hex 16)" > .env     # once; letters and digits only
-echo "HERMETIC_VERSION=0.14.0" >> .env                        # the release you downloaded the file at
+echo "HERMETIC_VERSION=0.14.1" >> .env                        # the release you downloaded the file at
 docker compose -f docker-compose.dashboard.yml up -d --wait
 ```
 
-Use the tag of a release that has published images in place of `v0.14.0`, and the same number (without the `v`) as `HERMETIC_VERSION`, so the file and the images match. Images exist only for releases made after the images began to be published. For production, pin by digest instead (`ghcr.io/subhiandrews/hermetic-dashboard-api@sha256:...`), so a pull never changes what runs.
+Use the tag of a release that has published images in place of `v0.14.1`, and the same number (without the `v`) as `HERMETIC_VERSION`, so the file and the images match. Images exist only for releases made after the images began to be published. For production, pin by digest instead (`ghcr.io/subhiandrews/hermetic-dashboard-api@sha256:...`), so a pull never changes what runs.
 
 **From a clone**, building the images yourself:
 
