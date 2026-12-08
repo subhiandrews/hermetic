@@ -569,7 +569,7 @@ def create_app(
         except Unmaskable as exc:
             raise HTTPException(422, str(exc)) from None
         # After masking, which learns credentials from bodies that are about to go.
-        record = trim_run(record, keep)
+        record = await run_in_threadpool(trim_run, record, keep)
         try:
             if actor is None or accounts is None:
                 await run_in_threadpool(save_run, record)  # file I/O must not block the loop

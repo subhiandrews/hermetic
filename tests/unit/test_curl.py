@@ -99,3 +99,10 @@ def test_an_incomplete_body_is_not_replayed() -> None:
 def test_placeholders_never_start_with_a_digit() -> None:
     command = build_curl(_exchange(request_headers={"1-Token": REDACTED}, request_body=None))
     assert "'1-Token: '\"$H_1_TOKEN\"" in command
+
+
+def test_names_that_read_alike_are_numbered_and_a_repeated_name_keeps_its_variable() -> None:
+    names = ["api_key", "api-key", "API-KEY", "api.key", "api-key-2"]
+    command = build_curl(_exchange(request_headers=dict.fromkeys(names, "[REDACTED]")))
+    found = [part.split('"')[0].lstrip("$") for part in command.split('"$')[1:]]
+    assert found == ["API_KEY", "API_KEY_2", "API_KEY_2", "API_KEY_3", "API_KEY_2_2"]

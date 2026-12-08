@@ -31,17 +31,24 @@ def build_curl(exchange: Exchange) -> str:
     parts = ["curl", "-sS", "-i", "-X", shlex.quote(exchange.method)]
     # Names such as `api_key` and `api-key` read as the same variable: the second gets a number,
     # so one variable never stands for two credentials.
-    taken: dict[str, str] = {}  # placeholder -> the header name (lower-cased) it stands for
+    taken: set[str] = set()
+    variables: dict[str, str] = {}  # header name (lower-cased) -> its placeholder
+    # base -> the last number tried, so many names reading alike cost no more than any others.
+    numbers: dict[str, int] = {}
     for name, value in exchange.request_headers.items():
         if name.lower() in _SKIPPED_HEADERS:
             continue
         if value == REDACTED:
-            base = variable = _placeholder(name)
-            count = 1
-            while taken.get(variable, name.lower()) != name.lower():
-                count += 1
-                variable = f"{base}_{count}"
-            taken[variable] = name.lower()
+            variable = variables.get(name.lower())
+            if variable is None:
+                base = variable = _placeholder(name)
+                count = numbers.get(base, 1)
+                while variable in taken:
+                    count += 1
+                    variable = f"{base}_{count}"
+                numbers[base] = count
+                taken.add(variable)
+                variables[name.lower()] = variable
             parts += ["-H", f'{shlex.quote(f"{name}: ")}"${variable}"']
         else:
             parts += ["-H", shlex.quote(f"{name}: {value}")]

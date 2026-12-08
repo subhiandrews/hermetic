@@ -93,6 +93,11 @@ def _load_run() -> LoadRun:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_choice_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HERMETIC_KEEP_BODIES", raising=False)
+
+
 def test_by_default_only_what_explains_a_failure_is_kept() -> None:
     record = trim_run(_run_record(), "failures")
     passed, failed = record.results
@@ -155,14 +160,14 @@ def test_the_choice_is_one_of_three_and_empty_is_the_default() -> None:
 
 
 @pytest.mark.parametrize(
-    ("keep", "passed", "failed"), [("all", True, True), ("none", False, False)]
+    ("keep", "passed", "failed"), [("all", True, True), ("none", False, False), ("", False, True)]
 )
 def test_an_import_stores_what_the_choice_allows(
     tmp_path: Path, keep: str, passed: bool, failed: bool
 ) -> None:
     source, destination = FileRunStore(tmp_path / "from"), FileRunStore(tmp_path / "to")
     source.save(_run_record())
-    import_runs(source, destination, parse_keep(keep))
+    import_runs(source, destination, *([parse_keep(keep)] if keep else []))  # "": the default
     (summary,) = destination.list()
     results = destination.get(summary.service, summary.run_id).results
     assert [r.exchanges[0].response_body == PERSON for r in results] == [passed, failed]
@@ -229,9 +234,11 @@ def test_load_saves_what_it_was_told_to_keep(
     assert (slowest.exchange.response_body == PERSON) is kept
 
 
-@pytest.mark.parametrize(("options", "kept"), [([], True), (["--keep-bodies", "none"], False)])
+@pytest.mark.parametrize(
+    ("options", "kept"), [([], [False, True]), (["--keep-bodies", "none"], [False, False])]
+)
 def test_serve_hands_its_choice_to_the_server(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], kept: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], kept: list[bool]
 ) -> None:
     monkeypatch.setenv("HERMETIC_API_TOKEN", TOKEN)
     served: list[Any] = []
@@ -245,8 +252,8 @@ def test_serve_hands_its_choice_to_the_server(
         headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
     )
     assert answer.status_code == 201, answer.text
-    failed = FileRunStore(tmp_path).get(record.service, record.run_id).results[1]
-    assert (failed.exchanges[0].response_body == PERSON) is kept
+    results = FileRunStore(tmp_path).get(record.service, record.run_id).results
+    assert [r.exchanges[0].response_body == PERSON for r in results] == kept
 
 
 @pytest.mark.parametrize(("keep", "kept"), [("failures", False), ("all", True)])

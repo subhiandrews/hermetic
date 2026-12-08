@@ -250,7 +250,8 @@ def add_load_routes(
             run = await run_in_threadpool(mask_load, run)
         except Unmaskable as exc:
             raise HTTPException(422, str(exc)) from None
-        run = trim_load(run, keep)  # after masking, which learns from what is about to go
+        # After masking, which learns from what is about to go.
+        run = await run_in_threadpool(trim_load, run, keep)
         who = None
         if actor is not None and accounts is not None:
             who = Attribution(
