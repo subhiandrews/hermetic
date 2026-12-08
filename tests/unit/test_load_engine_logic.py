@@ -37,6 +37,12 @@ def test_a_short_budget_gives_fewer_levels_and_one_rate_gives_one() -> None:
     assert _ramp(max_rps=10) == [10]
 
 
+def test_a_hold_a_ramp_does_not_use_does_not_refuse_it() -> None:
+    assert plan(
+        "ramp", start_rps=10, max_rps=30, step_seconds=20, budget_s=300, hold_seconds=2, stall_s=5
+    )
+
+
 def test_a_step_profile_jumps_and_holds() -> None:
     built = plan("step", start_rps=5, max_rps=50, step_seconds=10, hold_seconds=60, budget_s=300)
     assert built.levels == (Step(RAMP, 5, 10), Step(RAMP, 50, 60))

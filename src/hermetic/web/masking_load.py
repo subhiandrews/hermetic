@@ -83,7 +83,7 @@ _VAR = r"[A-Z_][A-Z0-9_]*"
 _HEADER_NAME = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}"  # as `--auth header:` takes it
 _HERMETIC_AUTH = re.compile(
     rf"bearer={_VAR}|(?:basic|(?:oauth2-password|oauth2-client)(?:@[\w.-]+)?)={_VAR}:{_VAR}"
-    rf"|header:{_HEADER_NAME}={_VAR}|query:[\w.~-]{{1,100}}={_VAR}|login=[\w./-]+"
+    rf"|header:{_HEADER_NAME}={_VAR}|query:[\w.~-]{{1,100}}={_VAR}|login=[\w./-]+\.json"
 )
 
 

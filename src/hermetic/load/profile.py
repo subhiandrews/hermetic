@@ -63,7 +63,7 @@ def plan(
         raise ValueError("a step must last at least a second")
     recovery_s = min(DEFAULT_RECOVERY_S, budget_s * RECOVERY_SHARE)
     # A request counts as hung once it has waited `stall_s`: a shorter level would never see one.
-    if min(step_seconds, hold_seconds or step_seconds) <= stall_s:
+    if min(step_seconds, (shape == "step" and hold_seconds) or step_seconds) <= stall_s:
         raise ValueError(f"a level must last longer than {stall_s:g}s, the wait for an answer")
     if recovery_s / 2 <= stall_s:
         raise ValueError("the budget is too short for the recovery to see requests that hang")

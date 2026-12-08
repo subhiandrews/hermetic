@@ -114,7 +114,7 @@ def check_ceilings(max_rps: float, max_concurrency: int) -> None:
 def check_remote(target: str, allowed: str | None) -> None:
     """Load goes to this machine, unless the run names the other host it means to load."""
     host = (urlsplit(target).hostname or "").lower()
-    if host in LOOPBACK_NAMES or (allowed or "").lower().strip("[]") == host:
+    if host and (host in LOOPBACK_NAMES or (allowed or "").lower().strip("[]") == host):
         return
     raise ExecuteError(
         f"the target is on {host}, not this machine. Load testing can take a service down: to "

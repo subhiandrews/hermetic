@@ -257,6 +257,8 @@ def test_only_this_machine_or_a_named_host_is_loaded() -> None:
     command.check_remote("https://Staging.example", "staging.example")
     with pytest.raises(ExecuteError):
         command.check_remote("https://prod.example", "staging.example")
+    with pytest.raises(ExecuteError):
+        command.check_remote("not-a-url", None)  # no host: refused, not taken as this machine
 
 
 def test_the_command_line_keeps_every_option_with_no_auth_last() -> None:
@@ -397,6 +399,7 @@ def test_a_report_leaves_out_what_a_finding_and_a_request_do_not_have() -> None:
         ("query:app.token=TOKEN_VAR", True),
         ("header:X.Trace.Auth=abc123secretvalue", False),
         ("bearer=abc123secretvalue", False),
+        ("login=abc123secretvalue", False),
         ("bearer=ABCD1234EFGH", True),  # reads as a variable name: a documented limit
     ],
 )

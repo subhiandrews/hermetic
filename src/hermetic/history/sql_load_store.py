@@ -113,7 +113,7 @@ class SqlLoadStore:
                 session.flush()
             except IntegrityError:  # its text quotes the data
                 raise LoadConflictError(
-                    f"load run {run.load_id!r} was saved by someone else at the same time"
+                    f"load run {run.load_id!r} was saved at the same moment; send it again"
                 ) from None
             if who is not None:  # the event shares the run's transaction
                 session.add(_recorded_event(run, org_id, who, replaced))
