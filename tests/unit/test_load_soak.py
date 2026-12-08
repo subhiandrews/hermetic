@@ -174,24 +174,76 @@ def test_a_docker_that_is_missing_or_a_name_that_is_not_one_is_refused() -> None
 
 
 class _Entry:
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, factory: Any = None, broken: bool = False) -> None:
         self.name = name
+        self.factory = factory or (lambda where: where)
+        self.broken = broken
 
     def load(self) -> Any:
-        return lambda where: where
+        if self.broken:
+            raise ImportError("no module\nnamed that")
+        return self.factory
+
+
+def _refusing(where: str) -> None:
+    raise metrics.MetricSourceError("not for you")
+
+
+def _faulty(where: str) -> None:
+    raise KeyError("odd")
 
 
 def test_a_source_is_named_as_kind_and_place_and_may_be_a_plugin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A plugin cannot take a built-in's name.
-    monkeypatch.setattr(metrics, "entry_points", lambda group: [_Entry("mine"), _Entry("docker")])
+    entries = [
+        _Entry("mine"),
+        _Entry("docker"),  # a plugin cannot take a built-in's name
+        _Entry("broken", broken=True),  # and one not asked for is not even loaded
+        _Entry("refusing", _refusing),
+        _Entry("faulty", _faulty),
+    ]
+    monkeypatch.setattr(metrics, "entry_points", lambda group: entries)
     made: Any = metrics.load_metric_source("mine=here")
     assert made == "here"
-    with pytest.raises(metrics.MetricSourceError, match="KIND=WHERE"):
-        metrics.load_metric_source("docker")
-    with pytest.raises(metrics.MetricSourceError, match="there are: docker, mine"):
-        metrics.load_metric_source("other=x")
+    for value, said in (
+        ("docker", "KIND=WHERE"),
+        ("other=x", "there are: broken, docker, faulty, mine, refusing"),
+        ("mine=a\nb", "must be printable"),
+        ("mine=" + "a" * 201, "at most 200"),
+        ("broken=x", "'broken' failed to load: no module"),
+        ("refusing=x", "^not for you$"),
+        ("faulty=x", "'faulty' could not be created"),
+    ):
+        with pytest.raises(metrics.MetricSourceError, match=said):
+            metrics.load_metric_source(value)
+
+
+def test_a_pair_of_bad_windows_counts_over_a_lone_one_before_it() -> None:
+    results = [
+        _window(0, ("latency",)),
+        _window(20),
+        _window(40, ("errors",)),
+        _window(60, ("errors",)),
+    ]
+    (found,) = findings(results, lambda rps: None)
+    assert (found.kind, found.at_second) == ("error_spike", 40)
+
+
+class _Odd:
+    """Answers what is not a reading."""
+
+    def sample(self) -> Any:
+        return {"memory_bytes": "lots"}
+
+
+def test_a_reading_that_is_not_a_number_is_counted_and_the_soak_is_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, saved = _run(monkeypatch, tmp_path, _Odd(), "--metrics", "docker=api")
+    assert result.exit_code == 0, result.output
+    assert saved.samples == []
+    assert any(note.endswith("TypeError") for note in saved.notes)
 
 
 class _Growing:

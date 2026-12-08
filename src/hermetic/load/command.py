@@ -254,15 +254,16 @@ async def _sample(
         at = elapsed()
         try:
             values = await asyncio.to_thread(source.sample)
-        except Exception as fault:  # a source can fail in any way: the load goes on
-            why = str(fault) if isinstance(fault, MetricSourceError) else type(fault).__name__
-            failures.append(why)
-        else:
-            samples.extend(
+            read = [
                 ResourceSample(second=int(at), name=name, value=value, source=label)
                 for name, value in values.items()
                 if math.isfinite(value)
-            )
+            ]
+        except Exception as fault:  # a source can fail or answer anything: the load goes on
+            why = str(fault) if isinstance(fault, MetricSourceError) else type(fault).__name__
+            failures.append(why)
+        else:
+            samples.extend(read)
         await asyncio.sleep(max(0.0, every - (elapsed() - at)))
 
 
@@ -370,7 +371,9 @@ async def run_load(
             "values for"
         )
     planned = make_plan(settings)
-    source = None if settings.metrics is None else load_metric_source(settings.metrics)
+    source = None  # built on a thread: finding the container takes `docker` a few seconds
+    if settings.metrics is not None:
+        source = await asyncio.to_thread(load_metric_source, settings.metrics)
     if len(redact_url(settings.target)) > MAX_TEXT:  # found out before the load, not after
         raise ValueError(f"--target is longer than the {MAX_TEXT} characters a record holds")
     auth = credentials or Auth({}, {}, frozenset(), ())

@@ -14,13 +14,14 @@ from importlib.metadata import entry_points
 from typing import Protocol
 
 from hermetic.logs.docker import READ_TIMEOUT_SECONDS, OutputReader, read_output
-from hermetic.logs.sources import LogSourceError
+from hermetic.logs.sources import MAX_WHERE_CHARS, LogSourceError
 from hermetic.provision.validate import printable
 
 GROUP = "hermetic.metrics"
 MEMORY, CPU, PROCESSES = "memory_bytes", "cpu_percent", "processes"
 _CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")  # never an option of `docker`
 _LIMIT = 4096  # of what `docker stats` prints for one container
+_MAX_SAID_CHARS = 300
 _UNITS = {
     "B": 1,
     "kB": 1000,
@@ -70,7 +71,7 @@ class DockerStats:
         except LogSourceError as exc:  # the reader's own words: no docker, or it hung
             raise MetricSourceError(str(exc)) from None
         said = output.text.strip().splitlines()
-        last = printable(said[-1])[:300] if said else f"exit code {output.returncode}"
+        last = printable(said[-1])[:_MAX_SAID_CHARS] if said else f"exit code {output.returncode}"
         if output.returncode != 0:
             raise MetricSourceError(f"docker stats failed: {last}")
         try:
@@ -93,17 +94,40 @@ class DockerStats:
 BUILTIN: dict[str, MetricSourceFactory] = {"docker": DockerStats}
 
 
+def _said(fault: Exception) -> str:
+    return printable(str(fault))[:_MAX_SAID_CHARS]
+
+
 def load_metric_source(value: str) -> MetricSource:
-    """The source `KIND=WHERE` names."""
+    """The source `KIND=WHERE` names. Only the plugin asked for is loaded, and whatever it does
+    wrong is a `MetricSourceError`, as for a log source."""
     kind, separator, where = value.partition("=")
     if not separator or not kind or not where:
-        raise MetricSourceError(f"--metrics is KIND=WHERE, for example docker=api: {value!r}")
-    factories = dict(BUILTIN)
-    for entry in entry_points(group=GROUP):
-        if entry.name not in factories:
-            factories[entry.name] = entry.load()
-    if kind not in factories:
+        raise MetricSourceError("--metrics is KIND=WHERE, for example docker=api")
+    # The record shows it, so it is kept short and on one line.
+    if len(where) > MAX_WHERE_CHARS or not where.isprintable():
         raise MetricSourceError(
-            f"no metrics source {kind!r}; there are: {', '.join(sorted(factories))}"
+            f"--metrics: what follows `=` must be printable and at most {MAX_WHERE_CHARS} "
+            "characters"
         )
-    return factories[kind](where)
+    third_party = {entry.name: entry for entry in entry_points(group=GROUP)}
+    if kind in BUILTIN:
+        factory = BUILTIN[kind]
+    elif kind in third_party:
+        try:
+            factory = third_party[kind].load()
+        except Exception as fault:  # a plugin can fail in any way at import time
+            raise MetricSourceError(
+                f"metrics source {kind!r} failed to load: {_said(fault)}"
+            ) from fault
+    else:
+        known = ", ".join(sorted({*BUILTIN, *third_party}))
+        raise MetricSourceError(f"no metrics source {kind[:100]!r}; there are: {known}")
+    try:
+        return factory(where)
+    except MetricSourceError:
+        raise
+    except Exception as fault:  # a third-party factory can fail in any way
+        raise MetricSourceError(
+            f"metrics source {kind!r} could not be created: {_said(fault)}"
+        ) from fault

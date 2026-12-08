@@ -213,25 +213,26 @@ def _soak_findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFind
     if gone is not None:
         found.append(_outage(gone, repro))
     broke = [bool(r.verdict.broke) and not r.verdict.outage for r in results]
-    for index, result in enumerate(results):
-        if not broke[index]:
-            continue
-        again = index + 1 < len(results) and broke[index + 1]
-        minutes = result.started_second / 60
-        found.append(
-            LoadFinding(
-                kind=_KINDS[result.verdict.broke[0]] if again else "unconfirmed_breach",
-                title=f"stopped holding {_rate(result.step.rps)} after {minutes:.1f} min"
-                if again
-                else f"one bad window after {minutes:.1f} min, not repeated",
-                detail=_nature(result) if again else "",
-                at_second=result.started_second,
-                evidence=list(result.verdict.evidence),
-                repro=repro(result.step.rps),
-                confidence=None if again else "seen once",
-            )
+    # Two in a row, wherever they are, count over a lone bad window before them.
+    pair = next((i for i in range(len(broke) - 1) if broke[i] and broke[i + 1]), None)
+    index = pair if pair is not None else next((i for i, bad in enumerate(broke) if bad), None)
+    if index is None:
+        return found
+    result, again = results[index], pair is not None
+    minutes = result.started_second / 60
+    found.append(
+        LoadFinding(
+            kind=_KINDS[result.verdict.broke[0]] if again else "unconfirmed_breach",
+            title=f"stopped holding {_rate(result.step.rps)} after {minutes:.1f} min"
+            if again
+            else f"one bad window after {minutes:.1f} min, not repeated",
+            detail=_nature(result) if again else "",
+            at_second=result.started_second,
+            evidence=list(result.verdict.evidence),
+            repro=repro(result.step.rps),
+            confidence=None if again else "seen once",
         )
-        break
+    )
     return found
 
 
