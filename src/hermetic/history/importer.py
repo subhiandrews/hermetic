@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 
+from hermetic.history.file_load_store import FileLoadStore
 from hermetic.history.load_store import LoadStore
 from hermetic.history.store import RunStore, RunStoreError
 from hermetic.keep import DEFAULT_KEEP, KeepBodies, trim_load, trim_run
@@ -40,19 +40,19 @@ def import_runs(
 
 
 def import_loads(
-    source: LoadStore, destination: LoadStore, keep: KeepBodies = DEFAULT_KEEP
+    source: FileLoadStore, destination: LoadStore, keep: KeepBodies = DEFAULT_KEEP
 ) -> ImportResult:
     """The same for load runs, which are kept apart from test runs."""
     services: set[str] = set()
     runs = 0
     skipped = 0
-    for summary in source.list_loads(limit=sys.maxsize):
+    for service, load_id in source.stored_ids():
         try:
-            record = source.get_load(summary.service, summary.load_id)
+            record = source.get_load(service, load_id)
         except RunStoreError:
             skipped += 1
             continue
         destination.save_load(trim_load(record, keep))
-        services.add(summary.service)
+        services.add(service)
         runs += 1
     return ImportResult(runs=runs, services=frozenset(services), skipped=skipped)

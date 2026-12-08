@@ -9,7 +9,8 @@ from sqlalchemy import text
 from typer.testing import CliRunner
 
 from hermetic.cli import app
-from hermetic.contract.load import LoadProfile, LoadRun
+from hermetic.contract.load import LoadExemplar, LoadProfile, LoadRun
+from hermetic.contract.record import Exchange
 from hermetic.history import FileRunStore
 from hermetic.history.file_load_store import FileLoadStore
 from hermetic.history.importer import import_runs
@@ -161,11 +162,33 @@ def test_an_unreadable_load_run_does_not_stop_the_import(tmp_path: Path) -> None
     files = FileLoadStore(tmp_path / "runs")
     files.save_load(make_load("l1", "alpha"))
     files.save_load(make_load("l2", "alpha"))
-    assert len(files.list_loads(limit=10)) == 2
     (tmp_path / "runs" / "alpha" / "loads" / "l2.json").write_text("{not json")
     url = database(tmp_path)
     upgrade(url)
     result = runner.invoke(app, ["db", "import", str(tmp_path / "runs"), "--database-url", url])
     assert result.exit_code == 0, result.output
-    assert "1 load runs" in result.output
+    assert "imported 0 runs and 1 load runs" in result.output
     assert "skipped 1 load runs" in result.output
+    assert [s.load_id for s in SqlLoadStore(url).list_loads(limit=10)] == ["l1"]
+
+
+def test_import_keeps_of_a_load_run_only_what_keep_bodies_allows(tmp_path: Path) -> None:
+    sent = Exchange(
+        method="GET",
+        url="http://localhost:8080/pets",
+        status_code=503,
+        request_headers={},
+        request_body=None,
+        response_headers={},
+        response_body="Ada Lovelace",
+        duration_ms=1.0,
+    )
+    exemplar = LoadExemplar(reason="first 503", exchange=sent, curl="curl http://localhost:8080")
+    run = make_load("l1", "alpha").model_copy(update={"exemplars": [exemplar]})
+    FileLoadStore(tmp_path / "runs").save_load(run)
+    url = database(tmp_path)
+    upgrade(url)
+    args = ["db", "import", str(tmp_path / "runs"), "--database-url", url, "--keep-bodies", "none"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "Ada" not in SqlLoadStore(url).get_load("alpha", "l1").model_dump_json()
