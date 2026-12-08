@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import re
 import shlex
 import time
@@ -41,6 +42,15 @@ from hermetic.load.profile import (
     plan,
 )
 from hermetic.load.sender import PREFLIGHT_S, LeftOut, Sender
+from hermetic.load.workers import (
+    MAX_WORKERS,
+    STARTUP_S,
+    Launch,
+    Workers,
+    jobs_for,
+    launch_process,
+    workers_for,
+)
 from hermetic.net import LOOPBACK_NAMES
 from hermetic.redact import redact_url
 from hermetic.report.curl import build_curl
@@ -72,6 +82,7 @@ class Settings:
     hold_seconds: float = 0
     budget_s: float = 300
     max_concurrency: int = 50
+    workers: int | None = None  # processes that send; None: as many as the top rate needs
     slo: str = "p99=1000ms,errors=1%"
     auth: tuple[str, ...] = ()
     no_auth: bool = False
@@ -110,11 +121,25 @@ def parse_slo(text: str) -> LoadSLO:
     return LoadSLO(**values)
 
 
-def check_ceilings(max_rps: float, max_concurrency: int) -> None:
+def check_ceilings(max_rps: float, max_concurrency: int, workers: int | None = None) -> None:
     if max_rps > MAX_RPS:
         raise ValueError(f"--max-rps is at most {MAX_RPS:.0f}")
     if not 1 <= max_concurrency <= MAX_CONCURRENCY:
         raise ValueError(f"--max-concurrency is between 1 and {MAX_CONCURRENCY}")
+    if workers is not None and not 1 <= workers <= min(MAX_WORKERS, max_concurrency):
+        raise ValueError(
+            f"--workers is between 1 and {MAX_WORKERS}, and no more than --max-concurrency"
+        )
+
+
+def worker_count(settings: Settings) -> int:
+    return settings.workers or workers_for(
+        settings.max_rps, settings.max_concurrency, os.cpu_count() or 1
+    )
+
+
+def _startup_s(settings: Settings) -> float:
+    return STARTUP_S if worker_count(settings) > 1 else 0
 
 
 def check_remote(target: str, allowed: str | None) -> None:
@@ -136,7 +161,7 @@ def make_plan(settings: Settings) -> Plan:
         max_rps=settings.max_rps,
         step_seconds=settings.step_seconds,
         hold_seconds=settings.hold_seconds,
-        budget_s=settings.budget_s - _preflight_s(settings.budget_s),
+        budget_s=settings.budget_s - _preflight_s(settings.budget_s) - _startup_s(settings),
         stall_s=engine.stall_after(settings.limits),
     )
 
@@ -157,6 +182,8 @@ def command_line(settings: Settings) -> str:
         words += ["--hold-seconds", f"{settings.hold_seconds:g}"]
     words += ["--budget", f"{settings.budget_s:g}s", "--slo", settings.slo]
     words += ["--max-concurrency", str(settings.max_concurrency)]
+    if settings.workers:
+        words += ["--workers", str(settings.workers)]
     for value in settings.auth:
         words += ["--auth", value]
     for scope in settings.scopes:
@@ -185,7 +212,7 @@ def repro_for(settings: Settings, rps: float) -> str | None:
         shape="step",
         max_rps=rps,
         hold_seconds=0,
-        budget_s=max(settings.budget_s, float(math.floor(needed) + 1)),
+        budget_s=max(settings.budget_s, float(math.floor(needed + _startup_s(settings)) + 1)),
     )
     if again.budget_s > MAX_BUDGET_S:
         return None
@@ -268,6 +295,7 @@ async def run_load(
     *,
     clock: engine.Clock | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    launch: Launch | None = None,
 ) -> LoadRun:
     """Load the target and return the record. `ValueError` when there is nothing to load, and
     `AuthError` when the login fails."""
@@ -298,20 +326,56 @@ async def run_load(
             f"loading {len(loaded)} operation(s), up to {planned.longest_s:.0f}s "
             "(Ctrl-C stops and keeps the results)"
         )
-        outcome = await engine.run(
-            planned,
-            sender,
-            slo=settings.limits,
-            max_concurrency=settings.max_concurrency,
-            budget_s=settings.budget_s - (time.monotonic() - started),
-            clock=clock,
-            on_step=lambda result: say(step_line(result)),
-        )
+        workers = worker_count(settings)
+
+        def report(result: detect.StepResult) -> None:
+            say(step_line(result))
+
+        if workers == 1:
+            outcome = await engine.run(
+                planned,
+                sender,
+                slo=settings.limits,
+                max_concurrency=settings.max_concurrency,
+                budget_s=settings.budget_s - (time.monotonic() - started),
+                clock=clock,
+                on_step=report,
+            )
+        else:
+            fleet = Workers(launch or launch_process)
+            await fleet.open(
+                jobs_for(
+                    sender.operations,
+                    settings.target,
+                    auth,
+                    settings.limits,
+                    settings.max_concurrency,
+                    workers,
+                ),
+                settings.budget_s - (time.monotonic() - started),
+            )
+            ticking = engine.MonotonicClock()  # the one every worker reads
+            try:  # until `run_fleet`, which closes them, has them
+                say(f"sending from {workers} processes")
+                fleet.go(ticking.now())
+            except BaseException:
+                await fleet.close()
+                raise
+            outcome = await engine.run_fleet(
+                planned,
+                fleet,
+                slo=settings.limits,
+                budget_s=settings.budget_s - (time.monotonic() - started),
+                clock=ticking,
+                on_step=report,
+            )
         exemplars = _exemplars(outcome.kept, sender)
-        login_problem = sender.login_problem
+        login_problem = sender.login_problem or outcome.login_problem
     series, series_omitted = outcome.recorder.buckets()
     found = detect.findings(outcome.results, lambda rps: repro_for(settings, rps))
     notes = _notes(left_out, login_problem, len(loaded))
+    if workers > 1:
+        notes.append(f"the load was sent from {workers} processes")
     if outcome.stopped_because == GENERATOR_LIMIT:
         notes.insert(0, _behind_note(outcome.results))
     return LoadRun(
@@ -355,7 +419,17 @@ def load(
     *,
     clock: engine.Clock | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    launch: Launch | None = None,
 ) -> LoadRun:
     return asyncio.run(
-        run_load(settings, model, service, credentials, say, clock=clock, transport=transport)
+        run_load(
+            settings,
+            model,
+            service,
+            credentials,
+            say,
+            clock=clock,
+            transport=transport,
+            launch=launch,
+        )
     )

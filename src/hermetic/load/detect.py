@@ -14,6 +14,7 @@ from hermetic.load.profile import CONFIRM, RAMP, RECOVERY, Step
 from hermetic.load.series import STALLED, StepStats
 
 SKIPPED_LIMIT = 0.1  # of what a step should have sent
+LATE_SHARE = 0.01  # unsent by a late generator, past which its latency is in doubt
 SHED_SHARE = 0.8  # of the errors: 429 and 503 are the service turning work away
 _SHED = ("429", "503")
 _GONE: tuple[NoResponse, ...] = ("dropped", "unreachable")
@@ -164,6 +165,11 @@ def _breakpoint(
         if r.step.phase == RAMP and not r.verdict.broke and not r.verdict.limited
     ]
     last = f"healthy at {_rate(max(healthy))}" if healthy else "no healthy level seen"
+    due = result.stats.sent + result.stats.skipped
+    late = LATENCY in result.verdict.broke and result.stats.behind > due * LATE_SHARE
+    if late:
+        doubt = "the load generator was running late here: some of the latency may be its own"
+        confidence = f"{confidence}; {doubt}" if confidence else doubt
     # Latency usually moves before errors do, so a step that broke both is called by latency.
     return LoadFinding(
         kind=_KINDS[result.verdict.broke[0]],

@@ -356,3 +356,16 @@ def test_a_breach_the_generator_could_not_repeat_stays_a_finding() -> None:
     results = [_result(RAMP, 10), _result(RAMP, 20, ("latency",)), again, _result(RECOVERY, 10)]
     (found,) = findings(results, _repro)
     assert found.kind == "latency_knee" and "could not send" in str(found.confidence)
+
+
+def test_latency_seen_while_the_generator_ran_late_is_in_doubt() -> None:
+    late = _result(RAMP, 20, ("latency",), skipped=5, behind=5)
+    (found,) = findings([late, _result(RECOVERY, 10)], _repro)
+    assert str(found.confidence).startswith("not run again")
+    assert str(found.confidence).endswith("some of the latency may be its own")
+    again = _result(CONFIRM, 20, ("latency",))
+    (found,) = findings([late, again, _result(RECOVERY, 10)], _repro)
+    assert "some of the latency may be its own" in str(found.confidence)
+    errors = _result(RAMP, 20, ("errors",), skipped=5, behind=5)
+    (found,) = findings([errors, _result(CONFIRM, 20, ("errors",))], _repro)
+    assert found.confidence is None
