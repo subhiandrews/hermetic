@@ -221,7 +221,7 @@ export function AuditPage() {
                       </td>
                       <td>
                         <span className="wrap">{actorOf(event)}</span>
-                        {event.actor_name && event.actor_email ? <span className="small muted wrap block">{event.actor_email}</span> : null}
+                        {event.actor_name && event.actor_email ? <span className="small muted wrap d-block">{event.actor_email}</span> : null}
                         {who ? (
                           <button
                             type="button"

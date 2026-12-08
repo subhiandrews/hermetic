@@ -83,3 +83,19 @@ export type Token = Schemas["TokenOut"];
 export type TokenList = Schemas["TokensOut"];
 export type TokenCreated = Schemas["TokenCreatedOut"];
 export type LegacyToken = Schemas["LegacyTokenOut"];
+
+// Load runs (the records of `hermetic load`). The server sends every field that has a default.
+export type LoadSummary = Schemas["LoadSummary"];
+export type LoadBucket = Required<Schemas["LoadBucket"]>;
+export type LoadFinding = Required<Schemas["LoadFinding"]>;
+export type LoadExemplar = Required<Schemas["LoadExemplar"]>;
+export type ResourceSample = Required<Schemas["ResourceSample"]>;
+export type LoadProfile = Required<Omit<Schemas["LoadProfile"], "slo">> & { slo: Required<Schemas["LoadSLO"]> };
+export interface LoadRun
+  extends Required<Omit<Schemas["LoadRun"], "profile" | "series" | "samples" | "findings" | "exemplars">> {
+  profile: LoadProfile;
+  series: LoadBucket[];
+  samples: ResourceSample[];
+  findings: LoadFinding[];
+  exemplars: LoadExemplar[];
+}

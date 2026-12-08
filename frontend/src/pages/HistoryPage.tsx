@@ -1,11 +1,13 @@
 import { Link, useParams } from "react-router-dom";
-import { useRuns } from "../api/hooks";
+import { LOAD_LIMIT } from "../api/client";
+import { useLoads, useRuns } from "../api/hooks";
 import type { RunSummary } from "../api/types";
 import { RUN_WORDS, SERVICE_WORDS, StatePill } from "../components/Badges";
 import { ChevronRight } from "../components/Icons";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
 import { formatWhen, headlinePercent, isFailing, passRate, plural, total } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
+import { loadsPath } from "../lib/load";
 import { versionLabel } from "./ServicesPage";
 
 export function runPath(run: Pick<RunSummary, "service" | "run_id">, tab?: string): string {
@@ -46,6 +48,7 @@ export function HistoryPage() {
   const { service = "" } = useParams();
   useTitle(`${service} history`);
   const runs = useRuns(service);
+  const loads = useLoads(service).data ?? [];
   const list = runs.data ?? [];
   const latest = list[0];
   const passing = list.filter((run) => !isFailing(run)).length;
@@ -59,6 +62,11 @@ export function HistoryPage() {
         <h1>{service}</h1>
         {latest?.service_version ? <span className="chip tabular">{versionLabel(latest.service_version)}</span> : null}
         {latest ? <StatePill failing={isFailing(latest)} words={SERVICE_WORDS} /> : null}
+        {loads.length > 0 ? (
+          <Link className="back push-right" to={loadsPath(service)}>
+            Load runs ({loads.length >= LOAD_LIMIT ? `${LOAD_LIMIT}+` : loads.length}) →
+          </Link>
+        ) : null}
       </div>
 
       {runs.isPending ? <Loading what="the history" /> : null}

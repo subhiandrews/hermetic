@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useServices } from "../api/hooks";
-import type { RunSummary, ServiceSummary } from "../api/types";
+import { LOAD_LIMIT } from "../api/client";
+import { useAllLoads, useServices } from "../api/hooks";
+import type { LoadSummary, RunSummary, ServiceSummary } from "../api/types";
 import { SERVICE_WORDS, StatePill } from "../components/Badges";
 import { ChevronRight, SearchIcon } from "../components/Icons";
 import { ErrorNote, Loading } from "../components/Parts";
 import { isFailing, plural, timeAgo } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
+import { loadsPath } from "../lib/load";
 
 type Filter = "all" | "failing" | "passing";
 
@@ -79,13 +81,39 @@ function ServiceRow({ item }: { item: ServiceSummary }) {
   );
 }
 
+/** Services with load runs and no test run: the table above cannot list them. */
+function LoadOnly({ loads }: { loads: LoadSummary[] }) {
+  const byService = new Map<string, LoadSummary[]>();
+  for (const load of loads) byService.set(load.service, [...(byService.get(load.service) ?? []), load]);
+  return (
+    <section aria-labelledby="load-only-h" className="stack-12">
+      <h2 id="load-only-h">Services with load runs only</h2>
+      <ul className="card plain-list">
+        {[...byService].map(([name, runs]) => (
+          <li key={name} className="result">
+            <Link className="c-link strong" to={loadsPath(name)}>
+              {name}
+            </Link>
+            <span className="muted">
+              {plural(runs.length, "load run")}, latest {timeAgo(runs[0]?.started_at ?? "").toLowerCase()}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function ServicesPage() {
   useTitle("Services");
   const services = useServices();
+  const loads = useAllLoads();
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
 
   const all = services.data ?? [];
+  const tested = new Set(all.map((item) => item.service));
+  const loadOnly = services.isSuccess ? (loads.data ?? []).filter((load) => !tested.has(load.service)) : [];
   const failing = all.filter((item) => isFailing(item.latest));
   const counts: Record<Filter, number> = {
     all: all.length,
@@ -137,7 +165,7 @@ export function ServicesPage() {
       {services.isError ? (
         <ErrorNote error={services.error} what="the services" onRetry={() => void services.refetch()} />
       ) : null}
-      {services.isSuccess && all.length === 0 ? (
+      {services.isSuccess && !loads.isPending && all.length === 0 && loadOnly.length === 0 ? (
         <div className="card notice">
           <p>No runs have been recorded yet.</p>
           <p className="muted">
@@ -169,6 +197,13 @@ export function ServicesPage() {
           </table>
           {shown.length === 0 ? <p className="note pad">No service matches.</p> : null}
         </div>
+      ) : null}
+      {loadOnly.length > 0 ? <LoadOnly loads={loadOnly} /> : null}
+      {services.isSuccess && (loads.data?.length ?? 0) >= LOAD_LIMIT ? (
+        <p className="foot">
+          Only the newest {LOAD_LIMIT} load runs were checked for services with load runs only: one with older runs
+          may be missing, and its count may be low.
+        </p>
       ) : null}
       {all.length > 0 ? (
         <p className="foot">

@@ -4,7 +4,7 @@ import type { Exchange, LogExcerpt, TestResult } from "../api/types";
 import { CauseTag, StatePill, statusLabel } from "../components/Badges";
 import { CopyButton } from "../components/CopyButton";
 import { ChevronLeft } from "../components/Icons";
-import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
+import { Breadcrumb, Code, ErrorNote, Loading } from "../components/Parts";
 import { causeWords } from "../lib/causes";
 import { formatMs, formatStarted, formatWhen, plural } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
@@ -39,14 +39,6 @@ export function responseText(exchange: Exchange): string {
   return lines.join("\n");
 }
 
-function Code({ children }: { children: string }) {
-  return (
-    <div className="code" tabIndex={0} role="region" aria-label="Code, scrollable">
-      <pre>{children}</pre>
-    </div>
-  );
-}
-
 function ExchangeView({ exchange, index, count }: { exchange: Exchange; index: number; count: number }) {
   const answer =
     exchange.status_code === null ? "No response" : `Response · ${exchange.status_code}`;
@@ -73,7 +65,7 @@ function ExchangeView({ exchange, index, count }: { exchange: Exchange; index: n
   );
 }
 
-function LogView({ excerpt, testId }: { excerpt: LogExcerpt; testId: string }) {
+export function LogView({ excerpt, testId }: { excerpt: LogExcerpt; testId: string }) {
   const marks = new Map<number, string>();
   for (const mark of excerpt.marks ?? []) marks.set(mark.line, mark.test_id);
   const lines = excerpt.text.split("\n");

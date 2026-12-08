@@ -243,6 +243,12 @@ A run recorded with a spec carries what it exercised of that spec. The run page 
 
 A run given `--coverage` (a report of the service's own code, see `docs/writing-coverage-sources.md`) also has a "Code coverage" panel on its page: lines and branches as covered of total with a percent, and the files with the most lines not run in a collapsed list. It says that it shows that code ran, not that a test checked what it did. When the report could not be read the panel gives the reason instead. The history page has a "Code lines run" column per run and, when the latest run has the figure, a tile; a run without it shows a dash and no panel. Every value, file names included, is drawn as text.
 
+## What the pages show about load runs
+
+A load run (`hermetic load`, stress or soak) sent to the dashboard is listed on the service's "Load runs" page, linked from its history page: when it ran, its kind, how much of its time budget it used, why it stopped, its peak rate (the most requests completed without an error in any one second) and its findings. A service that has load runs and no test run is listed under "Services with load runs only" on the Services page, which reads the newest 500 load runs of all services.
+
+A run's own page shows, in this order: the notes to read before the figures (including a partial record, a load generator that could not keep up, and anything left out of the record); the findings, with their evidence, probable causes, confidence and the command that reproduces each; charts over time of the request rate (asked and completed), the p50, p95 and p99 latency, the errors per second, and one chart per sampled metric (memory, CPU) when the run has samples, with numbered lines where findings began; what was asked and the command to run it again; and the kept example requests with their `curl`. A body that was not kept says so. Point at a chart, or focus the charts and use the arrow keys, to read one moment; "The same numbers as a table" lists them. A run longer than 600 seconds is drawn with several seconds to a point, each showing the worst of them (the fewest requests, the highest latency, the most errors), and the page says how many. Every value from the record is drawn as text.
+
 ## Troubleshooting
 
 - **The page is empty.** No run has been recorded or imported yet. `curl http://localhost:8080/api/services` shows what the API holds.

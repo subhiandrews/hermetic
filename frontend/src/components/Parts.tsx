@@ -28,6 +28,15 @@ export function Breadcrumb({ items }: { items: Crumb[] }) {
   );
 }
 
+/** A command, request or reply, as text. */
+export function Code({ children }: { children: string }) {
+  return (
+    <div className="code" tabIndex={0} role="region" aria-label="Code, scrollable">
+      <pre>{children}</pre>
+    </div>
+  );
+}
+
 export function Loading({ what }: { what: string }) {
   return (
     <p className="note" role="status">
