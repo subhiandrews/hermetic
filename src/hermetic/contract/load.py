@@ -231,7 +231,8 @@ def summarize_load(run: LoadRun) -> LoadSummary:
         findings=len(run.findings),
         peak_rps=float(max(clean, default=0)),
         first_finding=run.findings[0].title if run.findings else None,
-        shape=run.profile.shape,
+        # A list row stays small whatever a client sent: the record's own field has no limit.
+        shape=run.profile.shape[:MAX_KIND],
         start_rps=run.profile.start_rps,
         max_rps=run.profile.max_rps,
         p99_typical_ms=statistics.median(p99s) if p99s else None,
