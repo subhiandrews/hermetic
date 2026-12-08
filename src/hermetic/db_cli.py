@@ -116,6 +116,7 @@ def import_command(
     """Copy the test and load runs in a history directory into the database. Safe to run
     again."""
     keep = keep_choice(keep_bodies)
+    started = False
     try:
         with needs_dashboard_extra():
             from hermetic.history.sql_load_store import SqlLoadStore
@@ -123,10 +124,13 @@ def import_command(
 
             destination = SqlRunStore(database_url)
             load_destination = SqlLoadStore(database_url)
+        started = True
         result = import_runs(FileRunStore(source), destination, keep)
         loads = import_loads(FileLoadStore(source), load_destination, keep)
     except RunStoreError as exc:
         typer.echo(f"error: {exc}", err=True)
+        if started:  # not for a command that stopped before it could write anything
+            typer.echo("what was imported before this stays; running it again is safe", err=True)
         raise typer.Exit(code=1) from None
     what = f"{result.runs} runs"
     if loads.runs:
@@ -135,4 +139,7 @@ def import_command(
     if result.skipped:
         typer.echo(f"skipped {result.skipped} runs that could not be read", err=True)
     if loads.skipped:
-        typer.echo(f"skipped {loads.skipped} load runs that could not be read", err=True)
+        typer.echo(
+            f"skipped {loads.skipped} load runs that could not be read or do not match their file",
+            err=True,
+        )
