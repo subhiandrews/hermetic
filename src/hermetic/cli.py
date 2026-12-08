@@ -1150,8 +1150,9 @@ def load(
     """Find the rate at which a service breaks its limits. Never part of `run`.
 
     Only the spec's safe reads are sent, to the target only, inside the time box. Exit code 1
-    when a limit was broken (even if the run could then not be kept or reported); else 2 when it
-    could not be done, kept or reported, or was cut short.
+    when a limit was broken (one bad step that did not repeat is not), even if the run could then
+    not be kept or reported; else 2 when it could not be done, kept or reported, or was cut
+    short.
     """
     formats = report or ["stdout"]
     try:

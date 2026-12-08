@@ -397,6 +397,7 @@ def test_a_report_leaves_out_what_a_finding_and_a_request_do_not_have() -> None:
         ("query:app.token=TOKEN_VAR", True),
         ("header:X.Trace.Auth=abc123secretvalue", False),
         ("bearer=abc123secretvalue", False),
+        ("bearer=ABCD1234EFGH", True),  # reads as a variable name: a documented limit
     ],
 )
 def test_a_server_keeps_variable_names_of_auth_and_nothing_else(value: str, kept: bool) -> None:

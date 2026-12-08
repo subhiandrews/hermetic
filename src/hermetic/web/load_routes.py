@@ -88,7 +88,10 @@ _INGEST_ERRORS: dict[int | str, dict[str, object]] = {
         "model": ErrorBody,
     },
     409: {
-        "description": "Someone else recorded a load run with this id; send it under a new id.",
+        "description": (
+            "Someone else recorded a load run with this id, or two saves of it arrived at once; "
+            "send it under a new id."
+        ),
         "model": ErrorBody,
     },
     413: {"description": "The body is larger than 10 MiB.", "model": ErrorBody},
@@ -257,7 +260,9 @@ def add_load_routes(
             await run_in_threadpool(save, run, who)  # file I/O must not block the loop
         except LoadConflictError:
             raise HTTPException(
-                409, "a load run with this id was recorded by someone else; send it under a new id"
+                409,
+                "a load run with this id was recorded by someone else, or saved at the same "
+                "moment; send it under a new id",
             ) from None
         except LoadStoreError as exc:  # the message can quote stored data: log only the kind
             _logger.warning("load run could not be saved (%s)", type(exc).__name__)

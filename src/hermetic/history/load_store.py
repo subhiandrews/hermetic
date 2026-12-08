@@ -17,7 +17,8 @@ class LoadNotFoundError(RunNotFoundError):
 
 
 class LoadConflictError(LoadStoreError):
-    """A load run with that id was recorded by someone else, so a person may not replace it."""
+    """A load run with that id was recorded by someone else, so a person may not replace it, or
+    another save of that id landed while this one was being written."""
 
 
 LoadSummaries = list[LoadSummary]  # alias: `list` is shadowed by the method inside the protocol
