@@ -21,6 +21,7 @@ RECOVERY_SHARE = 0.2  # of the budget, at most
 SLACK_S = 1.0  # left unplanned, so steps that run late do not cost the last one
 
 RAMP, CONFIRM, RECOVERY = "ramp", "confirm", "recovery"
+GENERATOR_LIMIT = "generator_limit"  # why a run stopped: it could not send as fast as asked
 
 
 @dataclass(frozen=True)
@@ -107,9 +108,11 @@ class Controller:
         self._confirmed_once = False
         self.stopped_because = "completed"
 
-    def next(self, *, broke: bool = False, outage: bool = False) -> Step | None:
-        """The step to run now, or None when the run is over. `broke` and `outage` describe the
-        step handed out before."""
+    def next(
+        self, *, broke: bool = False, outage: bool = False, limited: bool = False
+    ) -> Step | None:
+        """The step to run now, or None when the run is over. `broke`, `outage` and `limited` (the
+        generator could not offer the rate) describe the step handed out before."""
         last = self._last
         if last is None:
             return self._give(self._plan.levels[0])
@@ -123,6 +126,9 @@ class Controller:
             return self._give(Step(CONFIRM, last.rps, self._plan.confirm_seconds))
         if broke:
             self.stopped_because = "breakpoint_found"
+            return self._give(self._plan.recovery)
+        if limited:  # a higher rate cannot be offered either
+            self.stopped_because = GENERATOR_LIMIT
             return self._give(self._plan.recovery)
         self._level += 1
         if self._level < len(self._plan.levels):

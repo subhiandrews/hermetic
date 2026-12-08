@@ -23,6 +23,7 @@ from hermetic.load.series import Recorder, error_class
 
 STALL_S = 5.0  # how long an unanswered request waits before it counts, with no latency limit
 SETTLING = -1  # the step of a recovery's first half, which nothing is judged by
+BEHIND_S = 0.1  # this late for a request, the generator is not keeping its own schedule
 
 _logger = logging.getLogger(__name__)
 
@@ -109,7 +110,11 @@ class _Run:
             result = await self._step(index, step)
             self.outcome.results.append(result)
             self._on_step(result)
-            step = controller.next(broke=bool(result.verdict.broke), outage=result.verdict.outage)
+            step = controller.next(
+                broke=bool(result.verdict.broke),
+                outage=result.verdict.outage,
+                limited=result.verdict.limited,
+            )
             index += 1
         self.outcome.stopped_because = controller.stopped_because
 
@@ -127,9 +132,15 @@ class _Run:
         while (due := started + number / step.rps) < end:
             await self._clock.sleep(max(0.0, due - self.elapsed()))
             counted = index if due >= judged_from else SETTLING
+            full = len(self._waiting) >= self._max_concurrency
             # Behind its own step's end, the rate was never offered: counted, not sent late.
-            if self.elapsed() >= end or len(self._waiting) >= self._max_concurrency:
-                self.outcome.recorder.skipped(counted, self.elapsed(), target_rps=step.rps)
+            if self.elapsed() >= end or full:
+                # The service's doing only if the limit was full and the generator was on time:
+                # one that is running late lets replies pile up unread, which fills the limit too.
+                behind = not full or self.elapsed() - due > BEHIND_S
+                self.outcome.recorder.skipped(
+                    counted, self.elapsed(), target_rps=step.rps, behind=behind
+                )
             else:
                 token = self.outcome.recorder.sent(counted, self.elapsed(), target_rps=step.rps)
                 task = asyncio.create_task(self._one(token))

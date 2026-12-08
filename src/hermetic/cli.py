@@ -61,6 +61,7 @@ from hermetic.ingest import IngestError, ServiceModel
 from hermetic.ingest import ingest as run_ingest
 from hermetic.load import command as load_command
 from hermetic.load import report as load_report
+from hermetic.load.profile import GENERATOR_LIMIT
 from hermetic.logs import LogSourceError, load_log_sources
 from hermetic.net import LOOPBACK_NAMES, is_header_token
 from hermetic.provision import (
@@ -1151,8 +1152,8 @@ def load(
 
     Only the spec's safe reads are sent, to the target only, inside the time box. Exit code 1
     when a limit was broken (one bad step that did not repeat is not), even if the run could then
-    not be kept or reported; else 2 when it could not be done, kept or reported, or was cut
-    short.
+    not be kept or reported; else 2 when it could not be done, kept or reported, was cut short,
+    or could not send as fast as asked.
     """
     formats = report or ["stdout"]
     try:
@@ -1228,7 +1229,7 @@ def load(
         failed = True
     if any(finding.kind != "unconfirmed_breach" for finding in record.findings):
         raise typer.Exit(code=1)
-    if failed or record.partial:
+    if failed or record.partial or record.stopped_because == GENERATOR_LIMIT:
         raise typer.Exit(code=2)
 
 

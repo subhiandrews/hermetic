@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hermetic.contract.load import LoadRun
+from hermetic.load.profile import GENERATOR_LIMIT
 from hermetic.report.markdown import _escape, _fence
 
 FORMATS = ("stdout", "markdown", "json")
@@ -25,11 +26,16 @@ def _headline(run: LoadRun) -> str:
     )
 
 
+def _nothing_found(run: LoadRun) -> str:
+    reached = "reached" if run.stopped_because == GENERATOR_LIMIT else "run"
+    return f"no limit was broken at the rates that were {reached}"
+
+
 def summary(run: LoadRun) -> list[str]:
     """What the terminal shows."""
     lines = [_headline(run)]
     if not run.findings:
-        lines.append("no limit was broken at the rates that were run")
+        lines.append(_nothing_found(run))
     for finding in run.findings:
         sure = f" ({finding.confidence})" if finding.confidence else ""
         lines.append(f"{finding.kind}: {finding.title}{sure}")
@@ -68,7 +74,7 @@ def render_markdown(run: LoadRun) -> str:
         "## Findings",
     ]
     if not run.findings:
-        lines += ["", "No limit was broken at the rates that were run."]
+        lines += ["", f"{_nothing_found(run).capitalize()}."]
     for finding in run.findings:
         lines += ["", f"### {_escape(finding.title)}", ""]
         if finding.detail:

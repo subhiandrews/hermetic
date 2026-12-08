@@ -112,8 +112,8 @@ def test_a_hung_service_fills_the_concurrency_and_then_nothing_more_is_sent() ->
 
     outcome = _drive(send, max_concurrency=2, slo=LoadSLO(p99_ms=100))
     first = outcome.results[0]
-    assert (first.stats.sent, first.stats.skipped) == (2, 2)
-    assert "saturation" in first.verdict.broke
+    assert (first.stats.sent, first.stats.skipped, first.stats.behind) == (2, 2, 0)
+    assert "saturation" in first.verdict.broke and not first.verdict.limited
     assert outcome.kept == []
 
 
@@ -173,8 +173,29 @@ def test_requests_a_late_generator_could_not_send_are_counted_as_skipped() -> No
 
     outcome = _drive(send, clock=SlowClock())
     first = outcome.results[0]
-    assert (first.stats.sent, first.stats.skipped) == (0, 4)
-    assert "saturation" in first.verdict.broke
+    assert (first.stats.sent, first.stats.skipped, first.stats.behind) == (0, 4, 4)
+    assert first.verdict.broke == () and first.verdict.limited
+    assert outcome.stopped_because == "generator_limit" and not outcome.partial
+    assert [r.step.phase for r in outcome.results] == [RAMP, RECOVERY]
+
+
+class LateClock(FakeClock):
+    """Each sleep that waits at all runs 0.3s over, so requests leave late but in their step."""
+
+    async def sleep(self, seconds: float) -> None:
+        await super().sleep(seconds + 0.3 if seconds else 0)
+
+
+def test_a_full_limit_while_the_generator_runs_late_is_not_the_services_doing() -> None:
+    async def send() -> Reply:
+        await asyncio.Event().wait()
+        raise AssertionError("never answered")  # pragma: no cover
+
+    plan = Plan((Step(RAMP, 10, 1),), 1, Step(RECOVERY, 2, 1))
+    outcome = _drive(send, plan, clock=LateClock(), max_concurrency=1, slo=LoadSLO(p99_ms=60_000))
+    first = outcome.results[0]
+    assert first.stats.behind > first.stats.skipped / 2  # most were due while it was late
+    assert "saturation" not in first.verdict.broke and first.verdict.limited
 
 
 def _operation(path: str = "/pets") -> CanaryOperation:

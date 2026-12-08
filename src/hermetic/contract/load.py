@@ -20,7 +20,8 @@ from hermetic.contract.service import SERVICE_PATTERN
 # `stopped_because` is a plain string too. Known values: completed (the profile ran to its end),
 # budget (the time box ran out), breakpoint_found (a break was confirmed, or a second level broke),
 # drift_confirmed (a soak saw a conclusive slope), outage (the service stopped answering),
-# interrupted (the user stopped it).
+# interrupted (the user stopped it), generator_limit (the load could not be sent as fast as asked,
+# so the rates above what was sent were not tested).
 
 # Caps on the lists of one record. A producer cuts to them and counts what it left out in
 # `series_omitted`, `samples_omitted` and `findings_omitted`; a record past a cap is refused.
