@@ -561,9 +561,11 @@ class _Setup:
 
     url: str
     template: Any
-    environ: Mapping[str, str]
+    environ: Mapping[str, str] = field(repr=False)  # the whole environment: never printed
     timeout: float
-    used: dict[str, str] = field(default_factory=dict)  # the variables the sent body named
+    used: dict[str, str] = field(
+        default_factory=dict, repr=False
+    )  # the variables the sent body named
 
     def sent_values(self) -> set[str]:
         """What the request carried, as text and as JSON would spell it, to be masked."""
@@ -587,7 +589,9 @@ class _Setup:
         if 200 <= status < 300:
             return status, ""
         text = reply.decode("utf-8", errors="replace")
-        shown = mask_prose("".join(c if c.isprintable() else " " for c in text), self.sent_values())
+        # Masked first, while a value with a character that does not print still matches.
+        masked = mask_prose(text, self.sent_values())
+        shown = "".join(c if c.isprintable() else " " for c in masked)
         shown = shown[:MAX_SHOWN_REPLY] + ("..." if len(shown) > MAX_SHOWN_REPLY else "")
         return status, f" ({shown.strip()})" if shown.strip() else ""
 

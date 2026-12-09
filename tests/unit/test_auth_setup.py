@@ -240,6 +240,29 @@ def test_a_setup_the_service_refuses_is_said_with_what_the_service_answered(
     assert PASS not in message and "\x00" not in message  # masked, and printable
 
 
+def test_a_value_with_a_character_that_does_not_print_is_masked_in_a_quoted_reply(
+    service: str, tmp_path: Path
+) -> None:
+    odd = "hunter2" + chr(0xA0) + "pass-1234"  # a no-break space: ASCII rules let it through
+    _Service.signup_status = 422
+    _Service.signup_says = f"bad value {odd} sent"
+    with pytest.raises(AuthError) as caught:
+        resolve(tmp_path, service, [setup_file(tmp_path)], environ={**ENV, "SETUP_PASS": odd})
+    assert "bad value" in str(caught.value)
+    assert "hunter2" not in str(caught.value) and "pass-1234" not in str(caught.value)
+
+
+def test_a_setup_is_never_printed_with_the_environment_it_holds(
+    service: str, tmp_path: Path
+) -> None:
+    from hermetic.execute.auth import _prepare_setup
+
+    setup = _prepare_setup(
+        setup_file(tmp_path), {"A_LONG_SECRET": "marker-value-1234"}, service, 5.0
+    )
+    assert "marker-value-1234" not in repr(setup)
+
+
 def test_a_reply_to_a_setup_that_worked_is_never_quoted(service: str, tmp_path: Path) -> None:
     # the signup answers 201 with a session token, makes nobody the login accepts, and the
     # second login is refused: the message says a user may exist and holds no token
@@ -338,9 +361,8 @@ def test_a_setup_file_must_be_a_small_json_object_that_can_be_read(
 
 def named_setup(tmp_path: Path) -> str:
     """A setup file that names a variable only it uses, SETUP_NAME."""
-    body = {"user": {"username": "${SETUP_NAME}", "email": "${SETUP_USER}", "password": "x"}}
-    body["user"]["password"] = "${SETUP_PASS}"
-    return setup_file(tmp_path, body=body)
+    user = {"username": "${SETUP_NAME}", "email": "${SETUP_USER}", "password": "${SETUP_PASS}"}
+    return setup_file(tmp_path, body={"user": user})
 
 
 def test_a_variable_only_the_setup_names_is_needed_only_when_it_is_sent(
