@@ -184,6 +184,16 @@ def test_a_json_login_uses_a_value_an_earlier_reply_gave_and_is_fetched_again(
     assert {"crumb-1-abcdef", "crumb-3-abcdef", "tok-2-abcdef", "tok-4-abcdef"} <= hidden
 
 
+def test_a_captured_value_is_masked_as_a_form_or_json_would_spell_it(
+    service: str, tmp_path: Path
+) -> None:
+    _Service.csrf_says = "ab/cd+ef=gh-1234"  # + / = are legal in a cookie, and change in a form
+    login = write(tmp_path, DJANGO, steps=[DJANGO["steps"][0], {**DJANGO["steps"][1], "ok": [302]}])
+    auth = resolve([f"login={login}"], service)
+    hidden = auth.all_secrets()
+    assert {"ab/cd+ef=gh-1234", "ab%2Fcd%2Bef%3Dgh-1234"} <= hidden
+
+
 def test_a_variable_that_changes_during_the_run_is_masked_at_the_next_login(
     service: str, tmp_path: Path
 ) -> None:

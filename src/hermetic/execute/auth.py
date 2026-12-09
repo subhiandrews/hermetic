@@ -240,7 +240,10 @@ class FileLogin(Login):
         # Only a marker that a login has run (`ensure` and `headers` look at it): the steps form
         # may capture nothing a person would call a token, such as a CSRF cookie and a session id.
         self._token = next(iter(values.values()))  # a file captures at least one value
+        # A captured value may hold + / or =, and a reply may echo it as JSON or a form spells it.
         self.secrets |= {*values.values(), *self._rendered().values()}
+        self.secrets |= {json.dumps(v)[1:-1] for v in values.values()}
+        self.secrets |= {q for v in values.values() for q in (quote_plus(v), quote(v, safe=""))}
         self._expires_at = None if lifetime is None else time.monotonic() + lifetime
 
 
