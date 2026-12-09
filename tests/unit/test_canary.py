@@ -1279,7 +1279,7 @@ def test_the_petstore_pattern_is_caught_by_the_tolerant_canary_not_the_strict_on
     result = runner.invoke(
         app,
         [
-            "run", str(suite), "--target", service.url, "--service", "svc",
+            "run", str(suite), "--target", service.url, "--service", "svc", "--no-service-checks",
             "--spec", str(model_file), "--no-auth", "--no-fail-on-break",
             "--history-dir", str(tmp_path / "h"),
         ],
@@ -1613,7 +1613,7 @@ def test_the_petstore_pattern_fails_the_run_naming_the_tolerant_canary(
     result = runner.invoke(
         app,
         [
-            "run", str(suite), "--target", service.url, "--service", "svc",
+            "run", str(suite), "--target", service.url, "--service", "svc", "--no-service-checks",
             "--spec", str(tmp_path / "spec.json"), "--no-auth", "--fail-on-break",
             "--history-dir", str(tmp_path / "h"),
         ],

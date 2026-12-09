@@ -24,6 +24,8 @@ MAX_CURLS = 500  # failed tests' curl commands returned at once; the reply says 
 MAX_CURL_CHARS = 1_000_000  # and in total, since one curl carries a whole request body
 # How the id of a response field check's result starts; it is not a test, and sends nothing.
 RESPONSE_CHECK_PREFIX = "security_response_fields::"
+# How the id of a health or telemetry check's result starts; it is not a test of the suite.
+SERVICE_CHECK_PREFIX = "service_check::"
 
 
 class _Frozen(BaseModel):
@@ -104,7 +106,8 @@ class TestResult(_Frozen):
     # Whose fault a failed, errored or skipped test most likely is, read from its requests against
     # the spec (`execute/causes.py`): `unprotected` (an operation the spec protects answered 2xx
     # to a request sent with no credential or a junk one), `test` (it could not set up),
-    # `service` (a 5xx or no answer), `undocumented` (a status the spec does not declare),
+    # `service` (a 5xx or no answer, or a failed health probe), `undocumented` (a status the spec
+    # does not declare),
     # `schema` (a declared status whose body does not match the schema declared for it) or
     # `expectation` (a declared status the test did not expect). None without a spec, when
     # nothing tells, and in older records. `cause_operation` and `cause_status` are what the

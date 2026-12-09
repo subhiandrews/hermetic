@@ -288,6 +288,7 @@ def make_executor(
                     "json",
                     "--timeout",
                     str(request_timeout),
+                    "--no-service-checks",  # only the suite's tests are scored
                     *auth_args,
                 ]
                 try:

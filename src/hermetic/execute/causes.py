@@ -15,8 +15,9 @@ matches in the spec, and the statuses that operation declares. First match wins:
    alternative of which the anonymous client cannot show it went without (`mutualTLS`, a scheme
    the spec does not define).
 2. `service`: the last request got a 5xx, or no answer (the connection was dropped, or nothing
-   accepted it). First of the rest, so a fault of the service is never hidden behind a refused
-   setup the test went on past.
+   accepted it); also any failed health probe (`service_check::`), whatever it was answered,
+   since a probe is no test. First of the rest, so a fault of the service is never hidden behind
+   a refused setup the test went on past.
 3. `test`: a request to another operation, made before the test's own operation was called,
    was refused (4xx): the test could not set up what it needed. A skipped test counts too,
    since such tests often skip when their setup fails.
@@ -46,6 +47,7 @@ from urllib.parse import urlsplit
 from hermetic.contract.record import (
     FIRST_CAUSE,
     RESPONSE_CHECK_PREFIX,
+    SERVICE_CHECK_PREFIX,
     Cause,
     CauseGroup,
     Exchange,
@@ -123,6 +125,17 @@ def _labelled(result: TestResult, routes: Routes, schemes: dict[str, SecuritySch
         or result.test_id.startswith(RESPONSE_CHECK_PREFIX)
     ):
         return result
+    if result.test_id.startswith(SERVICE_CHECK_PREFIX):
+        # A probe is no test: it failed because the service did not answer it with success.
+        last = result.exchanges[-1]
+        return result.model_copy(
+            update={
+                "cause": "service",
+                "cause_detail": result.message,
+                "cause_operation": result.operation_id,
+                "cause_status": last.status_code,
+            }
+        )
     found = _cause(result, routes, schemes)
     if found is None:
         return result
