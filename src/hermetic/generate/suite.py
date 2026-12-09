@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from hermetic import coded_tests, input_checks
+from hermetic import coded_tests, idempotency_checks, input_checks
 from hermetic.coded_tests import CodedTestError
 from hermetic.contract.record import SuiteChange
 from hermetic.diffing import SuitePlan, plan_changes
@@ -111,6 +111,7 @@ def pending_changes(
     access: AccessFile | None = None,
     security: bool = False,
     inputs: bool = False,
+    idempotency: bool = False,
 ) -> list[SuiteChange]:
     """What `generate_suite` would add, rewrite or drop now, without asking an author or writing.
 
@@ -124,6 +125,7 @@ def pending_changes(
     try:
         probes = security_plan(model, suite_dir, enabled=security)
         checks = input_checks.plan(model, suite_dir, enabled=inputs)
+        repeats = idempotency_checks.plan(model, suite_dir, enabled=idempotency)
     except CodedTestError as exc:
         raise GenerateError(str(exc)) from exc
     manifest = load_manifest(suite_dir / MANIFEST_NAME)
@@ -165,7 +167,12 @@ def pending_changes(
         )
         for entry in plan.dropped
     )
-    return [*changes, *security_pending(probes), *coded_tests.pending(checks)]
+    return [
+        *changes,
+        *security_pending(probes),
+        *coded_tests.pending(checks),
+        *coded_tests.pending(repeats),
+    ]
 
 
 def generate_suite(
@@ -180,6 +187,7 @@ def generate_suite(
     failures: list[OperationFailure] | None = None,
     security: bool = False,
     inputs: bool = False,
+    idempotency: bool = False,
 ) -> list[SuiteChange]:
     """Bring the suite in `suite_dir` in line with the spec and return what changed.
 
@@ -191,7 +199,8 @@ def generate_suite(
     With `security`, the authentication probes of `hermetic.security` are brought in line with
     the spec as well, after the functional tests, and their changes are returned with theirs.
 
-    With `inputs`, so are the input checks of `hermetic.input_checks`.
+    With `inputs`, so are the input checks of `hermetic.input_checks`, and with `idempotency` the
+    idempotency checks of `hermetic.idempotency_checks`.
 
     Every new test is authored and validated before any file is written, so an authoring or
     validation failure leaves the suite and the manifest as they were, and the first one in
@@ -208,6 +217,7 @@ def generate_suite(
     try:
         probes = security_plan(model, suite_dir, enabled=security)
         checks = input_checks.plan(model, suite_dir, enabled=inputs)
+        repeats = idempotency_checks.plan(model, suite_dir, enabled=idempotency)
     except CodedTestError as exc:
         raise GenerateError(str(exc)) from exc
     manifest_path = suite_dir / MANIFEST_NAME
@@ -356,6 +366,7 @@ def generate_suite(
     save_manifest(manifest_path, Manifest(entries=entries))
     changes.extend(security_apply(probes, suite_dir))  # code writes them: free to redo
     changes.extend(coded_tests.apply(checks, suite_dir))
+    changes.extend(coded_tests.apply(repeats, suite_dir))
     return changes
 
 

@@ -304,7 +304,7 @@ def test_run_passes_the_model_option_to_the_author(
     command = [
         "run", str(tmp_path / "suite"), "--target", server, "--service", "svc",
         "--spec", str(PETSTORE), "--no-auth", "--generate",
-            "--no-security", "--no-input-checks",
+            "--no-security", "--no-input-checks", "--no-idempotency-checks",
         "--history-dir", str(tmp_path / "h"), "--model", "opus",
     ]  # fmt: skip
     result = runner.invoke(app, command)
@@ -416,7 +416,7 @@ def test_a_run_records_what_wrote_its_tests(
         [
             "run", str(tmp_path / "suite"), "--target", server, "--service", "svc",
             "--spec", str(PETSTORE), "--no-auth", "--generate",
-            "--no-security", "--no-input-checks",
+            "--no-security", "--no-input-checks", "--no-idempotency-checks",
             "--history-dir", str(history),
         ],
     )  # fmt: skip

@@ -97,7 +97,7 @@ def file_name(operation: Operation) -> str:
     return PREFIX + file_name_for(operation.operation_id).removeprefix("test_")
 
 
-def _is_json(media_type: str) -> bool:
+def is_json_media(media_type: str) -> bool:
     base = media_type.split(";")[0].strip().lower()
     return base == "application/json" or base.endswith("+json")
 
@@ -163,7 +163,7 @@ class _Body:
     closed: list[Field]
 
 
-def _walk(schema: dict[str, Any]) -> _Body:
+def walk_schema(schema: dict[str, Any]) -> _Body:
     """Every field of the body, level by level. Only a required object is entered: breaking a
     field of an optional one would also send the object without its other fields."""
     body = _Body([], [])
@@ -183,7 +183,7 @@ def _walk(schema: dict[str, Any]) -> _Body:
 
 def cases(schema: dict[str, Any], *, required_body: bool) -> list[Case]:
     """The bad bodies for `schema`, the broadest first."""
-    body = _walk(schema)
+    body = walk_schema(schema)
     found: list[Case] = []
     if required_body:
         found.append(("no_body", "none", (), None))
@@ -213,7 +213,7 @@ def cases(schema: dict[str, Any], *, required_body: bool) -> list[Case]:
     return found
 
 
-def _valid_body(fields: list[tuple[Field, dict[str, Any], bool]]) -> dict[str, Any]:
+def valid_body(fields: list[tuple[Field, dict[str, Any], bool]]) -> dict[str, Any]:
     """The smallest valid body: every required field, level by level.
 
     Built from the same fields the cases break, so a `required` list kept in another `allOf`
@@ -232,14 +232,14 @@ def _valid_body(fields: list[tuple[Field, dict[str, Any], bool]]) -> dict[str, A
     return body
 
 
-def _unique(schema: dict[str, Any]) -> list[tuple[Field, str]]:
+def unique_fields(schema: dict[str, Any]) -> list[tuple[Field, str]]:
     """The required string fields that can take a new value each time, as templates.
 
     A service that refuses a duplicate name would otherwise refuse every request after the
     first, whatever is wrong with it.
     """
     found: list[tuple[Field, str]] = []
-    for path, sub, required in _walk(schema).fields:
+    for path, sub, required in walk_schema(schema).fields:
         if not required or _type(sub)[0] != "string" or {"enum", "const", "pattern"} & set(sub):
             continue
         form = sub.get("format")
@@ -254,7 +254,7 @@ def _unique(schema: dict[str, Any]) -> list[tuple[Field, str]]:
     return found
 
 
-def _unlikely(parameter: Parameter) -> Parameter:
+def unlikely_id(parameter: Parameter) -> Parameter:
     """A free-text path id that no record has, in place of the sampler's `string`."""
     schema = parameter.json_schema
     if parameter.location != "path" or not isinstance(schema, dict):
@@ -267,8 +267,8 @@ def _unlikely(parameter: Parameter) -> Parameter:
     return parameter.model_copy(update={"json_schema": {"const": NO_SUCH_ID}})
 
 
-def _safe_id(parameter: Parameter) -> bool:
-    """Whether the value sent for this path parameter (after `_unlikely`) is no real record's."""
+def is_safe_id(parameter: Parameter) -> bool:
+    """Whether the value sent for this path parameter (after `unlikely_id`) is no real record's."""
     schema = parameter.json_schema
     if not isinstance(schema, dict):
         return False
@@ -329,7 +329,7 @@ def parameter_cases(
 
 
 @dataclass(frozen=True)
-class _Request:
+class ValidRequest:
     """The valid request without its body: what goes where."""
 
     ids: dict[str, str]  # path placeholder -> value
@@ -346,9 +346,9 @@ def _read_id(schema: Any, drawn: Any) -> Any:
     return 1 if _whole(drawn) and drawn == 0 else drawn
 
 
-def _request(
+def valid_request(
     operation: Operation, parameters: list[Parameter], carriers: frozenset[str]
-) -> _Request:
+) -> ValidRequest:
     """The required parameters' values. A read may name real records, so it is sent the spec's
     examples; a write is not, and its path ids are ones no record is likely to have."""
     reads = operation.method == "GET"
@@ -380,7 +380,7 @@ def _request(
             cookies.append(f"{name}={text_value(sent(parameter))}")
     if cookies:
         headers["Cookie"] = "; ".join(cookies)
-    return _Request(ids, params, headers)
+    return ValidRequest(ids, params, headers)
 
 
 def _skipped(mark: list[str], reason: str) -> str:
@@ -406,7 +406,7 @@ def _in_turn(first: list[Case], second: list[Case]) -> list[Case]:
     return mixed + first[shorter:] + second[shorter:]
 
 
-def _identifier(name: str) -> str:
+def identifier(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name)[:60]
 
 
@@ -418,7 +418,7 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         return None
     body = operation.request_body if method != "GET" else None
     content = body.content if body else {}
-    media = [schema for name, schema in content.items() if _is_json(name)]
+    media = [schema for name, schema in content.items() if is_json_media(name)]
     if body is not None and body.required and not media:
         return None  # a form or a file cannot be built from the spec
     schema = media[0] if media and isinstance(media[0], dict) else None
@@ -443,19 +443,19 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         if not writes and looks_like_it_has_an_effect(operation):
             return _skipped(mark, SKIPPED_EFFECT)
         if writes:
-            parameters = [_unlikely(p) for p in parameters]
+            parameters = [unlikely_id(p) for p in parameters]
             ids = [p for p in parameters if p.location == "path"]
             if method != "POST" and not ids:
                 return _skipped(mark, SKIPPED)
             if not ids and not media:
                 return _skipped(mark, SKIPPED_ACTION)
-            if not all(_safe_id(p) for p in ids):
+            if not all(is_safe_id(p) for p in ids):
                 return _skipped(mark, SKIPPED_ID)
-        request = _request(operation, parameters, carriers)
-        fields = _walk(schema).fields if schema else []
+        request = valid_request(operation, parameters, carriers)
+        fields = walk_schema(schema).fields if schema else []
         valid = None
         if fields:
-            valid = _valid_body(fields)
+            valid = valid_body(fields)
         elif media:
             valid = sample(without_examples(for_request(schema)))
     except ProvisionError:
@@ -465,7 +465,7 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
     refuses = any(r.status.upper() in ("400", "422", "4XX") for r in operation.responses)
     names: list[str] = []
     for case in found:
-        name = _identifier(case[0])
+        name = identifier(case[0])
         names.append(name if name not in names else f"{name}_{len(names)}")
     lines = [
         MARKER,
@@ -482,7 +482,7 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         f"HEADERS = {request.headers!r}",
         f"HAS_BODY = {has_body!r}",
         f"BODY = {valid!r}  # the valid body",
-        f"UNIQUE = {_unique(schema) if schema else []!r}  # fields given a new value each time",
+        f"UNIQUE = {unique_fields(schema) if schema else []!r}  # given a new value each time",
         f"DECLARES_REFUSAL = {refuses!r}  # the spec declares a 400, 422 or 4XX",
         f"UNRELATED = {UNRELATED!r}  # refusals that say nothing of what was wrong",
         f"CASES = {found!r}",
