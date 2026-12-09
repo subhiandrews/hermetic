@@ -825,3 +825,14 @@ def test_lists_objects_and_content_go_out_as_openapi_says(tmp_path: Path) -> Non
     }
     assert constant(source, "HEADERS") == {"X-Filter": "a,0", "X-Many": "0", "Cookie": "c=0"}
     assert constant(source, "IDS") == {"id": "a,0", "tag": "string"}
+
+
+def test_the_words_and_names_the_dashboard_reads_are_written(tmp_path: Path) -> None:
+    # frontend/src/lib/inputChecks.ts bundles alike failures by these: change them together.
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", USER)}})
+    assert file_name(model.operations[0]).startswith("test_input_check_")
+    source = render(model.operations[0], model)
+    assert source is not None
+    assert "def test_input_bad_request(" in source
+    assert "{name}: the service answered {status}'" in source
+    assert "the bad request was accepted with {status}'" in source

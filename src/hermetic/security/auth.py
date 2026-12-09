@@ -15,6 +15,7 @@ starts with `MARKER`: only a file that does is ever overwritten or deleted here.
 from __future__ import annotations
 
 import base64
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +26,7 @@ from hermetic import coded_tests
 from hermetic.contract.record import SuiteChange
 from hermetic.diffing.manifest import file_name_for
 from hermetic.ingest import ServiceModel
-from hermetic.ingest.models import Operation, SecurityScheme
+from hermetic.ingest.models import Operation, Parameter, SecurityScheme
 from hermetic.provision.compose import ProvisionError
 from hermetic.provision.stubs import sample
 
@@ -153,7 +154,13 @@ def path_value(schema: Any) -> Any:
     return big if big >= value else value
 
 
-def _text(value: Any) -> str:
+def text_value(value: Any) -> str:
+    """A parameter's value as it goes into a path or a header (OpenAPI's `simple` style): a list
+    or an object is joined with commas, never written in Python's own spelling."""
+    if isinstance(value, list):
+        return ",".join(text_value(item) for item in value)
+    if isinstance(value, dict):
+        return ",".join(f"{key},{text_value(item)}" for key, item in value.items())
     if value is None:
         return "string"  # a schema with no type: nothing the spec drew, so a plain string
     if isinstance(value, bool):
@@ -178,6 +185,24 @@ def _json_body(operation: Operation) -> tuple[bool, Any]:
     return False, None
 
 
+def wire_value(parameter: Parameter, drawn: Any) -> Any:
+    """`drawn` as the parameter carries it: one described with `content` as its JSON text."""
+    if parameter.media_type is None:
+        return drawn
+    return json.dumps("string" if drawn is None else drawn, default=str)
+
+
+def put_query(params: dict[str, Any], name: str, value: Any) -> None:
+    """Add a query parameter as OpenAPI's default has it: an object as a key of its own each, a
+    list as the name once for each item."""
+    if isinstance(value, dict):
+        params.update({key: text_value(item) for key, item in value.items()})
+    elif isinstance(value, list):
+        params[name] = [text_value(item) for item in value]
+    else:
+        params[name] = "string" if value is None else value
+
+
 def build_probe(operation: Operation, credentials: frozenset[str] = frozenset()) -> Probe | None:
     """The request, valid but for its credential, or None when the spec does not allow one.
 
@@ -192,7 +217,7 @@ def build_probe(operation: Operation, credentials: frozenset[str] = frozenset())
         p.name: path_value(p.json_schema) for p in operation.parameters if p.location == "path"
     }
     path = _PATH_PARAMETER.sub(
-        lambda m: quote(_text(values.get(m.group(1), BIG_ID)), safe=""), operation.path
+        lambda m: quote(text_value(values.get(m.group(1), BIG_ID)), safe=""), operation.path
     )
     params: dict[str, Any] = {}
     headers: dict[str, str] = {}
@@ -202,13 +227,13 @@ def build_probe(operation: Operation, credentials: frozenset[str] = frozenset())
             continue
         if parameter.name.lower() in credentials | {"authorization"}:
             continue
-        value = sample(without_examples(for_request(parameter.json_schema)))
+        value = wire_value(parameter, sample(without_examples(for_request(parameter.json_schema))))
         if parameter.location == "query":
-            params[parameter.name] = "string" if value is None else value
+            put_query(params, parameter.name, value)
         elif parameter.location == "header":
-            headers[parameter.name] = _text(value)
+            headers[parameter.name] = text_value(value)
         else:
-            cookies.append(f"{parameter.name}={_text(value)}")
+            cookies.append(f"{parameter.name}={text_value(value)}")
     if cookies:
         headers["Cookie"] = "; ".join(cookies)
     return Probe(operation.method, path, params, headers, body)

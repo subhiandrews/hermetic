@@ -245,6 +245,10 @@ A run recorded with a spec carries what it exercised of that spec. The run page 
 
 A run given `--coverage` (a report of the service's own code, see `docs/writing-coverage-sources.md`) also has a "Code coverage" panel on its page: lines and branches as covered of total with a percent, and the files with the most lines not run in a collapsed list. It says that it shows that code ran, not that a test checked what it did. When the report could not be read the panel gives the reason instead. The history page has a "Code lines run" column per run and, when the latest run has the figure, a tile; a run without it shows a dash and no panel. Every value, file names included, is drawn as text.
 
+## Input checks on the run page
+
+Failed input checks (see `docs/architecture.md`, Generate and diff) of one operation that ended the same way, with the same cause and logged error, are shown as one row, such as "13 bad requests answered 500", which opens onto the tests. One fault often accounts for all of them, though nothing proves it. The group headings still count tests, and only what has been loaded so far is put together.
+
 ## What the pages show about load runs
 
 A load run (`hermetic load`, stress or soak) sent to the dashboard is listed on the service's "Load runs" page, linked from its history page: when it ran, its kind, how much of its time budget it used, why it stopped, its peak rate (the most requests completed without an error in any one second) and its findings. A service that has load runs and no test run is listed under "Services with load runs only" on the Services page, which reads the newest 500 load runs of all services.
