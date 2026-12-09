@@ -379,6 +379,19 @@ def test_login_requests_find_the_run_own_login_under_the_base_path(tmp_path: Pat
     assert login_requests(["bearer=X"], "http://h:1/api") == frozenset()
 
 
+def test_every_step_of_a_login_is_the_run_own_request(tmp_path: Path) -> None:
+    steps = {
+        "steps": [
+            {"request": "GET /csrf", "capture": {"c": "cookie:csrftoken"}},
+            {"request": "POST /items", "headers": ["X-CSRFToken: {c}"], "capture": {"t": "/id"}},
+        ],
+        "headers": ["Authorization: Bearer {t}", "X-CSRFToken: {c}"],
+    }
+    (tmp_path / "steps.json").write_text(json.dumps(steps), encoding="utf-8")
+    found = login_requests([f"login={tmp_path / 'steps.json'}"], "http://h:1/api")
+    assert found == {("GET", "/api/csrf"), ("POST", "/api/items")}
+
+
 def test_a_bad_login_file_is_a_one_line_error(tmp_path: Path) -> None:
     (tmp_path / "bad.json").write_text("{}")
     with pytest.raises(EvalError, match="--auth login="):

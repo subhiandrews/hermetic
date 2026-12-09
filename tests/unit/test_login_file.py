@@ -18,7 +18,7 @@ from hermetic.execute.auth import (
     MAX_LOGIN_FILE_BYTES,
     Auth,
     AuthError,
-    login_file_path,
+    login_file_requests,
     resolve_auth,
 )
 from hermetic.history import AuthUse, FileRunStore
@@ -674,13 +674,13 @@ def test_an_identity_login_run_records_each_use_with_its_identity(
     assert [(u.scheme, u.identity) for u in record.auth] == [("login", None), ("login", "second")]
 
 
-def test_login_file_path_is_the_path_the_login_posts_to_and_refuses_what_the_run_refuses(
+def test_login_file_requests_are_what_the_login_sends_and_refuse_what_the_run_refuses(
     tmp_path: Path,
 ) -> None:
     good = tmp_path / "login.json"
     good.write_text(json.dumps(DEFAULT), encoding="utf-8")
-    assert login_file_path(str(good)) == "/users/login"
+    assert login_file_requests(str(good)) == (("POST", "/users/login"),)
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({**DEFAULT, "request": "GET /users/login"}), encoding="utf-8")
     with pytest.raises(AuthError, match="not POST"):
-        login_file_path(str(bad))
+        login_file_requests(str(bad))
