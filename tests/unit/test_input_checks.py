@@ -670,3 +670,23 @@ def test_a_parameter_with_no_type_and_a_boolean_body_schema_are_plain(tmp_path: 
     assert constant(source, "HEADERS") == {"X-H": "string"}
     names = [case[0] for case in constant(source, "CASES")]
     assert names == ["broken_json", "missing_query_q", "missing_header_X-H", "no_body"]
+
+
+@pytest.mark.parametrize(
+    ("schema", "sent"),
+    [
+        ({"type": "integer"}, "1"),
+        ({"type": "integer", "maximum": 0}, "0"),
+        ({"type": "integer", "default": 0}, "0"),
+        ({"type": "integer", "minimum": 5}, "5"),
+        ({"type": "string"}, "string"),
+    ],
+)
+def test_a_read_asks_for_a_record_likely_to_exist(
+    tmp_path: Path, schema: dict[str, Any], sent: str
+) -> None:
+    source = source_of(tmp_path, "get", read_op(param("id", "path", schema)), "/users/{id}")
+    if schema["type"] == "string":
+        assert source is None  # a plain string path has nothing to get wrong
+        return
+    assert source is not None and constant(source, "IDS") == {"id": sent}

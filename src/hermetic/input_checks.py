@@ -326,6 +326,17 @@ class _Request:
     headers: dict[str, str]
 
 
+def _read_id(schema: Any, drawn: Any) -> Any:
+    """The id a read asks for. The sampler's 0 is rarely a record, so 1 where the spec states no
+    value of its own and allows it: a read that finds something shows more."""
+    if not isinstance(schema, dict) or {"example", "examples", "default", "enum"} & set(schema):
+        return drawn
+    maximum = schema.get("maximum")
+    if _whole(drawn) and drawn == 0 and not (_whole(maximum) and maximum < 1):
+        return 1
+    return drawn
+
+
 def _request(
     operation: Operation, parameters: list[Parameter], carriers: frozenset[str]
 ) -> _Request:
@@ -345,7 +356,8 @@ def _request(
         name, where = parameter.name, parameter.location
         if where == "path":
             schema = parameter.json_schema
-            ids[name] = _text(value(schema) if reads else path_value(schema))
+            drawn = _read_id(schema, value(schema)) if reads else path_value(schema)
+            ids[name] = _text(drawn)
         elif not parameter.required or name.lower() in carriers:
             continue
         elif where == "query":
