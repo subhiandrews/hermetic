@@ -1,18 +1,19 @@
-"""Input checks: tests, written by code from the spec, that a bad request body is refused.
+"""Input checks: tests, written by code from the spec, that a bad request is refused.
 
-For every operation that takes a JSON body, one module sends the smallest valid body the spec
-gives, then bodies that are each wrong in one way: a required field left out, a field of the wrong
-type, a null, a value outside its enum or its bounds, a field a closed object does not have, an
-empty body. A server error or a dropped connection always fails. A bad body that is accepted fails
-where the spec declares a 400, 422 or 4XX for the operation, and is a warning where it does not.
-Where the valid body was refused too, or the answer is one that says nothing of the body (a
-redirect, 401, 403, 404, 409, 429), the result says that nothing was shown.
+For every operation that takes parameters or a JSON body, one module sends the smallest valid
+request the spec gives, then requests that are each wrong in one way: a body that is not JSON, a
+required parameter or field left out, a value of the wrong type, a null, a value outside its enum
+or its bounds, a field a closed object does not have, an empty body. A server error or a dropped
+connection always fails. A bad request that is accepted fails where the spec declares a 400, 422
+or 4XX for the operation, and is a warning where it does not. Where the valid request was refused
+too, or the answer is one that says nothing of what was wrong (a redirect, 401, 403, 409, 429,
+and 404 unless it is the path that is wrong), the result says that nothing was shown.
 
-A bad body can be accepted and change data, so a PUT, PATCH or DELETE with no id in its path (it
-acts on whatever the caller is) is skipped. A path id is given a value no record is likely to
-have, and an operation, a POST too, whose id cannot be made so (named values, a pattern, a
-maximum) is skipped. The tests run after every other test, so one that leaves the service broken
-does not fail the ones that came before.
+A bad write can be accepted and change data, so a PUT, PATCH or DELETE with no id in its path
+(it acts on whatever the caller is) is skipped. A write's path id is given a value no record is
+likely to have, and a write, a POST too, whose id cannot be made so (named values, a pattern, a
+maximum) is skipped. A GET changes nothing, so it is sent the spec's examples. The tests run
+after every other test, so one that leaves the service broken does not fail the ones before it.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ from hermetic.provision.compose import ProvisionError
 from hermetic.provision.stubs import sample
 from hermetic.security.auth import (
     BIG_ID,
-    build_probe,
     for_request,
     path_value,
     without_examples,
@@ -47,12 +47,12 @@ KIND = coded_tests.Kind(
     marker=MARKER,
     prefix=PREFIX,
     what="input check",
-    added="input checks for an operation that takes a JSON body",
+    added="input checks for an operation that takes parameters or a JSON body",
     modified="the operation changed in the spec",
-    dropped="the operation was removed, or no longer takes a JSON object body",
+    dropped="the operation was removed, or no longer takes anything to get wrong",
 )
 SKIPPED = (
-    "not sent: with no id in the path this acts on the caller's own record, which a bad body "
+    "not sent: with no id in the path this acts on the caller's own record, which a bad request "
     "that is accepted could change"
 )
 SKIPPED_BUILD = (
@@ -60,10 +60,13 @@ SKIPPED_BUILD = (
 )
 SKIPPED_ID = (
     "not sent: the spec limits the id in the path to values a real record may have, which a bad "
-    "body that is accepted could change"
+    "request that is accepted could change"
 )
-# Answers that refuse a request without saying anything of its body.
+# Answers that refuse a request without saying anything of what was wrong with it. A 404 does
+# say something when it is the path that is wrong.
 UNRELATED = (401, 403, 404, 409, 429)
+BROKEN_JSON = '{"hermetic": '
+_PLACEHOLDER = re.compile(r"\{([^{}/]+)\}")
 _WRONG_TYPE: dict[str, Any] = {
     "string": 12345,
     "integer": "not-a-number",
@@ -73,7 +76,8 @@ _WRONG_TYPE: dict[str, Any] = {
     "object": "not-an-object",
 }
 
-# (name, what was done, path to the field, value): how one bad body differs from the valid one.
+# (name, what was done, where, value): how one bad request differs from the valid one. `where`
+# is the path to a body field, or (location, name) of a parameter.
 Field = tuple[str, ...]
 Case = tuple[str, str, Field, Any]
 
@@ -82,13 +86,9 @@ def file_name(operation: Operation) -> str:
     return PREFIX + file_name_for(operation.operation_id).removeprefix("test_")
 
 
-def _json_schema(operation: Operation) -> dict[str, Any] | None:
-    body = operation.request_body
-    for media_type, schema in (body.content if body else {}).items():
-        base = media_type.split(";")[0].strip().lower()
-        if (base == "application/json" or base.endswith("+json")) and isinstance(schema, dict):
-            return schema
-    return None
+def _is_json(media_type: str) -> bool:
+    base = media_type.split(";")[0].strip().lower()
+    return base == "application/json" or base.endswith("+json")
 
 
 def _object(schema: Any, depth: int = 0) -> tuple[dict[str, Any], set[str], bool]:
@@ -171,7 +171,7 @@ def _walk(schema: dict[str, Any]) -> _Body:
 
 
 def cases(schema: dict[str, Any], *, required_body: bool) -> list[Case]:
-    """The bad bodies for `schema`, the broadest first. A module holds the first `MAX_CASES`."""
+    """The bad bodies for `schema`, the broadest first."""
     body = _walk(schema)
     found: list[Case] = []
     if required_body:
@@ -279,6 +279,87 @@ def _safe_id(parameter: Parameter) -> bool:
         return False
 
 
+def _text(value: Any) -> str:
+    """A parameter's value as it goes into a URL or a header."""
+    if value is None:
+        return "string"  # a schema with no type: a plain string
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def parameter_cases(parameters: list[Parameter], carriers: frozenset[str]) -> list[Case]:
+    """The bad values for the path, query and header parameters. A credential is left alone."""
+    found: list[Case] = []
+    for parameter in parameters:
+        where, name, schema = parameter.location, parameter.name, parameter.json_schema
+        if where == "cookie" or name.lower() in carriers or parameter.media_type is not None:
+            continue
+        if parameter.required and where != "path":
+            found.append((f"missing_{where}_{name}", "param_drop", (where, name), None))
+        if not isinstance(schema, dict):
+            continue
+        kind = _type(schema)[0]
+        bad: list[Case] = []
+        if kind in ("integer", "number", "boolean"):
+            # Text is any string's own type, so only these can be sent the wrong one.
+            label = f"wrong_type_{where}_{name}"
+            bad.append((label, "set", (where, name), _WRONG_TYPE[kind]))
+        if kind == "string" and isinstance(schema.get("enum"), list):
+            label = f"outside_enum_{where}_{name}"
+            bad.append((label, "set", (where, name), "hermetic-not-in-enum"))
+        elif kind is not None:
+            bad += _bounds((where, name), schema, kind)
+        for label, _, at, value in bad:
+            if where == "path" and _text(value) == "":
+                continue  # an empty segment is another route, perhaps the whole collection
+            found.append((label, "param_set", at, _text(value)))
+    return found
+
+
+@dataclass(frozen=True)
+class _Request:
+    """The valid request without its body: what goes where."""
+
+    ids: dict[str, str]  # path placeholder -> value
+    params: dict[str, Any]
+    headers: dict[str, str]
+
+
+def _request(
+    operation: Operation, parameters: list[Parameter], carriers: frozenset[str]
+) -> _Request:
+    """The required parameters' values. A read may name real records, so it is sent the spec's
+    examples; a write is not, and its path ids are ones no record is likely to have."""
+    reads = operation.method == "GET"
+
+    def value(schema: Any) -> Any:
+        view = for_request(schema)
+        return sample(view if reads else without_examples(view))
+
+    ids = {name: str(BIG_ID) for name in _PLACEHOLDER.findall(operation.path)}
+    params: dict[str, Any] = {}
+    headers: dict[str, str] = {}
+    cookies: list[str] = []
+    for parameter in parameters:
+        name, where = parameter.name, parameter.location
+        if where == "path":
+            schema = parameter.json_schema
+            ids[name] = _text(value(schema) if reads else path_value(schema))
+        elif not parameter.required or name.lower() in carriers:
+            continue
+        elif where == "query":
+            drawn = value(parameter.json_schema)
+            params[name] = "string" if drawn is None else drawn
+        elif where == "header":
+            headers[name] = _text(value(parameter.json_schema))
+        else:
+            cookies.append(f"{name}={_text(value(parameter.json_schema))}")
+    if cookies:
+        headers["Cookie"] = "; ".join(cookies)
+    return _Request(ids, params, headers)
+
+
 def _skipped(mark: list[str], reason: str) -> str:
     return "\n".join(
         [
@@ -302,32 +383,48 @@ def _identifier(name: str) -> str:
 def render(operation: Operation, model: ServiceModel) -> str | None:
     """The module of input checks for `operation`, or None when none apply. One that cannot be
     built, or must not be sent, is a module with a skipped test that says why."""
-    schema = _json_schema(operation)
-    if schema is None or operation.method not in ("POST", "PUT", "PATCH", "DELETE"):
+    method = operation.method
+    if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
         return None
-    mark = [f"@pytest.mark.operation({operation.operation_id!r})", "@pytest.mark.hermetic_last"]
-    parameters = [_unlikely(p) for p in operation.parameters]
-    ids = [p for p in parameters if p.location == "path"]
-    if operation.method != "POST" and not ids:
-        return _skipped(mark, SKIPPED)
-    if not all(_safe_id(p) for p in ids):
-        return _skipped(mark, SKIPPED_ID)
+    body = operation.request_body if method != "GET" else None
+    content = body.content if body else {}
+    media = [schema for name, schema in content.items() if _is_json(name)]
+    if body is not None and body.required and not media:
+        return None  # a form or a file cannot be built from the spec
+    schema = media[0] if media and isinstance(media[0], dict) else None
     # A parameter that carries a credential is left to the run's own, never sampled over it.
     carriers = frozenset(s.name.lower() for s in model.security_schemes.values() if s.name)
-    assert operation.request_body is not None  # it has a JSON schema
+    carriers |= {"authorization"}
+    mark = [f"@pytest.mark.operation({operation.operation_id!r})", "@pytest.mark.hermetic_last"]
     try:
-        every = cases(schema, required_body=operation.request_body.required)
-        found = every[:MAX_CASES]
-        fields = _walk(schema).fields
-        body = _valid_body(fields)
-        # The same path, query and header values as a probe: required ones only, and ids that
-        # no record is likely to have. The body is built here, so an optional one counts too.
-        bare = {"request_body": None, "parameters": parameters}
-        probe = build_probe(operation.model_copy(update=bare), carriers)
+        every: list[Case] = []
+        if media:
+            every.append(("broken_json", "raw", (), BROKEN_JSON))
+        every += parameter_cases(operation.parameters, carriers)
+        if media:
+            assert body is not None  # it has a media type
+            every += cases(schema or {}, required_body=body.required)
+        if not every:
+            return None
+        parameters = operation.parameters
+        if method != "GET":
+            parameters = [_unlikely(p) for p in parameters]
+            ids = [p for p in parameters if p.location == "path"]
+            if method != "POST" and not ids:
+                return _skipped(mark, SKIPPED)
+            if not all(_safe_id(p) for p in ids):
+                return _skipped(mark, SKIPPED_ID)
+        request = _request(operation, parameters, carriers)
+        fields = _walk(schema).fields if schema else []
+        valid = None
+        if fields:
+            valid = _valid_body(fields)
+        elif media:
+            valid = sample(without_examples(for_request(schema)))
     except ProvisionError:
         return _skipped(mark, SKIPPED_BUILD)
-    if not fields or probe is None:
-        return None
+    found = every[:MAX_CASES]
+    has_body = bool(media) and (valid is not None or bool(body and body.required))
     refuses = any(r.status.upper() in ("400", "422", "4XX") for r in operation.responses)
     names: list[str] = []
     for case in found:
@@ -337,21 +434,24 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         MARKER,
         "import copy",
         "import uuid",
+        "from urllib.parse import quote",
         "",
         "import pytest",
         "",
-        f"METHOD = {probe.method!r}",
-        f"PATH = {probe.path!r}",
-        f"PARAMS = {probe.params!r}",
-        f"HEADERS = {probe.headers!r}",
-        f"BODY = {body!r}  # the valid body",
-        f"UNIQUE = {_unique(schema)!r}  # fields given a new value in every request",
+        f"METHOD = {method!r}",
+        f"PATH = {operation.path!r}",
+        f"IDS = {request.ids!r}  # what goes into the path",
+        f"PARAMS = {request.params!r}",
+        f"HEADERS = {request.headers!r}",
+        f"HAS_BODY = {has_body!r}",
+        f"BODY = {valid!r}  # the valid body",
+        f"UNIQUE = {_unique(schema) if schema else []!r}  # fields given a new value each time",
         f"DECLARES_REFUSAL = {refuses!r}  # the spec declares a 400, 422 or 4XX",
-        f"UNRELATED = {UNRELATED!r}  # refusals that say nothing of the body",
+        f"UNRELATED = {UNRELATED!r}  # refusals that say nothing of what was wrong",
         f"CASES = {found!r}",
         f"LEFT_OUT = {len(every) - len(found)}  # cases over the cap, not sent",
         f"NAMES = {names!r}",
-        "_VALID = []  # the status the valid body got, once it has been sent",
+        "_VALID = []  # the status the valid request got, once it has been sent",
         "",
         "",
         "def _parent(body, path):",
@@ -369,52 +469,75 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "    return body",
         "",
         "",
-        "def _send(client, **body):",
-        "    return client.request(METHOD, PATH, params=PARAMS, headers=HEADERS, **body)",
+        "def _send(client, ids, params, headers, **body):",
+        "    path = PATH",
+        "    for name, value in ids.items():",
+        "        path = path.replace('{' + name + '}', quote(value, safe=''))",
+        "    return client.request(METHOD, path, params=params, headers=headers, **body)",
         "",
         "",
         "def _valid(client):",
         "    if not _VALID:",
         "        _VALID.append(None)  # sent once, even when no answer comes",
-        "        _VALID[0] = _send(client, json=_body()).status_code",
+        "        body = {'json': _body()} if HAS_BODY else {}",
+        "        _VALID[0] = _send(client, IDS, PARAMS, HEADERS, **body).status_code",
         "    if _VALID[0] is None:",
-        "        pytest.skip('the valid body got no answer, so nothing more is sent')",
+        "        pytest.skip('the valid request got no answer, so nothing more is sent')",
         "    return _VALID[0]",
         "",
         "",
         *mark,
-        "def test_input_valid_body(hermetic_client, hermetic_warn):",
+        "def test_input_valid_request(hermetic_client, hermetic_warn):",
         "    if LEFT_OUT:  # said first: the request below may fail or get no answer",
-        "        hermetic_warn(f'{LEFT_OUT} further bad bodies were left out: over the cap')",
+        "        hermetic_warn(f'{LEFT_OUT} further bad requests were left out: over the cap')",
         "    status = _valid(hermetic_client)",
-        "    assert status < 500, f'the service answered {status} to a valid body'",
+        "    assert status < 500, f'the service answered {status} to a valid request'",
         "    if status >= 300:",
-        "        hermetic_warn(f'the valid body got {status}, so refusals here prove nothing')",
+        "        hermetic_warn(f'the valid request got {status}, so refusals here prove nothing')",
         "",
         "",
         *mark,
         "@pytest.mark.parametrize('case', CASES, ids=NAMES)",
-        "def test_input_bad_body(case, hermetic_client, hermetic_warn):",
-        "    name, action, field, value = case",
+        "def test_input_bad_request(case, hermetic_client, hermetic_warn):",
+        "    name, action, where, value = case",
         "    valid = _valid(hermetic_client)",
-        "    body = _body()",
-        "    if action == 'set':",
-        "        _parent(body, field)[field[-1]] = value",
-        "    elif action == 'drop':",
-        "        _parent(body, field).pop(field[-1], None)",
+        "    ids, params, headers = dict(IDS), dict(PARAMS), dict(HEADERS)",
+        "    body = _body() if HAS_BODY else None",
+        "    sent = {'json': body} if HAS_BODY else {}",
+        "    unrelated = UNRELATED",
+        "    if action in ('param_set', 'param_drop'):",
+        "        place, key = where",
+        "        target = {'path': ids, 'query': params, 'header': headers}[place]",
+        "        if action == 'param_set':",
+        "            target[key] = value",
+        "        else:",
+        "            target.pop(key, None)",
+        "        if place == 'path':",
+        "            unrelated = tuple(s for s in UNRELATED if s != 404)",
+        "    elif action == 'raw':",
+        "        headers['Content-Type'] = 'application/json'",
+        "        sent = {'content': value}",
+        "    elif action == 'none':",
+        "        sent = {}",
         "    elif action == 'replace':",
-        "        body = value",
-        "    sent = {} if action == 'none' else {'json': body}",
-        "    status = _send(hermetic_client, **sent).status_code",
+        "        sent = {'json': value}",
+        "    else:",
+        "        body = body if isinstance(body, dict) else {}",
+        "        if action == 'set':",
+        "            _parent(body, where)[where[-1]] = value",
+        "        else:",
+        "            _parent(body, where).pop(where[-1], None)",
+        "        sent = {'json': body}",
+        "    status = _send(hermetic_client, ids, params, headers, **sent).status_code",
         "    assert status < 500, f'{name}: the service answered {status}'",
         "    if 200 <= status < 300:",
-        "        accepted = f'{name}: the bad body was accepted with {status}'",
+        "        accepted = f'{name}: the bad request was accepted with {status}'",
         "        assert not DECLARES_REFUSAL, f'{accepted}; the spec declares a refusal'",
         "        hermetic_warn(f'{accepted}; the spec declares no 400, 422 or 4XX')",
-        "    elif status < 400 or status in UNRELATED:",
+        "    elif status < 400 or status in unrelated:",
         "        hermetic_warn(f'{name}: answered {status}, which does not show it was checked')",
         "    elif not 200 <= valid < 300:",
-        "        hermetic_warn(f'{name}: refused, but so was the valid body ({valid})')",
+        "        hermetic_warn(f'{name}: refused, but so was the valid request ({valid})')",
     ]
     source = "\n".join(lines) + "\n"
     return source if len(source) <= MAX_SOURCE_CHARS else _skipped(mark, SKIPPED_BUILD)

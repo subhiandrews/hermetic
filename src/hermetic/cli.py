@@ -548,8 +548,8 @@ def generate(
         bool,
         typer.Option(
             "--input-checks/--no-input-checks",
-            help="Also write the input checks that code derives from the spec: bad request "
-            "bodies that must be refused. They send real requests that can create data if the "
+            help="Also write the input checks that code derives from the spec: bad parameters "
+            "and bodies that must be refused. They send real requests that can create data if the "
             "service accepts them, and cost no model call.",
         ),
     ] = True,
@@ -922,8 +922,8 @@ def run(
         typer.Option(
             "--input-checks/--no-input-checks",
             help="With --generate: also write the input checks that code derives from the spec "
-            "(bad request bodies that must be refused). They send real requests that can create "
-            "data if the service accepts them.",
+            "(bad parameters and bodies that must be refused). They send real requests that can "
+            "create data if the service accepts them.",
         ),
     ] = True,
     canary: Annotated[
