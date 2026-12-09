@@ -216,7 +216,7 @@ def check_tls(
     if rejected is not None:
         message = (
             f"the certificate of {where} was rejected: {rejected.verify_message}. The tests' "
-            "client rejects it too, so their requests cannot get through"
+            "client rejects it too, so no test was sent"
         )
         if rejected.verify_code in _UNKNOWN_ISSUER:
             message += ". If a private CA signed it, set SSL_CERT_FILE to that CA's certificate"

@@ -408,18 +408,36 @@ def test_a_run_checks_the_targets_tls(
     )
     args = ["run", str(suite), "--target", serve(days=days), "--service", "svc"]
     args += ["--spec", str(spec_file(tmp_path)), "--history-dir", str(tmp_path / "h")]
-    result = runner.invoke(app, [*args, "--no-canary", "--no-security"])
+    result = runner.invoke(app, [*args, "--health", "/healthz", "--no-security"])
     assert result.exit_code == exit_code, result.output
     store = FileRunStore(tmp_path / "h")
     record = store.get("svc", store.list()[0].run_id)
     named = {r.test_id: r for r in record.results}
     certificate = named["service_check::tls certificate"]
     assert certificate.status == ("passed" if days > 0 else "failed")
-    if days < 0:  # the test fails too, and the check says why
-        (test,) = [r for r in record.results if not r.test_id.startswith("service_check::")]
-        assert test.status == "failed" and test.cause == "service"
-        assert "certificate has expired" in (certificate.message or "")
-        # said before the failures it explains, which can only call the service unreachable
-        for report in (render_markdown(record), render_html(record)):
-            assert "TLS:" in report
-            assert report.index("certificate has expired") < report.index("unreachable")
+    tests = [r for r in record.results if not r.test_id.startswith("service_check::")]
+    if days > 0:
+        assert [r.status for r in tests] == ["passed"]
+        return
+    # a rejected certificate is said once, and no test, probe or canary is sent after it
+    assert tests == [] and "no test was sent" in (certificate.message or "")
+    assert _Handler.seen == [] and record.canary is None  # no test, probe or canary got through
+    assert not any("health" in r.test_id for r in record.results)
+    assert "certificate has expired" in (certificate.message or "")
+    for report in (render_markdown(record), render_html(record)):
+        assert "TLS:" in report and "certificate has expired" in report
+
+
+def test_with_service_checks_off_the_tests_run_whatever_the_certificate(
+    serve: Serve, tmp_path: Path
+) -> None:
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "test_a.py").write_text("def test_a(hermetic_client):\n    assert True\n")
+    args = ["run", str(suite), "--target", serve(days=-1), "--service", "svc"]
+    args += ["--history-dir", str(tmp_path / "h"), "--no-service-checks", "--no-canary"]
+    result = runner.invoke(app, [*args, "--no-security", "--no-auth"])
+    assert result.exit_code == 0, result.output
+    store = FileRunStore(tmp_path / "h")
+    record = store.get("svc", store.list()[0].run_id)
+    assert [r.test_id for r in record.results] == ["test_a.py::test_a"]
