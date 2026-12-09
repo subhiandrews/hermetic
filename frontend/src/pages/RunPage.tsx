@@ -82,11 +82,21 @@ function BundleRow({ bundle, service, runId }: { bundle: Bundle; service: string
   );
 }
 
-function ResultList({ items, service, runId }: { items: ResultSummary[]; service: string; runId: string }) {
+function ResultList({
+  items,
+  service,
+  runId,
+  partial,
+}: {
+  items: ResultSummary[];
+  service: string;
+  runId: string;
+  partial?: boolean;
+}) {
   return (
     <div className="card list">
       <ul>
-        {bundleInputChecks(items).map((entry) =>
+        {bundleInputChecks(items, partial).map((entry) =>
           "item" in entry ? (
             <ResultRow key={entry.item.position} item={entry.item} service={service} runId={runId} />
           ) : (
@@ -151,7 +161,7 @@ function ListWithMore({
 }) {
   return (
     <div>
-      <ResultList items={results.items} service={service} runId={runId} />
+      <ResultList items={results.items} service={service} runId={runId} partial={results.hasNextPage} />
       {results.hasNextPage ? (
         <MoreBar
           shown={results.items.length}
@@ -206,7 +216,7 @@ function FailedGroups({ service, runId }: { service: string; runId: string }) {
               </span>
             ) : null}
           </div>
-          <ResultList items={group.items} service={service} runId={runId} />
+          <ResultList items={group.items} service={service} runId={runId} partial={results.hasNextPage} />
         </section>
       ))}
       {results.hasNextPage ? (

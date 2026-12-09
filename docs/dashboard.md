@@ -247,7 +247,7 @@ A run given `--coverage` (a report of the service's own code, see `docs/writing-
 
 ## Input checks on the run page
 
-Failed input checks (see `docs/architecture.md`, Generate and diff) of one operation that ended the same way are shown as one row, such as "13 bad requests answered 500", which opens onto the tests. One fault often accounts for all of them, though nothing proves it. The group headings still count tests, and only what has been loaded so far is put together.
+Failed input checks (see `docs/architecture.md`, Generate and diff) of one operation that ended the same way, with the same cause and logged error, are shown as one row, such as "13 bad requests answered 500", which opens onto the tests. One fault often accounts for all of them, though nothing proves it. The group headings still count tests, and only what has been loaded so far is put together.
 
 ## What the pages show about load runs
 

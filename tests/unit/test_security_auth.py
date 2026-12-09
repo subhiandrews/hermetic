@@ -746,4 +746,18 @@ def test_a_list_or_object_goes_out_as_openapi_says_never_in_pythons_spelling(
     probe = probe_of(tmp_path, op, "/things/{id}")
     assert probe.params == {"a": "0", "many": ["0"]}
     assert probe.headers == {"X-Obj": "a,0", "Cookie": "c=0"}
-    assert "[" not in probe.path and "{" not in probe.path
+    assert probe.path == "/things/0"
+
+
+def test_a_content_parameter_goes_out_as_json_text(tmp_path: Path) -> None:
+    carried = {"application/json": {"schema": {"type": "array", "items": {"type": "integer"}}}}
+    untyped: dict[str, Any] = {"application/json": {"schema": {}}}
+    op = secured(
+        "find",
+        parameters=[
+            {"name": "ids", "in": "query", "required": True, "content": carried},
+            {"name": "X-Any", "in": "header", "required": True, "content": untyped},
+        ],
+    )
+    probe = probe_of(tmp_path, op)
+    assert probe.params == {"ids": "[0]"} and probe.headers == {"X-Any": '"string"'}

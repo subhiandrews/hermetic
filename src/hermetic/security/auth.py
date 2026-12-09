@@ -15,6 +15,7 @@ starts with `MARKER`: only a file that does is ever overwritten or deleted here.
 from __future__ import annotations
 
 import base64
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +26,7 @@ from hermetic import coded_tests
 from hermetic.contract.record import SuiteChange
 from hermetic.diffing.manifest import file_name_for
 from hermetic.ingest import ServiceModel
-from hermetic.ingest.models import Operation, SecurityScheme
+from hermetic.ingest.models import Operation, Parameter, SecurityScheme
 from hermetic.provision.compose import ProvisionError
 from hermetic.provision.stubs import sample
 
@@ -184,6 +185,13 @@ def _json_body(operation: Operation) -> tuple[bool, Any]:
     return False, None
 
 
+def wire_value(parameter: Parameter, drawn: Any) -> Any:
+    """`drawn` as the parameter carries it: one described with `content` as its JSON text."""
+    if parameter.media_type is None:
+        return drawn
+    return json.dumps("string" if drawn is None else drawn, default=str)
+
+
 def put_query(params: dict[str, Any], name: str, value: Any) -> None:
     """Add a query parameter as OpenAPI's default has it: an object as a key of its own each, a
     list as the name once for each item."""
@@ -219,7 +227,7 @@ def build_probe(operation: Operation, credentials: frozenset[str] = frozenset())
             continue
         if parameter.name.lower() in credentials | {"authorization"}:
             continue
-        value = sample(without_examples(for_request(parameter.json_schema)))
+        value = wire_value(parameter, sample(without_examples(for_request(parameter.json_schema))))
         if parameter.location == "query":
             put_query(params, parameter.name, value)
         elif parameter.location == "header":

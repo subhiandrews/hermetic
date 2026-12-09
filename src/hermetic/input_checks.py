@@ -20,7 +20,6 @@ after every other test, so one that leaves the service broken does not fail the 
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +38,7 @@ from hermetic.security.auth import (
     path_value,
     put_query,
     text_value,
+    wire_value,
     without_examples,
 )
 
@@ -358,10 +358,7 @@ def _request(
         return sample(view if reads else without_examples(view))
 
     def sent(parameter: Parameter) -> Any:
-        """The drawn value; one described with `content` as the JSON text of it."""
-        drawn = value(parameter.json_schema)
-        drawn = "string" if drawn is None else drawn  # a schema with no type
-        return json.dumps(drawn, default=str) if parameter.media_type else drawn
+        return wire_value(parameter, value(parameter.json_schema))
 
     ids = {name: str(BIG_ID) for name in _PLACEHOLDER.findall(operation.path)}
     params: dict[str, Any] = {}

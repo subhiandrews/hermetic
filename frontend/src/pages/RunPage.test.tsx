@@ -97,7 +97,7 @@ describe("Run", () => {
         position,
         test_id: `test_input_check_addPet_1.py::test_input_bad_request[case${position}]`,
         operation_id: "addPet",
-        cause_status: 500,
+        message: "AssertionError: x: the service answered 500",
       });
     stubApi({
       "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
