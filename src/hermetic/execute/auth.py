@@ -776,10 +776,11 @@ def _with_file_login(
     return Auth(fixed.headers, fixed.params, fixed.secrets, (*fixed.uses, use), login)
 
 
-def login_file_path(path: str) -> str:
-    """The path (under the target's base path) a login file's request goes to, once the file is
-    checked as `--auth login=FILE` checks it. For a tool that must know which request is a login."""
-    return _load_login_file(path).path
+def login_file_requests(path: str) -> tuple[tuple[str, str], ...]:
+    """(method, path under the target's base path) of every request a login file sends, in order,
+    once the file is checked as `--auth login=FILE` checks it. For a tool that must know which
+    requests are the run's own login (each step of one, a GET that fetches a CSRF cookie too)."""
+    return tuple((step.method, step.path) for step in _load_login_file(path).steps)
 
 
 @dataclass(frozen=True)
@@ -813,11 +814,6 @@ class _LoginFile:
     headers: tuple[tuple[str, str], ...]  # sent with every request after the login
     expires_in: str | None  # a pointer into the last step's reply
     substitutes: bool  # `{name}` in a body is an earlier capture (the steps form only)
-
-    @property
-    def path(self) -> str:
-        """The path of the request that logs in: the last one."""
-        return self.steps[-1].path
 
     @property
     def captures(self) -> dict[str, str]:

@@ -9,13 +9,13 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote_plus
 
 import pytest
 from typer.testing import CliRunner
 
 from hermetic.cli import app
-from hermetic.execute.auth import Auth, AuthError, login_file_path, resolve_auth
+from hermetic.execute.auth import Auth, AuthError, login_file_requests, resolve_auth
 from hermetic.history import FileRunStore
 
 runner = CliRunner()
@@ -27,6 +27,7 @@ class _Service(BaseHTTPRequestHandler):
     seen: ClassVar[list[tuple[str, str, str, str]]] = []  # method, path, cookie header, body
     issued: ClassVar[int] = 0
     csrf_says: ClassVar[str] = ""  # what the CSRF cookie holds; empty means a fresh token
+    crumb_says: ClassVar[str] = ""  # what the crumb is; empty means a fresh one
 
     def _reply(self, status: int, body: bytes = b"", cookies: tuple[str, ...] = ()) -> None:
         self.send_response(status)
@@ -44,7 +45,8 @@ class _Service(BaseHTTPRequestHandler):
             token = _Service.csrf_says or f"csrf-{n}-abcdef"
             self._reply(200, b"<html></html>", (f"csrftoken={token}; Path=/",))
         elif self.path == "/crumb":
-            self._reply(200, json.dumps({"crumb": f"crumb-{n}-abcdef"}).encode())
+            crumb = _Service.crumb_says or f"crumb-{n}-abcdef"
+            self._reply(200, json.dumps({"crumb": crumb}).encode())
         else:
             self._reply(404)
 
@@ -78,7 +80,7 @@ class _Service(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def service() -> Iterator[str]:
-    _Service.seen, _Service.issued, _Service.csrf_says = [], 0, ""
+    _Service.seen, _Service.issued, _Service.csrf_says, _Service.crumb_says = [], 0, "", ""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Service)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}"
@@ -187,11 +189,15 @@ def test_a_json_login_uses_a_value_an_earlier_reply_gave_and_is_fetched_again(
 def test_a_captured_value_is_masked_as_a_form_or_json_would_spell_it(
     service: str, tmp_path: Path
 ) -> None:
-    _Service.csrf_says = "ab/cd+ef=gh-1234"  # + / = are legal in a cookie, and change in a form
-    login = write(tmp_path, DJANGO, steps=[DJANGO["steps"][0], {**DJANGO["steps"][1], "ok": [302]}])
-    auth = resolve([f"login={login}"], service)
+    # A header may hold a quote, a backslash, + / and =: JSON escapes the first two and a form
+    # encodes the rest, so each spelling of the value is a different string to mask.
+    crumb = 'ab"cd\\ef+gh/ij=kl-1234'
+    _Service.crumb_says = crumb
+    auth = resolve([f"login={write(tmp_path, CRUMB)}"], service)
     hidden = auth.all_secrets()
-    assert {"ab/cd+ef=gh-1234", "ab%2Fcd%2Bef%3Dgh-1234"} <= hidden
+    assert crumb in hidden
+    assert json.dumps(crumb)[1:-1] in hidden and json.dumps(crumb)[1:-1] != crumb
+    assert quote_plus(crumb) in hidden and quote_plus(crumb) != crumb
 
 
 def test_a_variable_that_changes_during_the_run_is_masked_at_the_next_login(
@@ -231,9 +237,15 @@ def test_a_step_that_is_refused_is_named(service: str, tmp_path: Path) -> None:
     assert "refused with status 302 (step 2 of 2)" in second
 
 
-def test_the_path_that_logs_in_is_the_last_steps(tmp_path: Path) -> None:
-    assert login_file_path(write(tmp_path, DJANGO)) == "/admin/login/"
-    assert login_file_path(write(tmp_path, CRUMB)) == "/crumb-login"
+def test_a_tool_is_told_every_request_of_the_login_and_its_method(tmp_path: Path) -> None:
+    assert login_file_requests(write(tmp_path, DJANGO)) == (
+        ("GET", "/admin/login/"),
+        ("POST", "/admin/login/"),
+    )
+    assert login_file_requests(write(tmp_path, CRUMB)) == (
+        ("GET", "/crumb"),
+        ("POST", "/crumb-login"),
+    )
 
 
 # --- the file ----------------------------------------------------------------------------------

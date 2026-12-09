@@ -34,7 +34,7 @@ from eval.mutation.operators import (
 )
 from eval.mutation.proxy import ProxyServer, Stats, split_target
 from hermetic.execute import resolve_target
-from hermetic.execute.auth import AuthError, login_file_path
+from hermetic.execute.auth import AuthError, login_file_requests
 from hermetic.history.file_store import FileRunStore
 from hermetic.history.store import RunStoreError
 from hermetic.ingest import IngestError, ingest
@@ -229,8 +229,8 @@ def login_requests(auth_values: Sequence[str], target: str) -> frozenset[tuple[s
         kind, _, path = value.partition("=")
         if kind != "login":
             continue
-        try:
-            found.add(("POST", base + login_file_path(path)))  # a login file's request is a POST
+        try:  # every step of a login is the run's own request, a GET for a CSRF cookie included
+            found |= {(method, base + route) for method, route in login_file_requests(path)}
         except AuthError as exc:
             raise EvalError(f"--auth login=: {printable(str(exc))[:200]}") from exc
     return frozenset(found)
