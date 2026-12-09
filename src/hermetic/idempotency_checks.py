@@ -5,7 +5,8 @@ idempotency key is to answer the same key the same way. For each such operation 
 the same valid request twice, and judges the second answer against the first. A server error or a
 dropped connection always fails. A PUT that was accepted and is then refused (a 409, say) fails,
 as does a DELETE that was accepted and is then refused with anything but 404 or 410, unless the
-spec declares that answer for the operation. What else looks wrong (a second answer that is not
+answer is one that says nothing of the repeat (401, 403, 412, 428, 429) or the spec declares it
+for the operation. What else looks wrong (a second answer that is not
 the first, a request that was refused so the repeat shows nothing) is a warning.
 
 A repeated write can change data, so it is sent as the input checks send a write: a PUT or a
