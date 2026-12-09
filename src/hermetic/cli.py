@@ -973,7 +973,8 @@ def run(
             "the spec lists are asked without a credential, and with --logs the trace ids sent "
             "should show up in them. A health probe that does not answer with success fails (one "
             "that answers 401 or 403 both times only warns). On an https target, a certificate "
-            "the tests' client rejects and an accepted TLS 1.0 or 1.1 fail; a certificate close "
+            "the tests' client rejects (the run stops there: no test is sent) and an accepted TLS "
+            "1.0 or 1.1 fail; a certificate close "
             "to expiry and a missing Strict-Transport-Security header warn.",
         ),
     ] = True,

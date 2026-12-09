@@ -33,7 +33,7 @@ from hermetic.logs import LogSource
 from hermetic.net import origin_of
 from hermetic.redact import Secrets, redact_body, redact_url, url_secrets
 from hermetic.report.curl import build_curl
-from hermetic.tls_checks import check_tls
+from hermetic.tls_checks import CERTIFICATE_ID, check_tls
 from hermetic.trace import TRACE_ID
 
 _logger = logging.getLogger(__name__)
@@ -137,6 +137,7 @@ class ServiceChecks:
         self._metrics = metrics_path(model)
         self._before: dict[str, _Answer] = {}
         self._tls: list[TestResult] = []
+        self.rejected = False  # the certificate was refused: nothing else is sent
 
     def _shown(self, path: str) -> str:
         """`path` as results name it: a secret in its query is masked."""
@@ -218,6 +219,9 @@ class ServiceChecks:
             mounts=self._mounts(),
             secrets=self._masking().everything(),
         )
+        self.rejected = any(r.test_id == CERTIFICATE_ID and r.status == "failed" for r in self._tls)
+        if self.rejected:
+            return  # every probe would be refused the same way, and say nothing more
         self._before = {path: self._ask(path) for path in self._health}
 
     def after(
@@ -226,6 +230,8 @@ class ServiceChecks:
         started: datetime,
         logs: Mapping[str, LogSource],
     ) -> list[TestResult]:
+        if self.rejected:
+            return list(self._tls)
         found = [self._health_result(path, name) for path, name in self._health.items()]
         if self._not_asked and found:
             note = f"{self._not_asked} more health probes were not asked: {MAX_HEALTH} at most"

@@ -222,18 +222,22 @@ def run_suite(
             secrets=lambda: auth.all_secrets() if auth else frozenset(),
         )
         checks.before()
-    results = execute_suite(
-        suite,
-        target,
-        timeout=timeout,
-        mocks=mocks,
-        auth=auth,
-        responses=responses,
-        logs=logs,
-        outages=outages,
-        canary=canary_ops,
-        canary_reports=canary_reports,
-    )
+    stopped = checks is not None and checks.rejected
+    if stopped:
+        results = []  # the tests' client would refuse the certificate too: the check says so once
+    else:
+        results = execute_suite(
+            suite,
+            target,
+            timeout=timeout,
+            mocks=mocks,
+            auth=auth,
+            responses=responses,
+            logs=logs,
+            outages=outages,
+            canary=canary_ops,
+            canary_reports=canary_reports,
+        )
     if checks is not None:
         results = [*results, *checks.after(results, started, logs or {})]
     finished = datetime.now(UTC)
@@ -264,7 +268,7 @@ def run_suite(
         spec_coverage=_coverage_or_none(model, results, target) if model else None,
         code_coverage=code_coverage,
         canary=_canary_report([*canary_missing, *canary_reports], fail_on_break=fail_on_break)
-        if canary
+        if canary and not stopped
         else None,
     )
     record = trim_run(record, keep)
