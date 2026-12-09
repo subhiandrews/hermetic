@@ -192,7 +192,11 @@ class FileLogin(Login):
         # `json=` gives it (compact, UTF-8): whatever it cannot encode (a lone surrogate in the
         # file, NaN, infinity) is a refusal and not a traceback at the first request. A form is
         # flat text. An environment value that is not valid text is refused when it is read.
-        body = _fill(step.body, self._environ, {}, values if self._plan.substitutes else None)
+        read: dict[str, str] = {}
+        body = _fill(step.body, self._environ, read, values if self._plan.substitutes else None)
+        # Read again at every login, so what this one sent is masked too, as the first was.
+        self.secrets |= {*read.values(), *(json.dumps(v)[1:-1] for v in read.values())}
+        self.secrets |= {q for v in read.values() for q in (quote_plus(v), quote(v, safe=""))}
         if step.format == "form":
             return {"data": {k: str(v) for k, v in body.items()}, "headers": headers}
         headers["Content-Type"] = "application/json"
@@ -233,7 +237,9 @@ class FileLogin(Login):
                 )
             lifetime = float(min(seconds, MAX_EXPIRES))
         self._values = values
-        self._token = next(iter(values.values()))  # a login holds a token once it has a capture
+        # Only a marker that a login has run (`ensure` and `headers` look at it): the steps form
+        # may capture nothing a person would call a token, such as a CSRF cookie and a session id.
+        self._token = next(iter(values.values()))  # a file captures at least one value
         self.secrets |= {*values.values(), *self._rendered().values()}
         self._expires_at = None if lifetime is None else time.monotonic() + lifetime
 
@@ -938,6 +944,8 @@ def _load_steps(data: dict[str, Any]) -> _LoginFile:
         steps.append(step)
     headers = _headers_list(data["headers"], known)
     used |= {n for _, template in headers for n in _TEMPLATE_NAME.findall(template)}
+    if not known:  # a login that gives nothing to send would have nothing to be logged in with
+        raise AuthError("the login file captures nothing")
     if known - used:
         raise AuthError("the login file captures a value that nothing uses")
     return _LoginFile(tuple(steps), headers, lifetime, True)

@@ -184,6 +184,17 @@ def test_a_json_login_uses_a_value_an_earlier_reply_gave_and_is_fetched_again(
     assert {"crumb-1-abcdef", "crumb-3-abcdef", "tok-2-abcdef", "tok-4-abcdef"} <= hidden
 
 
+def test_a_variable_that_changes_during_the_run_is_masked_at_the_next_login(
+    service: str, tmp_path: Path
+) -> None:
+    env = dict(ENV)
+    auth = resolve([f"login={write(tmp_path, CRUMB)}"], service, environ=env)
+    env["APP_USER"] = "second-user@example.com"  # the next login reads it again
+    auth.ensure()
+    assert json.loads(_Service.seen[-1][3])["user"] == "second-user@example.com"
+    assert {USER, "second-user@example.com"} <= auth.all_secrets()
+
+
 def test_a_value_a_reply_gave_is_never_read_as_a_variable_and_a_variable_never_as_a_name(
     service: str, tmp_path: Path
 ) -> None:
@@ -258,6 +269,10 @@ POST = {"request": "POST /b", "headers": ["X: {c}"]}
         (
             {"steps": [{"request": "GET /a", "capture": {"c": "cookie:x", "d": "cookie:y"}}]},
             "captures a value that nothing uses",
+        ),
+        (
+            {"steps": [{"request": "GET /a"}], "headers": ["X-Requested-With: XMLHttpRequest"]},
+            "captures nothing",
         ),
         ({"headers": ["Authorization: {nobody}"]}, "that is not captured"),
         ({"headers": []}, "headers are a list of 1 to 10"),
