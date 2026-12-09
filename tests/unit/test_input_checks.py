@@ -1,0 +1,511 @@
+"""Input checks: bad request bodies that code writes from the spec."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+from typer.testing import CliRunner
+
+from hermetic.cli import app
+from hermetic.coded_tests import CodedTestError, apply
+from hermetic.execute import execute_suite
+from hermetic.generate import GenerateError, generate_suite, pending_changes
+from hermetic.ingest import ServiceModel, ingest
+from hermetic.input_checks import MAX_CASES, cases, file_name, plan, render
+from hermetic.provision.compose import ProvisionError
+from tests.fakes import FakeAuthor
+
+runner = CliRunner()
+USER: dict[str, Any] = {
+    "type": "object",
+    "required": ["name", "age"],
+    "properties": {
+        "name": {"type": "string", "minLength": 2, "maxLength": 40},
+        "age": {"type": "integer", "minimum": 0, "maximum": 150},
+        "role": {"type": "string", "enum": ["admin", "member"]},
+        "id": {"type": "integer", "readOnly": True},
+    },
+    "additionalProperties": False,
+}
+
+
+def body_op(op_id: str, schema: Any, *, statuses: tuple[str, ...] = ("200", "400")) -> Any:
+    return {
+        "operationId": op_id,
+        "requestBody": {"required": True, "content": {"application/json": {"schema": schema}}},
+        "responses": {status: {"description": "d"} for status in statuses},
+    }
+
+
+def model_of(tmp_path: Path, paths: dict[str, Any]) -> ServiceModel:
+    spec = {"openapi": "3.0.3", "info": {"title": "T", "version": "1"}, "paths": paths}
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(spec))
+    return ingest(path)
+
+
+def source_of(tmp_path: Path, method: str, op: Any, path: str = "/users") -> str | None:
+    model = model_of(tmp_path, {path: {method: op}})
+    return render(model.operations[0], model)
+
+
+# --- which bad bodies ------------------------------------------------------------------------
+
+
+def test_each_case_breaks_one_thing_the_schema_says() -> None:
+    found = {case[0]: case[1:] for case in cases(USER, required_body=True)}
+    assert list(found)[:4] == ["no_body", "empty_object", "missing_name", "missing_age"]
+    assert found["wrong_type_name"] == ("set", ("name",), 12345)
+    assert found["wrong_type_age"] == ("set", ("age",), "not-a-number")
+    assert found["null_role"] == ("set", ("role",), None)
+    assert found["outside_enum_role"] == ("set", ("role",), "hermetic-not-in-enum")
+    assert found["too_short_name"] == ("set", ("name",), "x")
+    assert found["too_long_name"] == ("set", ("name",), "x" * 41)
+    assert found["below_minimum_age"] == ("set", ("age",), -1)
+    assert found["above_maximum_age"] == ("set", ("age",), 151)
+    assert found["unknown_field"] == ("set", ("hermeticUnknownField",), "x")
+    assert not any(name.endswith("_id") for name in found)  # readOnly: not the client's to send
+
+
+def test_a_nullable_or_untyped_field_gets_no_null_or_type_case() -> None:
+    schema = {
+        "properties": {
+            "a": {"type": "string", "nullable": True},
+            "b": {"type": ["integer", "null"]},
+            "c": {"type": ["integer", "string"]},
+            "d": {},
+        }
+    }
+    names = [case[0] for case in cases(schema, required_body=False)]
+    assert names == ["wrong_type_a", "wrong_type_b"]
+
+
+def test_required_fields_and_properties_are_read_through_all_of() -> None:
+    part = {"type": "object", "required": ["a"], "properties": {"a": {"type": "boolean"}}}
+    names = [case[0] for case in cases({"allOf": [part, True]}, required_body=False)]
+    assert names == ["empty_object", "missing_a", "wrong_type_a", "null_a"]
+
+
+def test_fields_inside_a_required_object_are_broken_too() -> None:
+    inner = {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}
+    schema = {"required": ["article"], "properties": {"article": inner, "meta": inner}}
+    found = {case[0]: case[1:] for case in cases(schema, required_body=False)}
+    assert found["missing_article_title"] == ("drop", ("article", "title"), None)
+    assert found["wrong_type_article_title"] == ("set", ("article", "title"), 12345)
+    assert "missing_meta_title" not in found  # an optional object is not entered
+
+
+def test_a_nested_body_is_sent_with_only_the_one_thing_wrong(service: str, tmp_path: Path) -> None:
+    inner = {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}
+    schema = {"required": ["article"], "properties": {"article": inner}}
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", schema)}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    _Service.mode = "lax"
+    execute_suite(suite, service)
+    sent = [json.loads(raw) for raw in _Service.seen if raw.startswith("{")]
+    assert {"article": {}} in sent and {"article": {"title": 12345}} in sent
+    assert len({b["article"]["title"] for b in sent if "title" in (b.get("article") or {})}) > 2
+
+
+@pytest.mark.parametrize(
+    ("schema", "path"),
+    [
+        ({"type": "string"}, "/users/hermetic-no-such-record"),
+        ({"type": "string", "maxLength": 255}, "/users/hermetic-no-such-record"),
+        ({"type": "integer"}, "/users/2147483647"),
+        ({"type": "string", "format": "uuid"}, "/users/00000000-0000-0000-0000-000000000000"),
+    ],
+)
+def test_a_text_id_is_one_no_record_has_where_the_schema_allows(
+    tmp_path: Path, schema: Any, path: str
+) -> None:
+    op = body_op("change", USER)
+    op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
+    spec = {"openapi": "3.1.0", "info": {"title": "T", "version": "1"}}
+    spec["paths"] = {"/users/{id}": {"put": op}}
+    (tmp_path / "s.json").write_text(json.dumps(spec))
+    model = ingest(tmp_path / "s.json")
+    source = render(model.operations[0], model)
+    assert source is not None and f"PATH = {path!r}" in source
+
+
+def test_the_number_of_cases_is_capped_and_the_rest_counted(tmp_path: Path) -> None:
+    schema = {"properties": {f"f{n}": {"type": "string"} for n in range(40)}}
+    every = cases(schema, required_body=True)
+    source = source_of(tmp_path, "post", body_op("make", schema))
+    assert source is not None and f"LEFT_OUT = {len(every) - MAX_CASES} " in source
+
+
+# --- which operations ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("method", ["put", "patch", "delete"])
+def test_a_write_with_no_id_in_the_path_is_listed_as_skipped(tmp_path: Path, method: str) -> None:
+    source = source_of(tmp_path, method, body_op("change", USER), "/user")
+    assert source is not None and "pytest.mark.skip" in source and "client" not in source
+
+
+def test_a_write_with_an_id_goes_to_an_id_no_record_has(tmp_path: Path) -> None:
+    op = body_op("change", USER)
+    ident = {"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}}
+    op["parameters"] = [ident]
+    source = source_of(tmp_path, "put", op, "/users/{id}")
+    assert source is not None and "PATH = '/users/2147483647'" in source
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        {"operationId": "none", "responses": {"200": {"description": "d"}}},
+        body_op("array", {"type": "array", "items": {"type": "string"}}),
+        body_op("nothing", {"type": "object"}) | {"requestBody": {"content": {}}},
+    ],
+)
+def test_an_operation_with_no_object_body_to_break_gets_nothing(tmp_path: Path, op: Any) -> None:
+    assert source_of(tmp_path, "post", op) is None
+
+
+def test_a_get_gets_nothing(tmp_path: Path) -> None:
+    assert source_of(tmp_path, "get", body_op("read", USER)) is None
+
+
+def test_a_module_too_large_to_keep_is_listed_as_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hermetic.input_checks.MAX_SOURCE_CHARS", 100)
+    source = source_of(tmp_path, "post", body_op("big", USER))
+    assert source is not None and "not written" in source and "client" not in source
+
+
+def test_a_bound_too_large_to_sample_is_listed_as_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(schema: Any) -> Any:
+        raise ProvisionError("too large")
+
+    monkeypatch.setattr("hermetic.input_checks.sample", refuse)
+    source = source_of(tmp_path, "post", body_op("make", USER))
+    assert source is not None and "not written" in source
+
+
+def test_fields_that_may_be_new_each_time_are(tmp_path: Path) -> None:
+    schema = {
+        "type": "object",
+        "required": ["name", "email", "code", "short", "when", "kind", "n"],
+        "properties": {
+            "name": {"type": "string"},
+            "email": {"type": "string", "format": "email"},
+            "code": {"type": "string", "pattern": "^[0-9]+$"},
+            "short": {"type": "string", "maxLength": 3},
+            "when": {"type": "string", "format": "date"},
+            "kind": {"type": "string", "enum": ["a"]},
+            "n": {"type": "integer"},
+            "optional": {"type": "string"},
+        },
+    }
+    source = source_of(tmp_path, "post", body_op("make", schema))
+    assert source is not None
+    assert "UNIQUE = [(('name',), 'h{}'), (('email',), 'h{}@example.com')]" in source
+
+
+def test_case_names_stay_apart(tmp_path: Path) -> None:
+    schema = {"properties": {"a-b": {"type": "string"}, "a.b": {"type": "string"}}}
+    source = source_of(tmp_path, "post", body_op("make", schema))
+    assert source is not None
+    line = next(line for line in source.splitlines() if line.startswith("NAMES = "))
+    names = json.loads(line.removeprefix("NAMES = ").replace("'", '"'))
+    assert len(names) == len(set(names))
+
+
+# --- the files -------------------------------------------------------------------------------
+
+
+def test_files_are_written_listed_and_dropped(tmp_path: Path) -> None:
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", USER)}})
+    suite = tmp_path / "suite"
+    name = file_name(model.operations[0])
+    assert [c.test_id for c in apply(plan(model, suite), suite)] == [name]
+    assert plan(model, suite).writes == {}
+    assert [c.kind for c in apply(plan(model, suite, enabled=False), suite)] == ["dropped"]
+    assert not (suite / name).exists()
+    (suite / name).write_text("mine\n")
+    with pytest.raises(CodedTestError, match="not a generated input check"):
+        plan(model, suite)
+
+
+def test_generation_writes_them_only_when_asked_and_check_lists_them(tmp_path: Path) -> None:
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", USER)}})
+    suite = tmp_path / "suite"
+    generate_suite(model, FakeAuthor(), suite)
+    assert not list(suite.glob("test_input_check_*"))
+    stale = pending_changes(model, FakeAuthor().prompt_version, suite, inputs=True)
+    assert [c.test_id for c in stale] == [file_name(model.operations[0])]
+    generate_suite(model, FakeAuthor(), suite, inputs=True)
+    assert list(suite.glob("test_input_check_*"))
+
+
+def test_a_file_that_is_not_ours_stops_generation(tmp_path: Path) -> None:
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", USER)}})
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / file_name(model.operations[0])).write_text("mine\n")
+    with pytest.raises(GenerateError):
+        generate_suite(model, FakeAuthor(), suite, inputs=True)
+    with pytest.raises(GenerateError):
+        pending_changes(model, "1", suite, inputs=True)
+
+
+@pytest.mark.parametrize(("flags", "written"), [([], 1), (["--no-input-checks"], 0)])
+def test_the_command_writes_them_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], written: int
+) -> None:
+    monkeypatch.setattr("hermetic.cli.make_author", lambda model=None: FakeAuthor())
+    model_of(tmp_path, {"/users": {"post": body_op("make", USER)}})
+    suite = tmp_path / "suite"
+    args = ["generate", str(tmp_path / "spec.json"), "--suite", str(suite), *flags]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert len(list(suite.glob("test_input_check_*"))) == written
+
+
+# --- against a service -----------------------------------------------------------------------
+
+
+class _Service(BaseHTTPRequestHandler):
+    # How it treats a body: "strict" refuses a bad one, "lax" accepts all, "broken" answers 500
+    # to a bad one, "closed" refuses all.
+    mode: ClassVar[str] = "strict"
+    seen: ClassVar[list[str]] = []
+
+    def do_POST(self) -> None:
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        _Service.seen.append(raw.decode())
+        try:
+            body = json.loads(raw)
+            good = (
+                set(body) <= {"name", "age", "role"}
+                and isinstance(body["name"], str)
+                and 2 <= len(body["name"]) <= 40
+                and type(body["age"]) is int
+                and 0 <= body["age"] <= 150
+                and body.get("role", "admin") in ("admin", "member")
+            )
+        except (ValueError, KeyError, TypeError):
+            good = False
+        statuses = {"strict": 200 if good else 400, "lax": 200, "closed": 403}
+        self.send_response(statuses.get(_Service.mode, 200 if good else 500))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def service() -> Iterator[str]:
+    _Service.seen = []
+    _Service.mode = "strict"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Service)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def run(tmp_path: Path, target: str, statuses: tuple[str, ...] = ("200", "400")) -> list[Any]:
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", USER, statuses=statuses)}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    return execute_suite(suite, target)
+
+
+def test_a_service_that_refuses_bad_bodies_passes_with_no_warning(
+    service: str, tmp_path: Path
+) -> None:
+    results = run(tmp_path, service)
+    assert len(results) > 10
+    assert {r.status for r in results} == {"passed"}
+    assert all(r.warnings == [] for r in results)
+    assert len(_Service.seen) == len(results)  # the valid body is sent once, not per case
+    bodies = [json.loads(raw) for raw in _Service.seen if raw.startswith("{")]
+    names = {body["name"] for body in bodies if isinstance(body.get("name"), str)}
+    assert len(names) > 3  # a new name in every request
+
+
+def test_accepting_bad_input_fails_where_the_spec_declares_a_refusal(
+    service: str, tmp_path: Path
+) -> None:
+    _Service.mode = "lax"
+    valid, *bad = run(tmp_path, service)
+    assert valid.status == "passed"
+    assert {r.status for r in bad} == {"failed"}
+    assert "was accepted with 200; the spec declares a refusal" in (bad[0].message or "")
+
+
+def test_accepting_bad_input_only_warns_where_the_spec_declares_none(
+    service: str, tmp_path: Path
+) -> None:
+    _Service.mode = "lax"
+    results = run(tmp_path, service, statuses=("200",))
+    assert {r.status for r in results} == {"passed"}
+    assert "declares no 400, 422 or 4XX" in results[1].warnings[0]
+
+
+def test_a_server_error_fails_even_where_nothing_is_declared(service: str, tmp_path: Path) -> None:
+    _Service.mode = "broken"
+    valid, *bad = run(tmp_path, service, statuses=("200",))
+    assert valid.status == "passed"
+    assert {r.status for r in bad} == {"failed"}
+    assert "the service answered 500" in (bad[0].message or "")
+    assert bad[0].exchanges[-1].status_code == 500  # the curl is of the bad request
+
+
+def test_a_refusal_proves_nothing_when_the_valid_body_is_refused_too(
+    service: str, tmp_path: Path
+) -> None:
+    _Service.mode = "closed"
+    results = run(tmp_path, service)
+    assert {r.status for r in results} == {"passed"}
+    assert "the valid body got 403" in results[0].warnings[0]
+    assert "answered 403, which does not show it was checked" in results[1].warnings[0]
+
+
+def test_the_checks_run_after_every_other_test(service: str, tmp_path: Path) -> None:
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", USER)}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    (suite / "test_zz_other.py").write_text(
+        "def test_other(hermetic_client):\n    assert hermetic_client.post('/users').status_code\n"
+    )
+    results = execute_suite(suite, service)
+    assert results[0].test_id.startswith("test_zz_other")
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "string", "enum": ["billing"]},
+        {"type": "string", "maxLength": 8},
+        {"type": "integer", "maximum": 10},
+        {"type": "string", "format": "date"},
+        True,
+    ],
+)
+@pytest.mark.parametrize("method", ["put", "post"])
+def test_a_write_whose_id_may_be_a_real_records_is_skipped(
+    tmp_path: Path, schema: Any, method: str
+) -> None:
+    op = body_op("change", USER)
+    op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
+    spec = {"openapi": "3.1.0", "info": {"title": "T", "version": "1"}}
+    spec["paths"] = {"/users/{id}": {method: op}}
+    (tmp_path / "s.json").write_text(json.dumps(spec))
+    model = ingest(tmp_path / "s.json")
+    source = render(model.operations[0], model)
+    assert source is not None and "pytest.mark.skip" in source and "client" not in source
+
+
+def test_a_parameter_that_carries_the_credential_is_not_sampled_over(tmp_path: Path) -> None:
+    op = body_op("make", USER)
+    key = {"name": "X-Key", "in": "header", "required": True, "schema": {"type": "string"}}
+    op["parameters"] = [key]
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "T", "version": "1"},
+        "paths": {"/users": {"post": op}},
+        "components": {
+            "securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "X-Key"}}
+        },
+    }
+    (tmp_path / "s.json").write_text(json.dumps(spec))
+    model = ingest(tmp_path / "s.json")
+    source = render(model.operations[0], model)
+    assert source is not None and "HEADERS = {}" in source
+
+
+def test_required_names_kept_in_another_all_of_part_reach_the_valid_body(
+    service: str, tmp_path: Path
+) -> None:
+    inner = {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}
+    schema = {"allOf": [{"required": ["article"]}, {"properties": {"article": inner}}]}
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", schema)}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    _Service.mode = "lax"
+    assert not [r for r in execute_suite(suite, service) if "KeyError" in (r.message or "")]
+    sent = [json.loads(raw) for raw in _Service.seen if raw.startswith("{")]
+    assert "title" in sent[0]["article"]  # the valid body has what both parts ask for
+
+
+def test_a_bound_too_large_to_step_past_makes_no_case() -> None:
+    schema = {"properties": {"n": {"type": "number", "maximum": 1e300, "minimum": 1}}}
+    names = [case[0] for case in cases(schema, required_body=False)]
+    assert "below_minimum_n" in names and "above_maximum_n" not in names
+
+
+def test_a_service_that_does_not_answer_is_asked_once(tmp_path: Path) -> None:
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", USER)}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    valid, *bad = execute_suite(suite, "http://127.0.0.1:1")
+    assert valid.status == "failed"
+    assert {r.status for r in bad} == {"skipped"} and not any(r.exchanges for r in bad)
+
+
+def test_run_refuses_no_input_checks_without_generate(tmp_path: Path) -> None:
+    args = ["run", str(tmp_path), "--target", "http://localhost:1", "--no-input-checks"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2 and "needs --generate" in result.output
+
+
+def test_a_run_sends_only_the_capped_cases_and_says_how_many_were_not(
+    service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hermetic.input_checks.MAX_CASES", 2)
+    every = cases(USER, required_body=True)
+    valid, *bad = run(tmp_path, service)
+    assert len(bad) == 2
+    assert valid.warnings == [f"{len(every) - 2} further bad bodies were left out: over the cap"]
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        {"minimum": 3_000_000_000},
+        {"minimum": 2**31 - 1},  # the stand-in is then the smallest legal id
+        {"minimum": 2**31 - 2, "exclusiveMinimum": True},
+        {"minimum": 10**400},  # too large to sample at all
+    ],
+)
+def test_an_integer_id_whose_lowest_value_reaches_the_stand_in_is_not_written_to(
+    tmp_path: Path, bounds: dict[str, Any]
+) -> None:
+    op = body_op("change", USER)
+    schema = {"type": "integer", **bounds}
+    op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
+    source = source_of(tmp_path, "put", op, "/users/{id}")
+    assert source is not None and "pytest.mark.skip" in source and "client" not in source
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_an_id_that_cannot_be_judged_is_not_written_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: bool
+) -> None:
+    def refuse(schema: Any) -> Any:
+        raise ProvisionError("too large")
+
+    if broken:
+        monkeypatch.setattr("hermetic.input_checks.path_value", refuse)
+    op = body_op("change", USER)
+    schema = {"type": "integer" if broken else "number"}
+    op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
+    source = source_of(tmp_path, "put", op, "/users/{id}")
+    assert source is not None and "pytest.mark.skip" in source

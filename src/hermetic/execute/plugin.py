@@ -379,6 +379,7 @@ class HermeticPlugin:
         self._recordings: dict[str, _Recording] = {}
         self._operations: dict[str, str] = {}
         self._cases: dict[str, str] = {}  # nodeid -> its position in its parametrization
+        self._warnings: dict[str, list[str]] = {}  # nodeid -> what `hermetic_warn` was told
         self._collected: set[str] = set()  # every nodeid collected
         self._taken: set[str] = set()  # the masked ids given so far
         self._durations: dict[str, float] = {}
@@ -392,6 +393,7 @@ class HermeticPlugin:
         config.addinivalue_line(
             "markers", "operation(operation_id): the OpenAPI operationId this test exercises"
         )
+        config.addinivalue_line("markers", "hermetic_last: run after the unmarked tests")
 
     def _client(
         self,
@@ -507,6 +509,11 @@ class HermeticPlugin:
         """A client that sends no credential, for a test that a request without one is refused."""
         with self._client(request, Auth({}, {}, frozenset(), ()), anonymous=True) as client:
             yield client
+
+    @pytest.fixture
+    def hermetic_warn(self, request: pytest.FixtureRequest) -> Callable[[str], None]:
+        """A function that puts a warning on the test's result, changing no status."""
+        return self._warnings.setdefault(request.node.nodeid, []).append
 
     @pytest.fixture
     def hermetic_mocks(self) -> Iterator[Mocks]:
@@ -662,6 +669,9 @@ class HermeticPlugin:
             case = case_position(item)
             if case is not None:
                 self._cases[item.nodeid] = case
+        # Tests that send bad input go last: one that leaves the service broken then fails none
+        # that came before it. The sort is stable, so nothing else moves.
+        items.sort(key=lambda item: item.get_closest_marker("hermetic_last") is not None)
 
     def configured_secrets(self) -> set[str]:
         """The run's own credentials: those of `--target` and `--auth`, tokens received too."""
@@ -749,14 +759,14 @@ class HermeticPlugin:
             nodeid, _Recording(self._allowed, frozenset(self.configured_secrets()))
         )
         exchanges = recording.final_exchanges()
+        known = recording.known() | Secrets(credentials=set(self.configured_secrets()))
         return TestResult(
-            test_id=self._test_id(
-                nodeid, recording.known() | Secrets(credentials=set(self.configured_secrets()))
-            ),
+            test_id=self._test_id(nodeid, known),
             operation_id=self._operations.get(nodeid),
             status=status,
             duration_ms=self._durations.get(nodeid, 0.0),
             message=message,
+            warnings=[mask_prose(w, known) for w in self._warnings.get(nodeid, [])],
             exchanges=exchanges,
             curl=_repro(status, exchanges),
             started_at=_instant(self._started[nodeid]),

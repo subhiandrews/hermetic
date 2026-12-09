@@ -544,6 +544,15 @@ def generate(
             "They cost no model call and are rewritten when the spec changes.",
         ),
     ] = True,
+    input_checks: Annotated[
+        bool,
+        typer.Option(
+            "--input-checks/--no-input-checks",
+            help="Also write the input checks that code derives from the spec: bad request "
+            "bodies that must be refused. They send real requests that can create data if the "
+            "service accepts them, and cost no model call.",
+        ),
+    ] = True,
     config: ConfigOption = None,
 ) -> None:
     """Write or update the test suite for the spec; only changed operations are rewritten."""
@@ -562,7 +571,9 @@ def generate(
         if check:
             # Building the author asks nothing of the model: only its prompt version is read.
             version = make_author(model_id).prompt_version
-            stale = pending_changes(model, version, suite_dir, access=access, security=security)
+            stale = pending_changes(
+                model, version, suite_dir, access=access, security=security, inputs=input_checks
+            )
             _echo_changes(stale)
             raise typer.Exit(code=1 if stale else 0)
         failures: list[OperationFailure] = []
@@ -578,6 +589,7 @@ def generate(
                 access=access,
                 failures=failures,
                 security=security,
+                inputs=input_checks,
             )
         finally:  # the calls are paid for however authoring ends
             _echo_usage(_usage_of(author))
@@ -905,6 +917,15 @@ def run(
             "with no credential or a junk one). --no-security turns off both.",
         ),
     ] = True,
+    input_checks: Annotated[
+        bool,
+        typer.Option(
+            "--input-checks/--no-input-checks",
+            help="With --generate: also write the input checks that code derives from the spec "
+            "(bad request bodies that must be refused). They send real requests that can create "
+            "data if the service accepts them.",
+        ),
+    ] = True,
     canary: Annotated[
         bool,
         typer.Option(
@@ -962,6 +983,11 @@ def run(
         raise typer.Exit(code=2)
     if model_id is not None and not generate_first:
         typer.echo("error: --model needs --generate: it picks what writes the tests", err=True)
+        raise typer.Exit(code=2)
+    if not input_checks and not generate_first:
+        typer.echo(
+            "error: --no-input-checks needs --generate: it changes what is written", err=True
+        )
         raise typer.Exit(code=2)
     if fail_on_break is True and not canary:
         typer.echo("error: --fail-on-break needs the canary: drop --no-canary", err=True)
@@ -1033,6 +1059,7 @@ def run(
                     access=access,
                     failures=failures,
                     security=security,
+                    inputs=input_checks,
                 )
             finally:
                 _echo_usage(_usage_of(author))
