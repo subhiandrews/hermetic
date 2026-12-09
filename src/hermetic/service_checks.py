@@ -30,6 +30,7 @@ from hermetic.logs import LogSource
 from hermetic.net import origin_of
 from hermetic.redact import Secrets, redact_body, redact_url, url_secrets
 from hermetic.report.curl import build_curl
+from hermetic.trace import TRACE_ID
 
 _logger = logging.getLogger(__name__)
 
@@ -147,7 +148,11 @@ class ServiceChecks:
         cut = False
         url = self._target.rstrip("/") + path
         try:
-            if origin_of(url) != origin_of(self._target):
+            same = origin_of(url) == origin_of(self._target)
+        except ValueError:  # a port that is no number
+            same = False
+        try:
+            if not same:
                 raise httpx.UnsupportedProtocol("not the target")
             # A run that holds a secret does not go through an environment proxy, as its tests
             # and canaries do not.
@@ -167,7 +172,7 @@ class ServiceChecks:
                     if len(content) > limit or time.perf_counter() - began > self._timeout:
                         cut = True
                         break
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:  # a port that is none
+        except (httpx.HTTPError, httpx.InvalidURL) as error:
             if status is None:
                 kind = no_answer_kind(error)
                 missed = "other" if kind == "login" else kind  # no login is made here
@@ -265,13 +270,14 @@ class ServiceChecks:
         if not ids:
             return None
         test_id = f"{PREFIX}trace ids in logs"
-        any_id = re.compile("|".join(map(re.escape, sorted(ids))))  # one pass over each line
         found = cut = False
         warnings: list[str] = []
         for label, source in logs.items():
             try:
                 read = source.read(started, datetime.now(UTC))
-                found = found or any(any_id.search(line.text) for line in read.lines)
+                found = found or any(
+                    seen in ids for line in read.lines for seen in TRACE_ID.findall(line.text)
+                )
                 cut = cut or read.truncated
             except Exception as exc:  # a third-party source can fail in any way
                 _logger.warning("log source failed at the trace check: %s", type(exc).__name__)

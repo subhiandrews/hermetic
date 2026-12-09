@@ -15,8 +15,9 @@ matches in the spec, and the statuses that operation declares. First match wins:
    alternative of which the anonymous client cannot show it went without (`mutualTLS`, a scheme
    the spec does not define).
 2. `service`: the last request got a 5xx, or no answer (the connection was dropped, or nothing
-   accepted it). First of the rest, so a fault of the service is never hidden behind a refused
-   setup the test went on past.
+   accepted it); also any failed health probe (`service_check::`), whatever it was answered,
+   since a probe is no test. First of the rest, so a fault of the service is never hidden behind
+   a refused setup the test went on past.
 3. `test`: a request to another operation, made before the test's own operation was called,
    was refused (4xx): the test could not set up what it needed. A skipped test counts too,
    since such tests often skip when their setup fails.

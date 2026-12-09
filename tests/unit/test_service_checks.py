@@ -31,6 +31,7 @@ from hermetic.service_checks import (
 from tests.factories import make_record, make_result
 
 runner = CliRunner()
+TRACE = "0123456789abcdef0123456789abcdef"
 METRICS = '# HELP up x\n# TYPE up gauge\nup 1\nrequests_total{code="200"} 3 1700000000\n'
 
 
@@ -236,17 +237,17 @@ def traced(trace_id: str | None) -> list[TestResult]:
 @pytest.mark.parametrize(
     ("logs", "said"),
     [
-        ([_Logs("request trace=abc123 done")], []),
+        ([_Logs(f"request trace={TRACE} done")], []),
         ([_Logs("nothing here")], ["none of the 1 trace ids sent was seen in the logs"]),
         ([_Logs(truncated=True)], ["(only the end of them was read)"]),
         ([_Logs(broken=True)], ["docker:0 could not be read", "none of the 1 trace ids"]),
-        ([_Logs(broken=True), _Logs("abc123")], ["docker:0 could not be read"]),
+        ([_Logs(broken=True), _Logs(TRACE)], ["docker:0 could not be read"]),
     ],
 )
 def test_trace_ids_should_show_up_in_the_logs(logs: list[_Logs], said: list[str]) -> None:
     sources = {f"docker:{n}": source for n, source in enumerate(logs)}
     checks = ServiceChecks(None, "http://127.0.0.1:1")
-    (found,) = run_checks(checks, traced("abc123"), sources)
+    (found,) = run_checks(checks, traced(TRACE), sources)
     assert found.status == "passed" and len(found.warnings) == len(said)
     assert all(part in warning for part, warning in zip(said, found.warnings, strict=True))
     assert "secret detail" not in found.model_dump_json()
