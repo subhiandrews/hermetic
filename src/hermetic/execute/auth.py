@@ -203,8 +203,18 @@ class FileLogin(Login):
         return {"content": _json_content(body, "login"), "headers": headers}
 
     def _login(self) -> None:
-        steps = self._plan.steps
-        values: dict[str, str] = {}
+        refresh = self._plan.refresh
+        if refresh is not None and self._values:  # there is a login to refresh
+            try:
+                self._run((refresh,), dict(self._values))
+                return
+            except AuthError:
+                pass  # a refresh the service does not take is no end: log in again
+        self._run(self._plan.steps, {})
+
+    def _run(self, steps: tuple[_Step, ...], values: dict[str, str]) -> None:
+        """Send `steps` in one client, then keep what they captured (over `values`, which a
+        refresh starts with) and when it runs out. A refusal leaves what was kept as it was."""
         data: Any = None
         with _client(self._timeout) as client:
             for number, step in enumerate(steps, 1):
@@ -814,6 +824,7 @@ class _LoginFile:
     headers: tuple[tuple[str, str], ...]  # sent with every request after the login
     expires_in: str | None  # a pointer into the last step's reply
     substitutes: bool  # `{name}` in a body is an earlier capture (the steps form only)
+    refresh: _Step | None = None  # sent instead of the steps when the token runs out
 
     @property
     def captures(self) -> dict[str, str]:
@@ -918,7 +929,7 @@ def _load_steps(data: dict[str, Any]) -> _LoginFile:
     for key in ("steps", "headers"):
         if key not in data:
             raise AuthError(f"the login file has no {key!r}")
-    if set(data) - {"steps", "headers", "expires_in"}:
+    if set(data) - {"steps", "headers", "expires_in", "refresh"}:
         raise AuthError("the login file has a key it does not know")
     lifetime = data.get("expires_in")
     if lifetime is not None and not isinstance(lifetime, str):
@@ -945,13 +956,28 @@ def _load_steps(data: dict[str, Any]) -> _LoginFile:
     used |= {n for _, template in headers for n in _TEMPLATE_NAME.findall(template)}
     if not known:  # a login that gives nothing to send would have nothing to be logged in with
         raise AuthError("the login file captures nothing")
+    refresh = _load_refresh(data["refresh"], known, used) if "refresh" in data else None
     if known - used:
         raise AuthError("the login file captures a value that nothing uses")
-    return _LoginFile(tuple(steps), headers, lifetime, True)
+    return _LoginFile(tuple(steps), headers, lifetime, True, refresh)
 
 
-def _load_step(item: dict[str, Any], earlier: set[str], used: set[str]) -> _Step:
-    """One step of the `steps` form, checked against the names the steps before it captured."""
+def _load_refresh(item: Any, known: set[str], used: set[str]) -> _Step:
+    """The `refresh` request: one step that may use any value the login captured and gives new
+    values for some of them (it must give at least one). What it does not give stays as it was."""
+    if not isinstance(item, dict):
+        raise AuthError("the login file's refresh is an object")
+    step = _load_step(item, known, used, again=True)
+    if not step.captures:
+        raise AuthError("the login file's refresh captures nothing")
+    return step
+
+
+def _load_step(
+    item: dict[str, Any], earlier: set[str], used: set[str], again: bool = False
+) -> _Step:
+    """One step of the `steps` form, checked against the names the steps before it captured.
+    With `again` (the refresh), its captures are names the login already has."""
     if set(item) - _STEP_KEYS:
         raise AuthError("the login file has a key it does not know")
     if "request" not in item:
@@ -977,21 +1003,24 @@ def _load_step(item: dict[str, Any], earlier: set[str], used: set[str]) -> _Step
         used |= names
     elif "body" in item or "format" in item:
         raise AuthError("the login file's GET step has no body or format")
-    captures = _step_captures(item.get("capture", {}), earlier)
+    captures = _step_captures(item.get("capture", {}), earlier, again)
     sent = _headers_list(item["headers"], earlier) if "headers" in item else ()
     used |= {n for _, template in sent for n in _TEMPLATE_NAME.findall(template)}
     return _Step(method, route, body, form, _parse_ok(item.get("ok", [])), captures, sent)
 
 
-def _step_captures(capture: Any, earlier: set[str]) -> dict[str, str]:
-    """A step's `capture`: up to 10 new names, each mapped to a source."""
+def _step_captures(capture: Any, earlier: set[str], again: bool = False) -> dict[str, str]:
+    """A step's `capture`: up to 10 names, each mapped to a source. New names, or with `again`
+    (a refresh) names the login already has."""
     if (
         not isinstance(capture, dict)
         or len(capture) > 10
         or not all(_CAPTURE_NAME.match(k) and isinstance(v, str) for k, v in capture.items())
     ):
         raise AuthError("the login file's capture is an object of up to 10 names, each a string")
-    if set(capture) & earlier:
+    if again and not set(capture) <= earlier:
+        raise AuthError("the login file's refresh captures a name the login does not")
+    if not again and set(capture) & earlier:
         raise AuthError("the login file captures a name twice")
     for source in capture.values():
         _check_source(source)
