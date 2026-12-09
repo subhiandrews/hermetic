@@ -95,6 +95,7 @@ from hermetic.redact import mask_prose, url_secrets
 from hermetic.report import SinkContext, SinkError, load_sinks
 from hermetic.runner import first_break, run_suite
 from hermetic.service import InvalidServiceError, resolve_service
+from hermetic.service_checks import is_named_path
 
 # Where `run` and `serve` read the history location from when --history-dir is not given: the
 # first one set wins. The second is the variable `hermetic db` reads, so one URL serves both.
@@ -926,6 +927,21 @@ def run(
             "create data if the service accepts them.",
         ),
     ] = True,
+    service_checks: Annotated[
+        bool,
+        typer.Option(
+            "--service-checks/--no-service-checks",
+            help="Check health and telemetry beside the tests: the health probes and /metrics "
+            "the spec lists are asked without a credential, and with --logs the trace ids sent "
+            "should show up in them. A health probe that does not answer with success fails.",
+        ),
+    ] = True,
+    health: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="A health probe path the spec does not list, such as /status (repeatable)."
+        ),
+    ] = None,
     canary: Annotated[
         bool,
         typer.Option(
@@ -988,6 +1004,12 @@ def run(
         typer.echo(
             "error: --no-input-checks needs --generate: it changes what is written", err=True
         )
+        raise typer.Exit(code=2)
+    if health and not service_checks:
+        typer.echo("error: --health with --no-service-checks would check nothing", err=True)
+        raise typer.Exit(code=2)
+    if bad := [path for path in health or [] if not is_named_path(path)]:
+        typer.echo(f"error: --health is a path of the target, such as /healthz: {bad[0]}", err=True)
         raise typer.Exit(code=2)
     if fail_on_break is True and not canary:
         typer.echo("error: --fail-on-break needs the canary: drop --no-canary", err=True)
@@ -1085,6 +1107,8 @@ def run(
             logs=log_sources,
             coverage=coverage_source,
             canary=canary,
+            service_checks=service_checks,
+            health=health or [],
             fail_on_break=fail_on_break is not False and canary and spec is not None,
             keep=keep,
         )

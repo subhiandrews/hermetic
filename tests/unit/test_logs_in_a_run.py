@@ -237,7 +237,7 @@ def test_run_with_logs_records_and_reports_them(server: str, tmp_path: Path, pri
             "run", str(suite), "--target", server, "--service", "svc",
             "--history-dir", str(tmp_path / "h"), "--report-dir", str(reports),
             "--report", "markdown", "--report", "json",
-            "--logs", "docker=api", "--logs", "docker=worker",
+            "--logs", "docker=api", "--logs", "docker=worker", "--no-service-checks",
         ],
     )  # fmt: skip
     assert result.exit_code == 1, result.output

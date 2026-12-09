@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -39,6 +39,7 @@ from hermetic.logs import LogSource
 from hermetic.redact import mask_prose, redact_url, url_secrets
 from hermetic.report import ReportSink, SinkError
 from hermetic.security.response import ResponseCheck
+from hermetic.service_checks import ServiceChecks
 
 
 def new_run_id(now: datetime) -> str:
@@ -169,6 +170,8 @@ def run_suite(
     canary: bool = True,
     fail_on_break: bool = False,
     keep: KeepBodies = DEFAULT_KEEP,
+    service_checks: bool = False,
+    health: Sequence[str] = (),
 ) -> RunRecord:
     """Execute the suite, save the run to the store, then publish it to every sink.
 
@@ -188,6 +191,9 @@ def run_suite(
     `keep` says which request and response bodies and log lines the saved and published record
     holds (`keep.py`); it is applied last, so causes and coverage are read from all of them.
 
+    With `service_checks`, health and telemetry are checked beside the tests (`service_checks.py`;
+    `health` names more probe paths), and their results follow the tests'.
+
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
     the responses are checked against it unless `check_responses` is False.
@@ -206,6 +212,11 @@ def run_suite(
         code_failed = code.begin()
     canary_ops, canary_missing = _canary_choice(model, auth) if canary else ([], [])
     canary_reports: list[CanaryProbeReport] = []
+    checks = (
+        ServiceChecks(model, target, health=health, timeout=timeout) if service_checks else None
+    )
+    if checks is not None:
+        checks.before()
     results = execute_suite(
         suite,
         target,
@@ -218,6 +229,8 @@ def run_suite(
         canary=canary_ops,
         canary_reports=canary_reports,
     )
+    if checks is not None:
+        results = [*results, *checks.after(results, started, logs or {})]
     finished = datetime.now(UTC)
     code_coverage = code_failed or (code.collect() if code else None)
     if model is not None:  # which tests went wrong for which reason, read against the spec
