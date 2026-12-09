@@ -159,7 +159,18 @@ def test_a_certificate_the_test_client_rejects_fails(
 def test_a_certificate_that_expires_soon_only_warns(serve: Serve) -> None:
     certificate = check(serve(days=3))["certificate"]
     assert certificate.status == "passed"
-    assert "expires on" in certificate.warnings[0] and "in 2 days" in certificate.warnings[0]
+    assert "expires on" in certificate.warnings[0] and "in 3 days" in certificate.warnings[0]
+
+
+def test_an_expiry_in_a_form_that_is_not_read_is_not_judged(
+    serve: Serve, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(text: str) -> float:
+        raise ValueError(text)
+
+    monkeypatch.setattr(ssl, "cert_time_to_seconds", unreadable)
+    certificate = check(serve(days=3))["certificate"]
+    assert certificate.status == "passed" and certificate.warnings == []
 
 
 def test_a_missing_hsts_header_only_warns(serve: Serve) -> None:

@@ -12,6 +12,7 @@ followed, and no certificate authority or revocation service is contacted.
 
 from __future__ import annotations
 
+import math
 import shlex
 import ssl
 import time
@@ -107,8 +108,16 @@ def _connect(
         refused_at_handshake=failed,
         error=error,
         headers=headers,
-        not_after=ssl.cert_time_to_seconds(expires) if expires else None,
+        not_after=_expiry(expires),
     )
+
+
+def _expiry(text: str | None) -> float | None:
+    """The certificate's `notAfter` as a time, or None when absent or in a form not read."""
+    try:
+        return ssl.cert_time_to_seconds(text) if text else None
+    except ValueError:
+        return None
 
 
 def _old_context(version: ssl.TLSVersion) -> ssl.SSLContext:
@@ -223,7 +232,7 @@ def check_tls(
         ends = reply.not_after
         if ends is not None and ends - time.time() < EXPIRES_SOON_DAYS * 86400:
             on = datetime.fromtimestamp(ends, UTC).date().isoformat()
-            days = int((ends - time.time()) / 86400)
+            days = math.ceil((ends - time.time()) / 86400)
             expiring = (f"the certificate of {where} expires on {on}, in {days} days",)
         certificate = _result("certificate", "passed", warnings_=expiring, began=began)
     else:
