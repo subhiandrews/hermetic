@@ -795,23 +795,33 @@ def test_a_value_the_run_adds_back_is_not_called_left_out(service: str, tmp_path
     assert "the run sends Accept itself" in dropped.warnings[0]
 
 
-def test_an_object_or_content_parameter_is_sent_as_json_text(tmp_path: Path) -> None:
+def test_lists_objects_and_content_go_out_as_openapi_says(tmp_path: Path) -> None:
     obj = {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}}
     items = {"type": "array", "items": {"type": "integer"}}
     carried = {"application/json": {"schema": items}}
+    text = {"application/json": {"schema": {"type": "string"}}}
     op = read_op(
         param("filter", "query", obj),
         {"name": "ids", "in": "query", "required": True, "content": carried},
+        {"name": "q", "in": "query", "required": True, "content": text},
         param("many", "query", items),
+        param("rows", "query", {"type": "array", "items": obj}),
         param("X-Filter", "header", obj),
+        param("X-Many", "header", items),
+        param("c", "cookie", items),
+        param("id", "path", obj),
+        param("tag", "path", {"description": "anything"}),
         param("limit", "query", {"type": "integer"}),
     )
-    source = source_of(tmp_path, "get", op)
+    source = source_of(tmp_path, "get", op, "/users/{id}/{tag}")
     assert source is not None
     assert constant(source, "PARAMS") == {
-        "filter": '{"a": 0}',
+        "a": "0",  # the object's own key
         "ids": "[0]",
-        "many": [0],  # a plain list repeats the key
+        "q": '"string"',
+        "many": ["0"],
+        "rows": ["a,0"],
         "limit": 0,
     }
-    assert constant(source, "HEADERS") == {"X-Filter": '{"a": 0}'}
+    assert constant(source, "HEADERS") == {"X-Filter": "a,0", "X-Many": "0", "Cookie": "c=0"}
+    assert constant(source, "IDS") == {"id": "a,0", "tag": "string"}

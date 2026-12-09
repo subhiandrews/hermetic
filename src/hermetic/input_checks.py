@@ -289,7 +289,12 @@ def _safe_id(parameter: Parameter) -> bool:
 
 
 def _text(value: Any) -> str:
-    """A parameter's value as it goes into a URL or a header."""
+    """A parameter's value as it goes into a path or a header (OpenAPI's `simple` style): a list
+    or an object is joined with commas, never written in Python's own spelling."""
+    if isinstance(value, list):
+        return ",".join(_text(item) for item in value)
+    if isinstance(value, dict):
+        return ",".join(f"{key},{_text(item)}" for key, item in value.items())
     if value is None:
         return "string"  # a schema with no type: a plain string
     if isinstance(value, bool):
@@ -365,12 +370,10 @@ def _request(
         return sample(view if reads else without_examples(view))
 
     def sent(parameter: Parameter) -> Any:
-        """The value as a query or header carries it: an object, and whatever `content`
-        describes, goes as JSON text, never as Python's own spelling of it."""
+        """The drawn value; one described with `content` as the JSON text of it."""
         drawn = value(parameter.json_schema)
-        if isinstance(drawn, dict) or (parameter.media_type and isinstance(drawn, list)):
-            return json.dumps(drawn)
-        return drawn
+        drawn = "string" if drawn is None else drawn  # a schema with no type
+        return json.dumps(drawn, default=str) if parameter.media_type else drawn
 
     ids = {name: str(BIG_ID) for name in _PLACEHOLDER.findall(operation.path)}
     params: dict[str, Any] = {}
@@ -386,7 +389,12 @@ def _request(
             continue
         elif where == "query":
             drawn = sent(parameter)
-            params[name] = "string" if drawn is None else drawn
+            if isinstance(drawn, dict):  # OpenAPI's default for a query: a key of its own each
+                params.update({key: _text(item) for key, item in drawn.items()})
+            elif isinstance(drawn, list):  # and the name once for each item
+                params[name] = [_text(item) for item in drawn]
+            else:
+                params[name] = drawn
         elif where == "header":
             headers[name] = _text(sent(parameter))
         else:
