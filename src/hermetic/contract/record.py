@@ -24,6 +24,8 @@ MAX_CURLS = 500  # failed tests' curl commands returned at once; the reply says 
 MAX_CURL_CHARS = 1_000_000  # and in total, since one curl carries a whole request body
 # How the id of a response field check's result starts; it is not a test, and sends nothing.
 RESPONSE_CHECK_PREFIX = "security_response_fields::"
+# How the id of a health or telemetry check's result starts; it is not a test of the suite.
+SERVICE_CHECK_PREFIX = "service_check::"
 
 
 class _Frozen(BaseModel):

@@ -18,6 +18,7 @@ from hermetic.contract.record import TestResult
 from hermetic.history import FileRunStore
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.logs.sources import LogLine, LogRead
+from hermetic.report.auth_notice import auth_notice
 from hermetic.service_checks import (
     PREFIX,
     ServiceChecks,
@@ -26,7 +27,7 @@ from hermetic.service_checks import (
     metrics_path,
     readable_metrics,
 )
-from tests.factories import make_result
+from tests.factories import make_record, make_result
 
 runner = CliRunner()
 METRICS = '# HELP up x\n# TYPE up gauge\nup 1\nrequests_total{code="200"} 3 1700000000\n'
@@ -164,7 +165,9 @@ def test_a_service_that_is_not_there_fails_with_no_answer() -> None:
 
 def test_another_origin_is_never_asked(service: str) -> None:
     (found,) = run_checks(ServiceChecks(None, service, health=["@evil.test/x"]))
-    assert found.status == "failed" and _Service.seen == []
+    # "other", not "unreachable": nothing tried to connect to it
+    assert found.status == "failed" and "got no answer (other)" in (found.message or "")
+    assert _Service.seen == []
 
 
 # --- telemetry ---------------------------------------------------------------------------------
@@ -205,8 +208,11 @@ def test_metrics_only_ever_warn(
 def test_a_metrics_body_longer_than_is_read_drops_its_half_line(
     service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("hermetic.service_checks.MAX_METRICS_BYTES", 12)
+    monkeypatch.setattr("hermetic.service_checks.MAX_METRICS_BYTES", 15)  # cuts mid-line
     _Service.metrics = "up 1\ndown 0\nsomething_long 1\n"
+    (found,) = run_checks(ServiceChecks(model_of(tmp_path, {"/metrics": get("m")}), service))
+    assert found.warnings == []
+    monkeypatch.setattr("hermetic.service_checks.MAX_METRICS_BYTES", 2)  # not one whole line
     (found,) = run_checks(ServiceChecks(model_of(tmp_path, {"/metrics": get("m")}), service))
     assert found.warnings == []
 
@@ -313,3 +319,42 @@ def test_an_answer_cut_off_after_its_status_is_judged_by_the_status() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_credential_in_the_target_is_neither_sent_nor_kept(service: str) -> None:
+    _Service.answers = {"/healthz?token=abc123secret": [500]}
+    target = service.replace("http://", "http://user:hunter2pass@")
+    checks = ServiceChecks(None, target, health=["/healthz?token=abc123secret"])
+    (found,) = run_checks(checks)
+    assert found.status == "failed"
+    assert not any("Authorization" in headers for _, headers in _Service.seen)
+    kept = found.model_dump_json()
+    assert "hunter2pass" not in kept and "abc123secret" not in kept
+
+
+def test_probes_past_the_most_that_are_asked_are_counted(
+    service: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hermetic.service_checks.MAX_HEALTH", 1)
+    found = run_checks(ServiceChecks(None, service, health=["/a", "/b", "/c"]))
+    assert len(found) == 1 and "2 more health probes were not asked" in found[0].warnings[0]
+
+
+def test_a_named_probe_reaches_the_run(service: str, tmp_path: Path) -> None:
+    args = ["run", str(suite_of(tmp_path)), "--target", service, "--service", "svc"]
+    result = runner.invoke(
+        app, [*args, "--history-dir", str(tmp_path / "h"), "--health", "/status"]
+    )
+    assert result.exit_code == 0, result.output
+    assert any(path == "/status" for path, _ in _Service.seen)
+
+
+def test_a_failed_probe_is_not_counted_as_a_refused_test() -> None:
+    refused = make_result("failed").model_copy(update={"test_id": f"{PREFIX}health GET /x"})
+    assert auth_notice(make_record("r1", results=[refused, refused])) is None
+
+
+def test_more_named_probes_than_are_asked_are_refused(tmp_path: Path) -> None:
+    named = [word for n in range(11) for word in ("--health", f"/p{n}")]
+    result = runner.invoke(app, ["run", str(tmp_path), "--target", "http://localhost:1", *named])
+    assert result.exit_code == 2 and "at most 10 paths" in result.output

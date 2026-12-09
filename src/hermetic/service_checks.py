@@ -14,24 +14,26 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from hermetic.contract.record import Exchange, NoResponse, TestResult
+from hermetic.contract.record import SERVICE_CHECK_PREFIX, Exchange, NoResponse, TestResult
+from hermetic.execute.auth import NO_PROXY
 from hermetic.execute.canary import no_answer_kind
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation
 from hermetic.logs import LogSource
 from hermetic.net import origin_of
-from hermetic.redact import Secrets, redact_body, redact_url
+from hermetic.redact import Secrets, redact_body, redact_url, url_secrets
 from hermetic.report.curl import build_curl
 
 _logger = logging.getLogger(__name__)
 
-PREFIX = "service_check::"
+PREFIX = SERVICE_CHECK_PREFIX
 HEALTH_NAMES = ("healthz", "livez", "readyz", "health")
 MAX_HEALTH = 10  # paths asked in one run
 TIMEOUT_S = 10.0
@@ -67,7 +69,7 @@ def health_paths(model: ServiceModel | None, named: Sequence[str]) -> dict[str, 
     listed = {op.path: op.operation_id for op in _plain_gets(model)}
     found: dict[str, str | None] = {path: listed.get(path) for path in named}
     found.update({p: name for p, name in listed.items() if _last(p) in HEALTH_NAMES})
-    return dict(list(found.items())[:MAX_HEALTH])
+    return found
 
 
 def metrics_path(model: ServiceModel | None) -> tuple[str, str | None] | None:
@@ -78,7 +80,7 @@ def metrics_path(model: ServiceModel | None) -> tuple[str, str | None] | None:
 
 
 def readable_metrics(content_type: str, text: str) -> bool:
-    """Whether `text` is the Prometheus or OpenMetrics text format, by its samples."""
+    """Whether this is metrics: said to be OpenMetrics, or Prometheus text by its samples."""
     if "openmetrics" in content_type:
         return True
     lines = [line for line in text.splitlines() if line and not line.startswith("#")]
@@ -114,12 +116,24 @@ class ServiceChecks:
         *,
         health: Sequence[str] = (),
         timeout: float = TIMEOUT_S,
+        secrets: Callable[[], set[str] | frozenset[str]] = frozenset,
     ) -> None:
-        self._target = target
+        # The probes carry no credential, so any in the target's own address is taken out of it.
+        parts = urlsplit(target)
+        self._target = urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[-1]))
+        self._known = url_secrets(target)
+        self._secrets = secrets  # the run's, asked when something is masked
         self._timeout = min(timeout, TIMEOUT_S)
-        self._health = health_paths(model, health)
+        found = health_paths(model, health)
+        self._health = dict(list(found.items())[:MAX_HEALTH])
+        self._not_asked = len(found) - len(self._health)
         self._metrics = metrics_path(model)
         self._before: dict[str, _Answer] = {}
+
+    def _shown(self, path: str) -> str:
+        """`path` as results name it: a secret in its query is masked."""
+        base = self._target.rstrip("/")
+        return redact_url(base + path).removeprefix(redact_url(base))
 
     def _ask_once(self, path: str, limit: int) -> _Answer:
         sent_at = datetime.now(UTC).isoformat()
@@ -133,9 +147,16 @@ class ServiceChecks:
         try:
             if origin_of(url) != origin_of(self._target):
                 raise httpx.UnsupportedProtocol("not the target")
+            # A run that holds a secret does not go through an environment proxy, as its tests
+            # and canaries do not.
+            holds = bool(self._known.everything() or self._secrets())
             with (
-                httpx.Client(timeout=self._timeout, follow_redirects=False) as client,
-                client.stream("GET", url) as response,
+                httpx.Client(
+                    timeout=self._timeout,
+                    follow_redirects=False,
+                    mounts=NO_PROXY if holds else None,
+                ) as client,
+                client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response,
             ):
                 status = response.status_code
                 headers = {"content-type": response.headers.get("content-type", "")}
@@ -158,12 +179,17 @@ class ServiceChecks:
             anonymous=True,
             status_code=status,
             response_headers=headers,
-            response_body=redact_body(content[:MAX_SHOWN_BYTES], Secrets()),
+            response_body=redact_body(content[:MAX_SHOWN_BYTES], self._masking()),
             duration_ms=(time.perf_counter() - began) * 1000,
             no_response=missed,
             sent_at=sent_at,
         )
         return _Answer(exchange, content, cut)
+
+    def _masking(self) -> Secrets:
+        known = Secrets(credentials=set(self._secrets()))
+        known.update(self._known)
+        return known
 
     def _ask(self, path: str, limit: int = MAX_SHOWN_BYTES) -> _Answer:
         """Asked again after a moment when it is not success: one bad answer is not a fault."""
@@ -183,6 +209,9 @@ class ServiceChecks:
         logs: Mapping[str, LogSource],
     ) -> list[TestResult]:
         found = [self._health_result(path, name) for path, name in self._health.items()]
+        if self._not_asked and found:
+            note = f"{self._not_asked} more health probes were not asked: {MAX_HEALTH} at most"
+            found[0] = found[0].model_copy(update={"warnings": [*found[0].warnings, note]})
         if self._metrics is not None:
             found.append(self._metrics_result(*self._metrics))
         if logs:
@@ -193,30 +222,36 @@ class ServiceChecks:
 
     def _health_result(self, path: str, operation_id: str | None) -> TestResult:
         first, last = self._before[path], self._ask(path)
-        test_id = f"{PREFIX}health GET {path}"
+        shown = self._shown(path)
+        test_id = f"{PREFIX}health GET {shown}"
         refused = (401, 403)
         if first.status in refused and last.status in refused:
             warning = f"{first.said} without a credential, so its health was not judged"
             return _result(test_id, operation_id, last, warnings=[warning])
         if not first.ok:
-            message = f"GET {path} {first.said} before the tests, and {last.said} after them"
+            message = f"GET {shown} {first.said} before the tests, and {last.said} after them"
             return _result(test_id, operation_id, last if not last.ok else first, message)
         if not last.ok:
-            message = f"GET {path} {first.said} before the tests and {last.said} after them"
+            message = f"GET {shown} {first.said} before the tests and {last.said} after them"
             return _result(test_id, operation_id, last, message)
         return _result(test_id, operation_id, last)
 
     def _metrics_result(self, path: str, operation_id: str | None) -> TestResult:
         answer = self._ask(path, MAX_METRICS_BYTES)
         text = answer.content.decode("utf-8", errors="replace")
+        unjudged = False
         if answer.cut:  # the last line may be half a sample
+            unjudged = "\n" not in text
             text = text.rsplit("\n", 1)[0]
+        shown = self._shown(path)
         warnings = []
         if not answer.ok:
-            warnings.append(f"GET {path} {answer.said}")
-        elif not readable_metrics(answer.exchange.response_headers.get("content-type", ""), text):
-            warnings.append(f"GET {path} did not answer in the Prometheus or OpenMetrics format")
-        return _result(f"{PREFIX}metrics GET {path}", operation_id, answer, warnings=warnings)
+            warnings.append(f"GET {shown} {answer.said}")
+        elif not unjudged and not readable_metrics(
+            answer.exchange.response_headers.get("content-type", ""), text
+        ):
+            warnings.append(f"GET {shown} did not answer in the Prometheus or OpenMetrics format")
+        return _result(f"{PREFIX}metrics GET {shown}", operation_id, answer, warnings=warnings)
 
     def _trace_result(
         self,

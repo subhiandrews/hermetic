@@ -212,10 +212,15 @@ def run_suite(
         code_failed = code.begin()
     canary_ops, canary_missing = _canary_choice(model, auth) if canary else ([], [])
     canary_reports: list[CanaryProbeReport] = []
-    checks = (
-        ServiceChecks(model, target, health=health, timeout=timeout) if service_checks else None
-    )
-    if checks is not None:
+    checks = None
+    if service_checks:
+        checks = ServiceChecks(
+            model,
+            target,
+            health=health,
+            timeout=timeout,
+            secrets=lambda: auth.all_secrets() if auth else frozenset(),
+        )
         checks.before()
     results = execute_suite(
         suite,
