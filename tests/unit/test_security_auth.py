@@ -108,7 +108,7 @@ def test_path_query_header_and_cookie_parameters_are_filled_in_from_their_schema
     assert probe.body is None
 
 
-def test_apath_value_cannot_add_a_segment_or_a_query(tmp_path: Path) -> None:
+def test_a_path_value_cannot_add_a_segment_or_a_query(tmp_path: Path) -> None:
     schema = {"type": "string", "enum": ["a/b?c=d e"]}
     probe = probe_of(
         tmp_path, secured("getThing", parameters=[param("id", "path", schema)]), "/t/{id}"
