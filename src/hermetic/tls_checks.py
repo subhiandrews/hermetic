@@ -192,7 +192,10 @@ def check_tls(
     # No credential: neither the user information nor the query of the target is sent.
     netloc = parts.netloc.rsplit("@", 1)[-1]
     url = urlunsplit((parts.scheme, netloc, parts.path, "", ""))
-    _, host, port = origin_of(url)
+    try:
+        _, host, port = origin_of(url)
+    except ValueError:  # a port that is no number
+        return [_result("", "skipped", "not checked: the target is not a valid https address")]
     where = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     shown = shlex.quote(mask_prose(redact_url(url), secrets) or "")
 
@@ -231,7 +234,11 @@ def check_tls(
     if not reply.shaken and not reply.refused_at_handshake:  # nothing there to try versions on
         protocols = _unchecked("protocols", f"no connection to {where}", began)
     else:
-        protocols = _protocols(url, where, shown, timeout, mounts, reply.shaken or bool(rejected))
+        # Those connections verify nothing, so what they send is the origin and no path.
+        origin = f"{parts.scheme}://{netloc}/"
+        protocols = _protocols(
+            origin, where, shown, timeout, mounts, reply.shaken or bool(rejected)
+        )
     return [certificate, protocols, hsts]
 
 

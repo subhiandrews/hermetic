@@ -347,6 +347,18 @@ def test_a_credential_in_the_target_is_neither_sent_nor_kept(serve: Serve, days:
     assert {path for path, _ in _Handler.seen} <= {"/api"}
 
 
+def test_a_connection_that_verifies_nothing_is_sent_no_path(serve: Serve) -> None:
+    target = serve(lowest=ssl.TLSVersion.TLSv1)
+    check(f"{target}/hooks/hunter2passhunter2")
+    # the verified request names the path; the two that judge no certificate name only "/"
+    assert sorted(path for path, _ in _Handler.seen) == ["/", "/", "/hooks/hunter2passhunter2"]
+
+
+def test_a_port_that_is_no_number_is_not_checked_and_not_a_crash() -> None:
+    (found,) = check_tls("https://127.0.0.1:abc", timeout=1.0)
+    assert found.status == "skipped" and "not a valid https address" in (found.message or "")
+
+
 def test_a_secret_in_the_targets_path_is_masked(serve: Serve) -> None:
     target = f"{serve(days=-1)}/hooks/hunter2passhunter2"
     certificate = check(target, secrets={"hunter2passhunter2"})["certificate"]
