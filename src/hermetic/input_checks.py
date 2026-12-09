@@ -20,6 +20,7 @@ after every other test, so one that leaves the service broken does not fail the 
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -363,6 +364,14 @@ def _request(
         view = for_request(schema)
         return sample(view if reads else without_examples(view))
 
+    def sent(parameter: Parameter) -> Any:
+        """The value as a query or header carries it: an object, and whatever `content`
+        describes, goes as JSON text, never as Python's own spelling of it."""
+        drawn = value(parameter.json_schema)
+        if isinstance(drawn, dict) or (parameter.media_type and isinstance(drawn, list)):
+            return json.dumps(drawn)
+        return drawn
+
     ids = {name: str(BIG_ID) for name in _PLACEHOLDER.findall(operation.path)}
     params: dict[str, Any] = {}
     headers: dict[str, str] = {}
@@ -376,12 +385,12 @@ def _request(
         elif not parameter.required or name.lower() in carriers:
             continue
         elif where == "query":
-            drawn = value(parameter.json_schema)
+            drawn = sent(parameter)
             params[name] = "string" if drawn is None else drawn
         elif where == "header":
-            headers[name] = _text(value(parameter.json_schema))
+            headers[name] = _text(sent(parameter))
         else:
-            cookies.append(f"{name}={_text(value(parameter.json_schema))}")
+            cookies.append(f"{name}={_text(sent(parameter))}")
     if cookies:
         headers["Cookie"] = "; ".join(cookies)
     return _Request(ids, params, headers)

@@ -793,3 +793,25 @@ def test_a_value_the_run_adds_back_is_not_called_left_out(service: str, tmp_path
     (dropped,) = [r for r in results if "missing_header_Accept" in r.test_id]
     assert dropped.status == "passed"
     assert "the run sends Accept itself" in dropped.warnings[0]
+
+
+def test_an_object_or_content_parameter_is_sent_as_json_text(tmp_path: Path) -> None:
+    obj = {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}}
+    items = {"type": "array", "items": {"type": "integer"}}
+    carried = {"application/json": {"schema": items}}
+    op = read_op(
+        param("filter", "query", obj),
+        {"name": "ids", "in": "query", "required": True, "content": carried},
+        param("many", "query", items),
+        param("X-Filter", "header", obj),
+        param("limit", "query", {"type": "integer"}),
+    )
+    source = source_of(tmp_path, "get", op)
+    assert source is not None
+    assert constant(source, "PARAMS") == {
+        "filter": '{"a": 0}',
+        "ids": "[0]",
+        "many": [0],  # a plain list repeats the key
+        "limit": 0,
+    }
+    assert constant(source, "HEADERS") == {"X-Filter": '{"a": 0}'}
