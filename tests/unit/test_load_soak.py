@@ -14,7 +14,7 @@ from typer.testing import CliRunner, Result
 from hermetic import cli
 from hermetic.contract.load import LoadRun
 from hermetic.history import open_load_store
-from hermetic.load import command, engine, metrics
+from hermetic.load import command, detect, metrics
 from hermetic.load.detect import (
     StepResult,
     Verdict,
@@ -270,8 +270,9 @@ def _run(
 ) -> tuple[Result, LoadRun]:
     monkeypatch.setattr(command, "load_metric_source", lambda value: source)
     # These soaks run on the real clock, and their service answers at once: a shared CI machine
-    # that stalls for half a second must not read as a slow service or a generator behind.
-    monkeypatch.setattr(engine, "BEHIND_S", 30.0)
+    # that stalls must not read as a generator behind. Requests go unsent two ways (sent too
+    # late, or due before a step ended), so no share of unsent ones counts here.
+    monkeypatch.setattr(detect, "SKIPPED_LIMIT", 1.0)
     transport = httpx.MockTransport(lambda request: httpx.Response(200))
     monkeypatch.setattr(command, "load", partial(command.load, transport=transport, sample_s=0.05))
     spec = tmp_path / "openapi.json"
