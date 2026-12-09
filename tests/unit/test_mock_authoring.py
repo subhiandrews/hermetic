@@ -236,6 +236,7 @@ def test_run_takes_mock_specs_only_with_generate(
     args = [
         "run", str(tmp_path / "suite"), "--target", server, "--service", "svc",
         "--spec", str(PETSTORE), "--no-auth", "--generate", "--no-security", "--no-input-checks",
+        "--no-idempotency-checks",
         "--mock-spec", f"carts={carts}",
         "--history-dir", str(tmp_path / "h"),
     ]  # fmt: skip

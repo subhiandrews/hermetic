@@ -554,6 +554,16 @@ def generate(
             "service accepts them, and cost no model call.",
         ),
     ] = True,
+    idempotency_checks: Annotated[
+        bool,
+        typer.Option(
+            "--idempotency-checks/--no-idempotency-checks",
+            help="Also write the idempotency checks that code derives from the spec: each PUT, "
+            "DELETE and POST that carries an idempotency key is sent twice, and the second "
+            "answer must not be a server error, nor a refusal of what was accepted. They send "
+            "real requests that can create data, and cost no model call.",
+        ),
+    ] = True,
     config: ConfigOption = None,
 ) -> None:
     """Write or update the test suite for the spec; only changed operations are rewritten."""
@@ -573,7 +583,13 @@ def generate(
             # Building the author asks nothing of the model: only its prompt version is read.
             version = make_author(model_id).prompt_version
             stale = pending_changes(
-                model, version, suite_dir, access=access, security=security, inputs=input_checks
+                model,
+                version,
+                suite_dir,
+                access=access,
+                security=security,
+                inputs=input_checks,
+                idempotency=idempotency_checks,
             )
             _echo_changes(stale)
             raise typer.Exit(code=1 if stale else 0)
@@ -591,6 +607,7 @@ def generate(
                 failures=failures,
                 security=security,
                 inputs=input_checks,
+                idempotency=idempotency_checks,
             )
         finally:  # the calls are paid for however authoring ends
             _echo_usage(_usage_of(author))
@@ -939,6 +956,15 @@ def run(
             "create data if the service accepts them.",
         ),
     ] = True,
+    idempotency_checks: Annotated[
+        bool,
+        typer.Option(
+            "--idempotency-checks/--no-idempotency-checks",
+            help="With --generate: also write the idempotency checks that code derives from the "
+            "spec (each PUT, DELETE and POST with an idempotency key is sent twice). They send "
+            "real requests that can create data.",
+        ),
+    ] = True,
     service_checks: Annotated[
         bool,
         typer.Option(
@@ -1019,6 +1045,12 @@ def run(
     if not input_checks and not generate_first:
         typer.echo(
             "error: --no-input-checks needs --generate: it changes what is written", err=True
+        )
+        raise typer.Exit(code=2)
+    if not idempotency_checks and not generate_first:
+        typer.echo(
+            "error: --no-idempotency-checks needs --generate: it changes what is written",
+            err=True,
         )
         raise typer.Exit(code=2)
     if health and not service_checks:
@@ -1107,6 +1139,7 @@ def run(
                     failures=failures,
                     security=security,
                     inputs=input_checks,
+                    idempotency=idempotency_checks,
                 )
             finally:
                 _echo_usage(_usage_of(author))
