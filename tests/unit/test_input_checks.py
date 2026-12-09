@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import ast
+import contextlib
 import json
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from typer.testing import CliRunner
@@ -109,7 +113,7 @@ def test_a_nested_body_is_sent_with_only_the_one_thing_wrong(service: str, tmp_p
     apply(plan(model, suite), suite)
     _Service.mode = "lax"
     execute_suite(suite, service)
-    sent = [json.loads(raw) for raw in _Service.seen if raw.startswith("{")]
+    sent = sent_bodies()
     assert {"article": {}} in sent and {"article": {"title": 12345}} in sent
     assert len({b["article"]["title"] for b in sent if "title" in (b.get("article") or {})}) > 2
 
@@ -133,14 +137,14 @@ def test_a_text_id_is_one_no_record_has_where_the_schema_allows(
     (tmp_path / "s.json").write_text(json.dumps(spec))
     model = ingest(tmp_path / "s.json")
     source = render(model.operations[0], model)
-    assert source is not None and f"PATH = {path!r}" in source
+    assert source is not None and f"IDS = {{'id': {path.rsplit('/', 1)[1]!r}}}" in source
 
 
 def test_the_number_of_cases_is_capped_and_the_rest_counted(tmp_path: Path) -> None:
     schema = {"properties": {f"f{n}": {"type": "string"} for n in range(40)}}
     every = cases(schema, required_body=True)
     source = source_of(tmp_path, "post", body_op("make", schema))
-    assert source is not None and f"LEFT_OUT = {len(every) - MAX_CASES} " in source
+    assert source is not None and f"LEFT_OUT = {len(every) + 1 - MAX_CASES} " in source
 
 
 # --- which operations ------------------------------------------------------------------------
@@ -157,23 +161,103 @@ def test_a_write_with_an_id_goes_to_an_id_no_record_has(tmp_path: Path) -> None:
     ident = {"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}}
     op["parameters"] = [ident]
     source = source_of(tmp_path, "put", op, "/users/{id}")
-    assert source is not None and "PATH = '/users/2147483647'" in source
+    assert source is not None and "IDS = {'id': '2147483647'}" in source
 
 
 @pytest.mark.parametrize(
     "op",
     [
         {"operationId": "none", "responses": {"200": {"description": "d"}}},
-        body_op("array", {"type": "array", "items": {"type": "string"}}),
         body_op("nothing", {"type": "object"}) | {"requestBody": {"content": {}}},
     ],
 )
-def test_an_operation_with_no_object_body_to_break_gets_nothing(tmp_path: Path, op: Any) -> None:
+def test_an_operation_with_nothing_to_get_wrong_gets_nothing(tmp_path: Path, op: Any) -> None:
     assert source_of(tmp_path, "post", op) is None
 
 
-def test_a_get_gets_nothing(tmp_path: Path) -> None:
-    assert source_of(tmp_path, "get", body_op("read", USER)) is None
+def param(name: str, where: str, schema: Any, required: bool = True) -> dict[str, Any]:
+    return {"name": name, "in": where, "required": required, "schema": schema}
+
+
+def read_op(*parameters: dict[str, Any], statuses: tuple[str, ...] = ("200", "400")) -> Any:
+    return {
+        "operationId": "find",
+        "parameters": list(parameters),
+        "responses": {status: {"description": "d"} for status in statuses},
+    }
+
+
+def constant(source: str, name: str) -> Any:
+    line = next(line for line in source.splitlines() if line.startswith(f"{name} = "))
+    return ast.literal_eval(line.split(" = ", 1)[1].split("  #")[0])
+
+
+def test_a_body_that_is_not_an_object_is_still_sent_broken_json(tmp_path: Path) -> None:
+    schema = {"type": "array", "items": {"type": "string"}}
+    source = source_of(tmp_path, "post", body_op("array", schema))
+    assert source is not None
+    assert [case[0] for case in constant(source, "CASES")] == ["broken_json", "no_body"]
+    assert constant(source, "BODY") == ["string"]
+
+
+def test_each_bad_parameter_breaks_one_thing_the_schema_says(tmp_path: Path) -> None:
+    op = read_op(
+        param("limit", "query", {"type": "integer", "minimum": 1, "maximum": 100}),
+        param("sort", "query", {"type": "string", "enum": ["asc"]}, required=False),
+        param("X-Flag", "header", {"type": "boolean"}),
+        param("note", "query", {}, required=False),
+        param("c", "cookie", {"type": "integer"}),
+    )
+    source = source_of(tmp_path, "get", op)
+    assert source is not None
+    found = {case[0]: case[1:] for case in constant(source, "CASES")}
+    assert found == {
+        "missing_query_limit": ("param_drop", ("query", "limit"), None),
+        "wrong_type_query_limit": ("param_set", ("query", "limit"), "not-a-number"),
+        "below_minimum_query_limit": ("param_set", ("query", "limit"), "0"),
+        "above_maximum_query_limit": ("param_set", ("query", "limit"), "101"),
+        "outside_enum_query_sort": ("param_set", ("query", "sort"), "hermetic-not-in-enum"),
+        "missing_header_X-Flag": ("param_drop", ("header", "X-Flag"), None),
+        "wrong_type_header_X-Flag": ("param_set", ("header", "X-Flag"), "not-a-boolean"),
+    }
+    assert constant(source, "PARAMS") == {"limit": 1}
+    assert constant(source, "HEADERS") == {"X-Flag": "true", "Cookie": "c=0"}
+
+
+def test_a_read_is_sent_the_specs_examples_and_a_write_is_not(tmp_path: Path) -> None:
+    ident = param("id", "path", {"type": "integer", "example": 7})
+    limit = param("limit", "query", {"type": "integer", "example": 5})
+    read = source_of(tmp_path, "get", read_op(ident, limit), "/users/{id}")
+    assert read is not None
+    assert constant(read, "IDS") == {"id": "7"} and constant(read, "PARAMS") == {"limit": 5}
+    write = source_of(tmp_path, "delete", read_op(ident, limit), "/users/{id}")
+    assert write is not None
+    assert constant(write, "IDS") == {"id": "2147483647"}
+    assert constant(write, "PARAMS") == {"limit": 0}
+
+
+@pytest.mark.parametrize("method", ["get", "delete"])
+def test_an_empty_value_is_never_put_in_a_path(tmp_path: Path, method: str) -> None:
+    ident = param("id", "path", {"type": "string", "minLength": 1, "maxLength": 40})
+    source = source_of(tmp_path, method, read_op(ident), "/users/{id}")
+    if method == "delete":
+        assert source is None  # a write's path gets only the wrong type, and text has none
+        return
+    assert source is not None
+    assert [case[0] for case in constant(source, "CASES")] == ["too_long_path_id"]
+
+
+def test_a_write_with_parameters_only_follows_the_same_guard(tmp_path: Path) -> None:
+    flag = param("force", "query", {"type": "boolean"}, required=False)
+    source = source_of(tmp_path, "delete", read_op(flag), "/cache")
+    assert source is not None and "pytest.mark.skip" in source
+
+
+@pytest.mark.parametrize(("method", "op"), [("get", read_op()), ("head", read_op())])
+def test_an_operation_with_no_parameters_or_body_gets_nothing(
+    tmp_path: Path, method: str, op: Any
+) -> None:
+    assert source_of(tmp_path, method, op) is None
 
 
 def test_a_module_too_large_to_keep_is_listed_as_skipped(
@@ -300,9 +384,12 @@ class _Service(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             good = False
         statuses = {"strict": 200 if good else 400, "lax": 200, "closed": 403}
-        self.send_response(statuses.get(_Service.mode, 200 if good else 500))
-        self.send_header("Content-Length", "0")
+        status = statuses.get(_Service.mode, 200 if good else 500)
+        said = b"it broke" if status == 500 else b""
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(said)))
         self.end_headers()
+        self.wfile.write(said)
 
     def log_message(self, *args: object) -> None:
         pass
@@ -320,6 +407,15 @@ def service() -> Iterator[str]:
     server.server_close()
 
 
+def sent_bodies() -> list[Any]:
+    """The JSON objects the service was sent; the broken one is not JSON."""
+    found = []
+    for raw in _Service.seen:
+        if raw.startswith("{") and raw.endswith("}"):
+            found.append(json.loads(raw))
+    return found
+
+
 def run(tmp_path: Path, target: str, statuses: tuple[str, ...] = ("200", "400")) -> list[Any]:
     model = model_of(tmp_path, {"/users": {"post": body_op("make", USER, statuses=statuses)}})
     suite = tmp_path / "suite"
@@ -335,7 +431,7 @@ def test_a_service_that_refuses_bad_bodies_passes_with_no_warning(
     assert {r.status for r in results} == {"passed"}
     assert all(r.warnings == [] for r in results)
     assert len(_Service.seen) == len(results)  # the valid body is sent once, not per case
-    bodies = [json.loads(raw) for raw in _Service.seen if raw.startswith("{")]
+    bodies = sent_bodies()
     names = {body["name"] for body in bodies if isinstance(body.get("name"), str)}
     assert len(names) > 3  # a new name in every request
 
@@ -366,6 +462,7 @@ def test_a_server_error_fails_even_where_nothing_is_declared(service: str, tmp_p
     assert {r.status for r in bad} == {"failed"}
     assert "the service answered 500" in (bad[0].message or "")
     assert bad[0].exchanges[-1].status_code == 500  # the curl is of the bad request
+    assert bad[0].exchanges[-1].response_body == "it broke"  # kept though the check reads none
 
 
 def test_a_refusal_proves_nothing_when_the_valid_body_is_refused_too(
@@ -374,7 +471,7 @@ def test_a_refusal_proves_nothing_when_the_valid_body_is_refused_too(
     _Service.mode = "closed"
     results = run(tmp_path, service)
     assert {r.status for r in results} == {"passed"}
-    assert "the valid body got 403" in results[0].warnings[0]
+    assert "the valid request got 403" in results[0].warnings[0]
     assert "answered 403, which does not show it was checked" in results[1].warnings[0]
 
 
@@ -441,7 +538,7 @@ def test_required_names_kept_in_another_all_of_part_reach_the_valid_body(
     apply(plan(model, suite), suite)
     _Service.mode = "lax"
     assert not [r for r in execute_suite(suite, service) if "KeyError" in (r.message or "")]
-    sent = [json.loads(raw) for raw in _Service.seen if raw.startswith("{")]
+    sent = sent_bodies()
     assert "title" in sent[0]["article"]  # the valid body has what both parts ask for
 
 
@@ -473,7 +570,9 @@ def test_a_run_sends_only_the_capped_cases_and_says_how_many_were_not(
     every = cases(USER, required_body=True)
     valid, *bad = run(tmp_path, service)
     assert len(bad) == 2
-    assert valid.warnings == [f"{len(every) - 2} further bad bodies were left out: over the cap"]
+    assert valid.warnings == [
+        f"{len(every) + 1 - 2} further bad requests were left out: over the cap"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -509,3 +608,220 @@ def test_an_id_that_cannot_be_judged_is_not_written_to(
     op["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": schema}]
     source = source_of(tmp_path, "put", op, "/users/{id}")
     assert source is not None and "pytest.mark.skip" in source
+
+
+class _Reader(BaseHTTPRequestHandler):
+    """Refuses a bad limit and a bad id; 404 for an id that is not a number."""
+
+    seen: ClassVar[list[str]] = []
+
+    def do_GET(self) -> None:
+        _Reader.seen.append(self.path)
+        url = urlsplit(self.path)
+        limit = dict(parse_qsl(url.query)).get("limit", "")
+        if not url.path.rsplit("/", 1)[1].isdigit():
+            status = 404
+        else:
+            status = 200 if limit.isdigit() and 1 <= int(limit) <= 100 else 400
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def reader() -> Iterator[str]:
+    _Reader.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Reader)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def test_bad_parameters_are_sent_one_at_a_time(reader: str, tmp_path: Path) -> None:
+    op = read_op(
+        param("id", "path", {"type": "integer", "example": 7}),
+        param("limit", "query", {"type": "integer", "minimum": 1, "maximum": 100}),
+    )
+    model = model_of(tmp_path, {"/users/{id}": {"get": op}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    results = execute_suite(suite, reader)
+    assert {r.status for r in results} == {"passed"}
+    assert all(r.warnings == [] for r in results)  # a 404 for a bad path is a refusal
+    assert "/users/7?limit=1" in _Reader.seen
+    assert "/users/not-a-number?limit=1" in _Reader.seen
+    assert "/users/7?limit=101" in _Reader.seen and "/users/7" in _Reader.seen
+
+
+def test_a_required_body_that_is_not_json_gets_nothing(tmp_path: Path) -> None:
+    op = read_op(param("limit", "query", {"type": "integer"}))
+    form = {"multipart/form-data": {"schema": {"type": "object"}}}
+    op["requestBody"] = {"required": True, "content": form}
+    assert source_of(tmp_path, "post", op) is None
+
+
+def test_a_parameter_with_no_type_and_a_boolean_body_schema_are_plain(tmp_path: Path) -> None:
+    spec = {"openapi": "3.1.0", "info": {"title": "T", "version": "1"}}
+    op = body_op("make", True)
+    anything = {"description": "anything"}
+    op["parameters"] = [param("q", "query", anything), param("X-H", "header", anything)]
+    spec["paths"] = {"/users": {"post": op}}
+    (tmp_path / "s.json").write_text(json.dumps(spec))
+    model = ingest(tmp_path / "s.json")
+    source = render(model.operations[0], model)
+    assert source is not None
+    assert constant(source, "PARAMS") == {"q": "string"}
+    assert constant(source, "HEADERS") == {"X-H": "string"}
+    names = [case[0] for case in constant(source, "CASES")]
+    assert names == ["broken_json", "missing_query_q", "no_body", "missing_header_X-H"]
+
+
+@pytest.mark.parametrize(
+    ("schema", "sent"),
+    [
+        ({"type": "integer"}, "1"),
+        ({"type": "integer", "maximum": 0}, "0"),
+        ({"type": "integer", "default": 0}, "0"),
+        ({"type": "integer", "minimum": 5}, "5"),
+        ({"type": "integer", "enum": [0]}, "0"),
+        ({"type": "string"}, "string"),
+    ],
+)
+def test_a_read_asks_for_a_record_likely_to_exist(
+    tmp_path: Path, schema: dict[str, Any], sent: str
+) -> None:
+    source = source_of(tmp_path, "get", read_op(param("id", "path", schema)), "/users/{id}")
+    if schema["type"] == "string":
+        assert source is None  # a plain string path has nothing to get wrong
+        return
+    assert source is not None and constant(source, "IDS") == {"id": sent}
+
+
+@pytest.mark.parametrize("method", ["put", "patch", "delete", "post"])
+def test_a_write_never_puts_a_possible_record_in_its_path(tmp_path: Path, method: str) -> None:
+    ident = param("id", "path", {"type": "integer", "minimum": 2})
+    source = source_of(tmp_path, method, read_op(ident), "/users/{id}")
+    assert source is not None
+    assert [case[0] for case in constant(source, "CASES")] == ["wrong_type_path_id"]
+
+
+def test_a_post_that_only_performs_an_action_is_skipped(tmp_path: Path) -> None:
+    scope = param("scope", "query", {"type": "string"})
+    source = source_of(tmp_path, "post", read_op(scope), "/cache/purge")
+    assert source is not None and "only performs an action" in source and "client" not in source
+
+
+def test_a_get_whose_name_suggests_an_effect_is_skipped(tmp_path: Path) -> None:
+    op = read_op(param("limit", "query", {"type": "integer"})) | {"operationId": "logoutUser"}
+    source = source_of(tmp_path, "get", op, "/user/logout")
+    assert source is not None and "suggests it does something" in source
+
+
+def test_a_credential_parameter_is_never_got_wrong(tmp_path: Path) -> None:
+    op = read_op(
+        param("X-Key", "header", {"type": "integer"}),
+        param("Authorization", "header", {"type": "integer"}),
+        param("limit", "query", {"type": "integer"}),
+    )
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "T", "version": "1"},
+        "paths": {"/users": {"get": op}},
+        "components": {
+            "securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "X-Key"}}
+        },
+    }
+    (tmp_path / "s.json").write_text(json.dumps(spec))
+    model = ingest(tmp_path / "s.json")
+    source = render(model.operations[0], model)
+    assert source is not None
+    assert {case[2][1] for case in constant(source, "CASES")} == {"limit"}
+
+
+class _Streams(BaseHTTPRequestHandler):
+    """Answers that go on, or go silent, for 10 seconds after their headers."""
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        kind = "text/event-stream" if self.path.startswith("/events") else "application/json"
+        self.send_header("Content-Type", kind)
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            if self.path.startswith("/silent"):
+                time.sleep(10)
+                return
+            for _ in range(200):
+                self.wfile.write(b"data: x\n\n")
+                self.wfile.flush()
+                time.sleep(0.05)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.mark.parametrize("path", ["/events", "/endless", "/silent"])
+def test_an_answer_that_does_not_end_does_not_hold_the_run(tmp_path: Path, path: str) -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Streams)
+    server.daemon_threads, server.block_on_close = True, False
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        op = read_op(param("limit", "query", {"type": "integer"}), statuses=("200",))
+        model = model_of(tmp_path, {path: {"get": op}})
+        suite = tmp_path / "suite"
+        apply(plan(model, suite), suite)
+        started = time.monotonic()
+        results = execute_suite(suite, f"http://127.0.0.1:{server.server_address[1]}")
+        assert time.monotonic() - started < 9  # one answer read to its end takes 10 s
+        assert {r.status for r in results} == {"passed"}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_value_the_run_adds_back_is_not_called_left_out(service: str, tmp_path: Path) -> None:
+    op = body_op("make", USER)
+    op["parameters"] = [param("Accept", "header", {"type": "string"})]
+    model = model_of(tmp_path, {"/users": {"post": op}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    results = execute_suite(suite, service)
+    (dropped,) = [r for r in results if "missing_header_Accept" in r.test_id]
+    assert dropped.status == "passed"
+    assert "the run sends Accept itself" in dropped.warnings[0]
+
+
+def test_lists_objects_and_content_go_out_as_openapi_says(tmp_path: Path) -> None:
+    obj = {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}}
+    items = {"type": "array", "items": {"type": "integer"}}
+    carried = {"application/json": {"schema": items}}
+    text = {"application/json": {"schema": {"type": "string"}}}
+    op = read_op(
+        param("filter", "query", obj),
+        {"name": "ids", "in": "query", "required": True, "content": carried},
+        {"name": "q", "in": "query", "required": True, "content": text},
+        param("many", "query", items),
+        param("rows", "query", {"type": "array", "items": obj}),
+        param("X-Filter", "header", obj),
+        param("X-Many", "header", items),
+        param("c", "cookie", items),
+        param("id", "path", obj),
+        param("tag", "path", {"description": "anything"}),
+        param("limit", "query", {"type": "integer"}),
+    )
+    source = source_of(tmp_path, "get", op, "/users/{id}/{tag}")
+    assert source is not None
+    assert constant(source, "PARAMS") == {
+        "a": "0",  # the object's own key
+        "ids": "[0]",
+        "q": '"string"',
+        "many": ["0"],
+        "rows": ["a,0"],
+        "limit": 0,
+    }
+    assert constant(source, "HEADERS") == {"X-Filter": "a,0", "X-Many": "0", "Cookie": "c=0"}
+    assert constant(source, "IDS") == {"id": "a,0", "tag": "string"}
