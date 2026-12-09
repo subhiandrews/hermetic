@@ -224,7 +224,8 @@ def _json_content(body: Any, what: str) -> bytes:
 
 
 def _post(url: str, timeout: float, what: str = "login", **request: Any) -> tuple[int, bytes]:
-    """(status, capped body) of a login request, sent the way a credentialed request is."""
+    """(status, capped body) of a login or setup request (`what` names it in an error), sent the
+    way a credentialed request is."""
     try:
         with (
             httpx.Client(
@@ -555,26 +556,38 @@ def _with_login(
 
 @dataclass
 class _Setup:
-    """The request that makes a test user, with its body filled in from the environment."""
+    """The request that makes a test user. Its body is filled in from the environment only when
+    it is sent, so a run whose user exists needs none of the variables that only it names."""
 
     url: str
-    body: Any
+    template: Any
+    environ: Mapping[str, str]
     timeout: float
-    used: dict[str, str]  # each variable the body names, and its value (to be masked)
+    used: dict[str, str] = field(default_factory=dict)  # the variables the sent body named
+
+    def sent_values(self) -> set[str]:
+        """What the request carried, as text and as JSON would spell it, to be masked."""
+        return {*self.used.values(), *(json.dumps(v)[1:-1] for v in self.used.values())}
 
     def send(self) -> tuple[int, str]:
-        """(status, what the service said, masked and cut short) of the signup request."""
+        """(status, what the service said) of the signup request.
+
+        What it said is returned only for a refusal, masked and cut short. A success reply is
+        never quoted: it may carry the new user's session token, and a message goes to a log.
+        """
+        self.used.clear()
+        body = _fill(self.template, self.environ, self.used, "setup file")
         status, reply = _post(
             self.url,
             self.timeout,
             "setup",
-            content=_json_content(self.body, "setup"),
+            content=_json_content(body, "setup"),
             headers={"Content-Type": "application/json"},
         )
+        if 200 <= status < 300:
+            return status, ""
         text = reply.decode("utf-8", errors="replace")
-        shown = "".join(c if c.isprintable() else " " for c in text)
-        sent = {*self.used.values(), *(json.dumps(v)[1:-1] for v in self.used.values())}
-        shown = mask_prose(shown, sent)
+        shown = mask_prose("".join(c if c.isprintable() else " " for c in text), self.sent_values())
         shown = shown[:MAX_SHOWN_REPLY] + ("..." if len(shown) > MAX_SHOWN_REPLY else "")
         return status, f" ({shown.strip()})" if shown.strip() else ""
 
@@ -582,7 +595,8 @@ class _Setup:
 def _prepare_setup(
     path: str, environ: Mapping[str, str], target: str | None, timeout: float
 ) -> _Setup:
-    """The setup file at `path`, checked as a login file is, and its `${NAME}`s filled in."""
+    """The setup file at `path`, checked as a login file is. Its `${NAME}`s are filled in later,
+    when the request is sent."""
     if target is None:
         raise AuthError("--setup needs --target")
     data = _login_file_json(path, "setup file")
@@ -592,9 +606,8 @@ def _prepare_setup(
         raise AuthError("the setup file's request is a string")
     route = _route(data["request"], "setup file")
     _check_no_literal_secret(data["body"], None, "setup file")
-    used: dict[str, str] = {}
-    body = _fill(data["body"], environ, used, "setup file")
-    return _Setup(target.rstrip("/") + route, body, timeout, used)
+    _check_placeholders(data["body"], "setup file")
+    return _Setup(target.rstrip("/") + route, data["body"], environ, timeout)
 
 
 def _with_setup_variables(variables: list[str], setup: _Setup | None) -> list[str]:
@@ -604,12 +617,14 @@ def _with_setup_variables(variables: list[str], setup: _Setup | None) -> list[st
 
 def _login_or_set_up(login: Login, setup: _Setup | None) -> bool:
     """Log in. When the service refuses with a 4xx and the identity has a setup file, send the
-    setup request once and log in again. True when the setup request was sent.
+    setup request once and log in again. True when the setup request succeeded (a 2xx), so the
+    run made the user; a setup the service refused (the user was there after all, and the first
+    login was refused for another reason) is not recorded as one made.
 
     A refusal that is not a client error (a 5xx, no answer) says nothing about the user, so it
     stops the run as before. When the second login is refused too, the message holds all three
-    statuses and what the service said to the setup request, so a person can tell a user that
-    exists with another password from a setup request the service does not accept.
+    statuses and what the service said to a refused setup request, so a person can tell a user
+    that exists with another password from a setup request the service does not accept.
     """
     try:
         login.ensure()
@@ -618,16 +633,19 @@ def _login_or_set_up(login: Login, setup: _Setup | None) -> bool:
         if setup is None or not 400 <= refused.status < 500 or refused.status in (408, 429):
             raise
         first = refused.status
-    login.secrets |= {*setup.used.values(), *(json.dumps(v)[1:-1] for v in setup.used.values())}
     status, said = setup.send()
+    login.secrets |= setup.sent_values()
+    made = 200 <= status < 300
     try:
         login.ensure()
     except LoginRefused as again:
+        # A success may have made a user the run then cannot log in as: say so.
+        left = ", so the service may now hold a new user" if made else ""
         raise AuthError(
             f"the login was refused with status {first}; the --setup request answered "
-            f"{status}{said}; the login was refused again with status {again.status}"
+            f"{status}{said}{left}; the login was refused again with status {again.status}"
         ) from again
-    return True
+    return made
 
 
 def _with_file_login(
@@ -836,6 +854,22 @@ def _fill(
             _fill(k, environ, used, kind): _fill(v, environ, used, kind) for k, v in value.items()
         }
     return value
+
+
+def _check_placeholders(value: Any, kind: str) -> None:
+    """Refuse a `${...}` that does not name a variable, without reading any: the file's form is
+    checked before the run, and the variables when they are needed."""
+    if isinstance(value, str):
+        for name in _PLACEHOLDER.findall(value):
+            if not _VARIABLE.match(name):
+                raise AuthError(f"the {kind}'s body holds a ${{...}} that does not name a variable")
+    elif isinstance(value, list):
+        for item in value:
+            _check_placeholders(item, kind)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_placeholders(key, kind)
+            _check_placeholders(item, kind)
 
 
 def _expand(name: str, environ: Mapping[str, str], used: dict[str, str], kind: str) -> str:

@@ -31,6 +31,8 @@ class _Service(BaseHTTPRequestHandler):
     login_status: ClassVar[int | None] = None  # forces every login to answer this
     signup_status: ClassVar[int | None] = None  # forces the signup to answer this
     signup_says: ClassVar[str] = ""
+    signup_adds_user: ClassVar[bool] = True  # False: it answers but makes nobody
+    login_refusals: ClassVar[int] = 0  # the first logins to refuse, user or not
 
     def _send(self, status: int, body: Any) -> None:
         said = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -47,11 +49,15 @@ class _Service(BaseHTTPRequestHandler):
             if _Service.signup_status is not None:
                 self._send(_Service.signup_status, _Service.signup_says.encode())
                 return
-            _Service.users.add(json.loads(raw)["user"]["email"])
+            if _Service.signup_adds_user:
+                _Service.users.add(json.loads(raw)["user"]["email"])
             self._send(201, {"user": {"email": USER}})
         elif self.path == "/users/login":
             email = json.loads(raw)["user"]["email"]
-            if _Service.login_status is not None:
+            if _Service.login_refusals > 0:
+                _Service.login_refusals -= 1
+                self._send(403, {"errors": "try again"})
+            elif _Service.login_status is not None:
                 self._send(_Service.login_status, {"errors": "forced"})
             elif email in _Service.users:
                 self._send(200, {"user": {"token": TOKEN}})
@@ -78,6 +84,8 @@ def service() -> Iterator[str]:
     _Service.users, _Service.calls = set(), []
     _Service.login_status = _Service.signup_status = None
     _Service.signup_says = ""
+    _Service.signup_adds_user = True
+    _Service.login_refusals = 0
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Service)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}"
@@ -107,7 +115,11 @@ def login_file(tmp_path: Path) -> str:
 def setup_file(tmp_path: Path, **changes: Any) -> str:
     data = {
         "request": "POST /users",
-        "body": {"user": {"username": "u1", "email": "${SETUP_USER}", "password": "${SETUP_PASS}"}},
+        "body": {
+            "user": {"username": "u1", "email": "${SETUP_USER}", "password": "${SETUP_PASS}"},
+            "terms": 2,  # a number goes through as it is
+            "tags": ["new"],  # and so does a list
+        },
         **changes,
     }
     return write_json(tmp_path, "setup.json", {k: v for k, v in data.items() if v is not None})
@@ -155,7 +167,9 @@ def test_a_refused_login_makes_the_user_and_logs_in_again(service: str, tmp_path
     auth = resolve(tmp_path, service, [setup_file(tmp_path)])
     assert [path for path, _ in _Service.calls] == ["/users/login", "/users", "/users/login"]
     assert json.loads(_Service.calls[1][1]) == {
-        "user": {"username": "u1", "email": USER, "password": PASS}
+        "user": {"username": "u1", "email": USER, "password": PASS},
+        "terms": 2,
+        "tags": ["new"],
     }
     assert auth.request_headers() == {"Authorization": f"Token {TOKEN}"}
     (use,) = auth.recorded_uses()
@@ -226,6 +240,34 @@ def test_a_setup_the_service_refuses_is_said_with_what_the_service_answered(
     assert PASS not in message and "\x00" not in message  # masked, and printable
 
 
+def test_a_reply_to_a_setup_that_worked_is_never_quoted(service: str, tmp_path: Path) -> None:
+    # the signup answers 201 with a session token, makes nobody the login accepts, and the
+    # second login is refused: the message says a user may exist and holds no token
+    secret_token = "jwt-new-user-session-token"
+    _Service.signup_status = 201
+    _Service.signup_says = json.dumps({"user": {"token": secret_token}})
+    with pytest.raises(AuthError) as caught:
+        resolve(tmp_path, service, [setup_file(tmp_path)])
+    message = str(caught.value)
+    assert "answered 201, so the service may now hold a new user" in message
+    assert secret_token not in message and "token" not in message.split("answered 201")[1]
+
+
+def test_a_setup_the_service_refused_is_not_recorded_as_a_user_made(
+    service: str, tmp_path: Path
+) -> None:
+    # the first login was refused for another reason, the signup says the user is taken, and
+    # the second login works: nothing was made
+    _Service.users.add(USER)
+    _Service.login_refusals = 1
+    _Service.signup_status = 409
+    _Service.signup_says = "has already been taken"
+    auth = resolve(tmp_path, service, [setup_file(tmp_path)])
+    (use,) = auth.recorded_uses()
+    assert use.provisioned is False
+    assert [path for path, _ in _Service.calls] == ["/users/login", "/users", "/users/login"]
+
+
 def test_what_the_service_said_is_cut_short_and_may_be_empty(service: str, tmp_path: Path) -> None:
     _Service.signup_status = 422
     _Service.signup_says = "x" * 500
@@ -253,6 +295,8 @@ def test_a_service_that_cannot_be_reached_is_an_error_not_a_traceback(tmp_path: 
         ({"request": 5}, "request is a string"),
         ({"body": {"user": {"password": "literal-pass"}}}, "setup file's body holds a literal"),
         ({"body": {"email": "${not a name}"}}, "does not name a variable"),
+        ({"body": {"tags": ["x", "${not a name}"]}}, "does not name a variable"),
+        ({"body": {"${not a name}": 1}}, "does not name a variable"),
         ({"extra": 1}, "exactly the keys"),
         ({"body": None}, "exactly the keys"),
     ],
@@ -292,7 +336,31 @@ def test_a_setup_file_must_be_a_small_json_object_that_can_be_read(
         resolve(tmp_path, service, [str(link)])
 
 
-def test_a_variable_the_run_does_not_have_is_refused_by_name(service: str, tmp_path: Path) -> None:
+def named_setup(tmp_path: Path) -> str:
+    """A setup file that names a variable only it uses, SETUP_NAME."""
+    body = {"user": {"username": "${SETUP_NAME}", "email": "${SETUP_USER}", "password": "x"}}
+    body["user"]["password"] = "${SETUP_PASS}"
+    return setup_file(tmp_path, body=body)
+
+
+def test_a_variable_only_the_setup_names_is_needed_only_when_it_is_sent(
+    service: str, tmp_path: Path
+) -> None:
+    # the user exists: no request, so the variable is not asked for
+    _Service.users.add(USER)
+    resolve(tmp_path, service, [named_setup(tmp_path)])
+    assert [path for path, _ in _Service.calls] == ["/users/login"]
+    # the user does not: the missing variable is named, and no signup was sent
+    _Service.users.clear()
+    _Service.calls.clear()
+    with pytest.raises(AuthError, match="SETUP_NAME"):
+        resolve(tmp_path, service, [named_setup(tmp_path)])
+    assert [path for path, _ in _Service.calls] == ["/users/login"]
+
+
+def test_a_variable_the_login_does_not_have_is_refused_by_name(
+    service: str, tmp_path: Path
+) -> None:
     with pytest.raises(AuthError, match="SETUP_PASS"):
         resolve(tmp_path, service, [setup_file(tmp_path)], environ={"SETUP_USER": USER})
     assert _Service.calls == []
