@@ -384,9 +384,12 @@ class _Service(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             good = False
         statuses = {"strict": 200 if good else 400, "lax": 200, "closed": 403}
-        self.send_response(statuses.get(_Service.mode, 200 if good else 500))
-        self.send_header("Content-Length", "0")
+        status = statuses.get(_Service.mode, 200 if good else 500)
+        said = b"it broke" if status == 500 else b""
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(said)))
         self.end_headers()
+        self.wfile.write(said)
 
     def log_message(self, *args: object) -> None:
         pass
@@ -459,6 +462,7 @@ def test_a_server_error_fails_even_where_nothing_is_declared(service: str, tmp_p
     assert {r.status for r in bad} == {"failed"}
     assert "the service answered 500" in (bad[0].message or "")
     assert bad[0].exchanges[-1].status_code == 500  # the curl is of the bad request
+    assert bad[0].exchanges[-1].response_body == "it broke"  # kept though the check reads none
 
 
 def test_a_refusal_proves_nothing_when_the_valid_body_is_refused_too(
@@ -740,7 +744,7 @@ def test_a_credential_parameter_is_never_got_wrong(tmp_path: Path) -> None:
 
 
 class _Streams(BaseHTTPRequestHandler):
-    """A response that goes on for 10 seconds, as the media type the path names."""
+    """Answers that go on, or go silent, for 10 seconds after their headers."""
 
     def do_GET(self) -> None:
         self.send_response(200)
@@ -748,6 +752,9 @@ class _Streams(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.end_headers()
         with contextlib.suppress(OSError):
+            if self.path.startswith("/silent"):
+                time.sleep(10)
+                return
             for _ in range(200):
                 self.wfile.write(b"data: x\n\n")
                 self.wfile.flush()
@@ -757,12 +764,10 @@ class _Streams(BaseHTTPRequestHandler):
         pass
 
 
-@pytest.mark.parametrize("path", ["/events", "/endless"])
-def test_an_endless_response_does_not_hold_the_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
-) -> None:
-    monkeypatch.setattr("hermetic.input_checks.READ_SECONDS", 0.2)
+@pytest.mark.parametrize("path", ["/events", "/endless", "/silent"])
+def test_an_answer_that_does_not_end_does_not_hold_the_run(tmp_path: Path, path: str) -> None:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Streams)
+    server.daemon_threads, server.block_on_close = True, False
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         op = read_op(param("limit", "query", {"type": "integer"}), statuses=("200",))
@@ -771,7 +776,7 @@ def test_an_endless_response_does_not_hold_the_run(
         apply(plan(model, suite), suite)
         started = time.monotonic()
         results = execute_suite(suite, f"http://127.0.0.1:{server.server_address[1]}")
-        assert time.monotonic() - started < 15  # three requests read to their end take 30 s
+        assert time.monotonic() - started < 9  # one answer read to its end takes 10 s
         assert {r.status for r in results} == {"passed"}
     finally:
         server.shutdown()
