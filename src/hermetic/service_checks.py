@@ -127,6 +127,8 @@ class ServiceChecks:
         found = health_paths(model, health)
         self._health = dict(list(found.items())[:MAX_HEALTH])
         self._not_asked = len(found) - len(self._health)
+        for path in self._health:  # a secret in a named path's query is a secret too
+            self._known.update(url_secrets(self._target.rstrip("/") + path))
         self._metrics = metrics_path(model)
         self._before: dict[str, _Answer] = {}
 
@@ -165,7 +167,7 @@ class ServiceChecks:
                     if len(content) > limit or time.perf_counter() - began > self._timeout:
                         cut = True
                         break
-        except (httpx.HTTPError, httpx.InvalidURL) as error:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:  # a port that is none
             if status is None:
                 kind = no_answer_kind(error)
                 missed = "other" if kind == "login" else kind  # no login is made here
@@ -263,12 +265,13 @@ class ServiceChecks:
         if not ids:
             return None
         test_id = f"{PREFIX}trace ids in logs"
+        any_id = re.compile("|".join(map(re.escape, sorted(ids))))  # one pass over each line
         found = cut = False
         warnings: list[str] = []
         for label, source in logs.items():
             try:
                 read = source.read(started, datetime.now(UTC))
-                found = found or any(i in line.text for line in read.lines for i in ids)
+                found = found or any(any_id.search(line.text) for line in read.lines)
                 cut = cut or read.truncated
             except Exception as exc:  # a third-party source can fail in any way
                 _logger.warning("log source failed at the trace check: %s", type(exc).__name__)
@@ -278,7 +281,7 @@ class ServiceChecks:
                 f"none of the {len(ids)} trace ids sent was seen in the logs"
                 + (" (only the end of them was read)" if cut else "")
             )
-        return _result(test_id, None, None, warnings=[] if found else warnings)
+        return _result(test_id, None, None, warnings=warnings)
 
 
 def _result(

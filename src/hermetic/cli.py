@@ -934,7 +934,7 @@ def run(
             help="Check health and telemetry beside the tests: the health probes and /metrics "
             "the spec lists are asked without a credential, and with --logs the trace ids sent "
             "should show up in them. A health probe that does not answer with success fails (one "
-            "that wants a credential only warns).",
+            "that answers 401 or 403 both times only warns).",
         ),
     ] = True,
     health: Annotated[

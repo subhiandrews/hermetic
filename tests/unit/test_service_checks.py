@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from hermetic.cli import app
 from hermetic.contract.record import TestResult
+from hermetic.execute.causes import label_causes
 from hermetic.history import FileRunStore
 from hermetic.ingest import ServiceModel, ingest
 from hermetic.logs.sources import LogLine, LogRead
@@ -135,6 +136,7 @@ def test_a_named_path_is_of_the_target(path: str, ok: bool) -> None:
         ([503], "failed", "answered 503 before the tests, and answered 503 after them"),
         ([200, 503], "failed", "answered 200 before the tests and answered 503 after them"),
         ([503, 503, 200], "failed", "answered 503 before the tests, and answered 200 after"),
+        ([200, 401], "failed", "and answered 401 after them"),  # it stopped letting probes in
     ],
 )
 def test_a_health_probe_fails_when_it_does_not_answer_with_success(
@@ -238,7 +240,7 @@ def traced(trace_id: str | None) -> list[TestResult]:
         ([_Logs("nothing here")], ["none of the 1 trace ids sent was seen in the logs"]),
         ([_Logs(truncated=True)], ["(only the end of them was read)"]),
         ([_Logs(broken=True)], ["docker:0 could not be read", "none of the 1 trace ids"]),
-        ([_Logs(broken=True), _Logs("abc123")], []),
+        ([_Logs(broken=True), _Logs("abc123")], ["docker:0 could not be read"]),
     ],
 )
 def test_trace_ids_should_show_up_in_the_logs(logs: list[_Logs], said: list[str]) -> None:
@@ -358,3 +360,47 @@ def test_more_named_probes_than_are_asked_are_refused(tmp_path: Path) -> None:
     named = [word for n in range(11) for word in ("--health", f"/p{n}")]
     result = runner.invoke(app, ["run", str(tmp_path), "--target", "http://localhost:1", *named])
     assert result.exit_code == 2 and "at most 10 paths" in result.output
+
+
+def test_a_failed_probe_is_the_services_fault_whatever_status_it_got(
+    service: str, tmp_path: Path
+) -> None:
+    _Service.answers = {"/healthz": [404]}
+    model = model_of(tmp_path, {"/healthz": get("a")})
+    found = run_checks(ServiceChecks(model, service))
+    (labelled,) = label_causes(found, model, service)
+    assert (labelled.cause, labelled.cause_status) == ("service", 404)
+    assert "answered 404 before the tests" in (labelled.cause_detail or "")
+
+
+def test_a_secret_in_a_named_paths_query_is_masked_where_the_service_echoes_it(
+    tmp_path: Path,
+) -> None:
+    class Echo(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            said = f"you asked {self.path}".encode()
+            self.send_response(500)
+            self.send_header("Content-Length", str(len(said)))
+            self.end_headers()
+            self.wfile.write(said)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Echo)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        target = f"http://127.0.0.1:{server.server_address[1]}"
+        path = "/healthz?token=abc123secretvalue"
+        (found,) = run_checks(ServiceChecks(None, target, health=[path]))
+        assert found.status == "failed"
+        assert "abc123secretvalue" not in found.model_dump_json()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_port_that_is_no_number_is_no_answer_not_a_crash() -> None:
+    checks = ServiceChecks(None, "http://127.0.0.1", health=[":abc/x"])
+    (found,) = run_checks(checks)
+    assert found.status == "failed" and "got no answer (other)" in (found.message or "")

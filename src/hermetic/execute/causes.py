@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 from hermetic.contract.record import (
     FIRST_CAUSE,
     RESPONSE_CHECK_PREFIX,
+    SERVICE_CHECK_PREFIX,
     Cause,
     CauseGroup,
     Exchange,
@@ -123,6 +124,17 @@ def _labelled(result: TestResult, routes: Routes, schemes: dict[str, SecuritySch
         or result.test_id.startswith(RESPONSE_CHECK_PREFIX)
     ):
         return result
+    if result.test_id.startswith(SERVICE_CHECK_PREFIX):
+        # A probe is no test: it failed because the service did not answer it with success.
+        last = result.exchanges[-1]
+        return result.model_copy(
+            update={
+                "cause": "service",
+                "cause_detail": result.message,
+                "cause_operation": result.operation_id,
+                "cause_status": last.status_code,
+            }
+        )
     found = _cause(result, routes, schemes)
     if found is None:
         return result
