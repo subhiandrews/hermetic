@@ -59,4 +59,5 @@ def _describe(use: AuthUse) -> str:
     names = (
         f" from {', '.join(use.variables)}" if use.variables else ""
     )  # a login body may use none
-    return f"{use.scheme}{where}{names}{via}{who}"
+    made = ", its user made by --setup in this run" if use.provisioned else ""
+    return f"{use.scheme}{where}{names}{via}{who}{made}"

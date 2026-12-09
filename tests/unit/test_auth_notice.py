@@ -67,6 +67,12 @@ def test_no_notice_unless_most_failures_were_refused(statuses: list[int | None])
     assert auth_notice(record(statuses)) is None
 
 
+def test_a_user_the_run_made_is_said_to_be_new() -> None:
+    use = {"scheme": "login", "variables": ["U", "P"], "provisioned": True}
+    notice = auth_notice(record([401, 403, 403], auth=[use]))
+    assert notice is not None and "its user made by --setup in this run" in notice
+
+
 def test_a_refusal_that_the_test_expected_is_not_a_failure() -> None:
     passing = [result(n, 401, "passed") for n in range(5)]
     mixed = make_record(results=[*passing, result(9, 500)])

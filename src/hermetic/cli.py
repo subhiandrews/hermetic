@@ -873,6 +873,18 @@ def run(
             '`hermetic_as("admin")`. A name given twice adds a credential to it.'
         ),
     ] = None,
+    setup: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="[IDENTITY=]FILE (repeatable): a JSON file with a `request` (POST /users) and a "
+            '`body` ({"user": {"email": "${USER_EMAIL}", "password": "${USER_PASS}"}}) '
+            "that makes this identity's test user. It is sent once, only when the identity's "
+            "login (an OAuth2 flow or a login file) is refused with a 4xx other than 408 or "
+            "429, and the login is then tried again; a run whose user exists sends nothing. "
+            "Without a name it is for the --auth identity. The user is created in the service "
+            "and left there; the run record says so."
+        ),
+    ] = None,
     seed_access_file: Annotated[
         bool,
         typer.Option(
@@ -1052,7 +1064,12 @@ def run(
             scopes=scope or [],
             token_origin=token_origin,
             identities=identity or [],
+            setups=setup or [],
         )
+        for use in credentials.recorded_uses() if credentials else []:
+            if use.provisioned:
+                who = f"identity {use.identity}" if use.identity else "the --auth identity"
+                typer.echo(f"auth: --setup made the test user of {who}, which stays in the service")
         check_identities(suite_dir, credentials)
         changes: list[SuiteChange] = []
         author = make_author(model_id) if generate_first else None

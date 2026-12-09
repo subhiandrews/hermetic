@@ -267,6 +267,9 @@ class AuthUse(_Frozen):
     token_origin: str | None = None
     # The `--identity` it belongs to; none for `--auth`, the default identity.
     identity: str | None = None
+    # True when the login was refused and the run's `--setup` request made the user, so the run
+    # changed the service's data; a run that found its user already there says False.
+    provisioned: bool = False
 
 
 class RunRecord(_Frozen):
