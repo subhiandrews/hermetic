@@ -21,6 +21,7 @@ from hermetic.contract.record import (
 )
 from hermetic.report.auth_notice import auth_notice
 from hermetic.report.sinks import SinkContext
+from hermetic.report.tls_notice import tls_notice
 
 
 def _fence(text: str) -> str:
@@ -394,6 +395,9 @@ def render_markdown(record: RunRecord) -> str:
     notice = auth_notice(record)
     if notice:
         lines += ["", f"**Auth:** {_escape(notice)}"]
+    rejected = tls_notice(record)
+    if rejected:
+        lines += ["", f"**TLS:** {_escape(rejected)}"]
     if record.spec_coverage:
         lines += _spec_coverage(record.spec_coverage)
     if record.code_coverage:

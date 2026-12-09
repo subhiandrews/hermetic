@@ -59,6 +59,7 @@ dev = [
   "pytest-cov>=5",
   "pytest-xdist>=3.8",
   "ruff>=0.5",
+  "trustme>=1.2.1",
   "types-pyyaml>=6.0.12.20261122",
 ]
 

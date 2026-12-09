@@ -1,4 +1,4 @@
-"""Health and telemetry checks: what can be seen of them from outside, by code, beside the tests.
+"""Health, telemetry and TLS checks: what code can see of them from outside, beside the tests.
 
 Health: every GET the spec lists whose last segment is a conventional probe name (`healthz`,
 `livez`, `readyz`, `health`), and every path the run names, is asked before the first test and
@@ -6,7 +6,10 @@ after the last, with no credential. One that does not answer with success fails.
 `/metrics` the spec lists should answer in the Prometheus or OpenMetrics text format, and with
 logs the trace ids the run sends should show up in them; both are warnings, never failures.
 
-Only listed or named paths are requested, so a run sends nothing it was not told about.
+TLS (`tls_checks.py`) is checked once, before the first test, on an https target.
+
+Only listed or named paths and the target itself are requested, so a run sends nothing it was
+not told about.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from hermetic.logs import LogSource
 from hermetic.net import origin_of
 from hermetic.redact import Secrets, redact_body, redact_url, url_secrets
 from hermetic.report.curl import build_curl
+from hermetic.tls_checks import check_tls
 from hermetic.trace import TRACE_ID
 
 _logger = logging.getLogger(__name__)
@@ -132,11 +136,17 @@ class ServiceChecks:
             self._known.update(url_secrets(self._target.rstrip("/") + path))
         self._metrics = metrics_path(model)
         self._before: dict[str, _Answer] = {}
+        self._tls: list[TestResult] = []
 
     def _shown(self, path: str) -> str:
         """`path` as results name it: a secret in its query is masked."""
         base = self._target.rstrip("/")
         return redact_url(base + path).removeprefix(redact_url(base))
+
+    def _mounts(self) -> dict[str, httpx.BaseTransport | None] | None:
+        """A run that holds a secret does not go through an environment proxy, as its tests
+        and canaries do not."""
+        return NO_PROXY if self._known.everything() or self._secrets() else None
 
     def _ask_once(self, path: str, limit: int) -> _Answer:
         sent_at = datetime.now(UTC).isoformat()
@@ -154,14 +164,9 @@ class ServiceChecks:
         try:
             if not same:
                 raise httpx.UnsupportedProtocol("not the target")
-            # A run that holds a secret does not go through an environment proxy, as its tests
-            # and canaries do not.
-            holds = bool(self._known.everything() or self._secrets())
             with (
                 httpx.Client(
-                    timeout=self._timeout,
-                    follow_redirects=False,
-                    mounts=NO_PROXY if holds else None,
+                    timeout=self._timeout, follow_redirects=False, mounts=self._mounts()
                 ) as client,
                 client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response,
             ):
@@ -207,6 +212,12 @@ class ServiceChecks:
         return self._ask_once(path, limit)
 
     def before(self) -> None:
+        self._tls = check_tls(
+            self._target,
+            timeout=self._timeout,
+            mounts=self._mounts(),
+            secrets=self._masking().everything(),
+        )
         self._before = {path: self._ask(path) for path in self._health}
 
     def after(
@@ -225,7 +236,7 @@ class ServiceChecks:
             traced = self._trace_result(results, started, logs)
             if traced is not None:
                 found.append(traced)
-        return found
+        return [*found, *self._tls]
 
     def _health_result(self, path: str, operation_id: str | None) -> TestResult:
         first, last = self._before[path], self._ask(path)
