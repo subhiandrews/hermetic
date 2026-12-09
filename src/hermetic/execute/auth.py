@@ -175,8 +175,9 @@ class FileLogin(Login):
 
     def _rendered(self) -> dict[str, str]:
         """The headers every request carries: each template with the captured values in it."""
+        # A `{name}` that is not a capture is text (the older form only replaces `{token}`).
         return {
-            name: _TEMPLATE_NAME.sub(lambda m: self._values[m.group(1)], template)
+            name: _TEMPLATE_NAME.sub(lambda m: self._values.get(m.group(1), m.group(0)), template)
             for name, template in self._plan.headers
         }
 
@@ -619,7 +620,7 @@ class _Setup:
         never quoted: it may carry the new user's session token, and a message goes to a log.
         """
         self.used.clear()
-        body = _fill(self.template, self.environ, self.used, "setup file")
+        body = _fill(self.template, self.environ, self.used)
         status, reply = _post(
             self.url,
             self.timeout,
@@ -835,6 +836,13 @@ def _check_flat_form(body: Any) -> None:
         isinstance(v, str | int | float) and not isinstance(v, bool) for v in body.values()
     ):
         raise AuthError("the login file's form body is a flat object of strings and numbers")
+    try:  # a lone surrogate escape ("\ud800") parses, and cannot be URL-encoded
+        for key, value in body.items():
+            key.encode("utf-8")
+            if isinstance(value, str):
+                value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AuthError("the login file's form body cannot be sent as text") from exc
 
 
 def _parse_ok(value: Any) -> tuple[int, ...]:
@@ -901,14 +909,19 @@ def _header_template(text: str, names: set[str]) -> tuple[str, str]:
         raise AuthError("the login file's header does not start with a header name and a colon")
     if not template.isascii() or not template.isprintable():
         raise AuthError("the login file's header must be printable ASCII on one line")
-    if not set(_TEMPLATE_NAME.findall(template)) <= names:
+    found = set(_TEMPLATE_NAME.findall(template))
+    if not found <= names:
         raise AuthError("the login file's header holds a {name} that is not captured")
+    if not found:  # a header with no captured value would have to hold its secret in the file
+        raise AuthError(
+            "the login file's header holds no {name}: a secret is captured, not written"
+        )
     return name, template
 
 
 def _check_source(source: str) -> None:
-    """A capture's source is a JSON pointer, `header:NAME` or `cookie:NAME` (and the lifetime's
-    is a pointer): refused when it is none of them."""
+    """A capture's source is a JSON pointer, `header:NAME` or `cookie:NAME`: refused when it is
+    none of them. (The lifetime's source, `expires_in`, is only a pointer.)"""
     kind, _, key = source.partition(":")
     if kind == "header" and key:
         ok = bool(_HEADER.match(key))
@@ -1009,22 +1022,19 @@ def _check_no_literal_secret(
         )
 
 
-def _fill(
-    value: Any, environ: Mapping[str, str], used: dict[str, str], kind: str = "login file"
-) -> Any:
+def _fill(value: Any, environ: Mapping[str, str], used: dict[str, str]) -> Any:
     """`value` with each `${NAME}` in a string replaced by the variable NAME, in one pass.
 
     The replacement is done on the parsed value, never on the text, so what a variable holds
-    cannot change the structure, and is not looked at for placeholders again.
+    cannot change the structure, and is not looked at for placeholders again. The names were
+    checked with the file (`_check_placeholders`), before any variable is read.
     """
     if isinstance(value, str):
-        return _PLACEHOLDER.sub(lambda match: _expand(match.group(1), environ, used, kind), value)
+        return _PLACEHOLDER.sub(lambda match: _expand(match.group(1), environ, used), value)
     if isinstance(value, list):
-        return [_fill(item, environ, used, kind) for item in value]
+        return [_fill(item, environ, used) for item in value]
     if isinstance(value, dict):
-        return {
-            _fill(k, environ, used, kind): _fill(v, environ, used, kind) for k, v in value.items()
-        }
+        return {_fill(k, environ, used): _fill(v, environ, used) for k, v in value.items()}
     return value
 
 
@@ -1044,8 +1054,7 @@ def _check_placeholders(value: Any, kind: str) -> None:
             _check_placeholders(item, kind)
 
 
-def _expand(name: str, environ: Mapping[str, str], used: dict[str, str], kind: str) -> str:
-    # The name was checked with the file (`_check_placeholders`), before any variable is read.
+def _expand(name: str, environ: Mapping[str, str], used: dict[str, str]) -> str:
     used[name] = _read(name, environ)
     return used[name]
 

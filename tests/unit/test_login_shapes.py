@@ -252,6 +252,9 @@ def test_a_value_the_reply_does_not_give_or_cannot_be_sent_is_refused_by_name(
         ({"headers": ["cookie: {sid} {csrf}", "Cookie: {sid}"]}, "give a header twice"),
         ({"headers": ["X: {sid}", "Y: {nobody}"]}, "that is not captured"),
         ({"headers": ["X: {sid}"]}, "captures a value that no header uses"),
+        ({"headers": ["X-Api-Key: a-literal", "C: {sid}{csrf}"]}, "holds no {name}"),
+        ({"body": {"a": "\ud800"}}, "form body cannot be sent as text"),
+        ({"body": {"\ud800": "x"}}, "form body cannot be sent as text"),
         ({"headers": ["Host: {sid}{csrf}"]}, "does not start with a header name"),
         ({"headers": ["no colon"]}, "does not start with a header name"),
         ({"headers": ["X: {sid}{csrf}é"]}, "printable ASCII on one line"),
@@ -295,6 +298,26 @@ def test_the_older_form_may_take_a_form_body_and_a_status_list(
     # the reply holds no JSON token: the older form still wants one, and says so
     with pytest.raises(AuthError, match="reply is not JSON"):
         resolve([f"login={write(tmp_path, older)}"], service)
+
+
+def test_a_header_of_the_older_form_keeps_any_other_braces_as_text(
+    service: str, tmp_path: Path
+) -> None:
+    older: dict[str, Any] = {
+        "request": "POST /json-cookie",
+        "body": {},
+        "token": "/user/token",
+        "header": "Authorization: Bearer {token}/{other}",
+    }
+    auth = resolve([f"login={write(tmp_path, older)}"], service)
+    assert auth.request_headers() == {"Authorization": "Bearer tok-1-abcdef/{other}"}
+
+
+def test_a_form_body_may_hold_numbers(service: str, tmp_path: Path) -> None:
+    body = {"user": "${APP_USER}", "password": "${APP_PASS}", "remember": 1, "scale": 0.5}
+    resolve([f"login={write(tmp_path, body=body)}"], service)
+    assert parse_qs(_Service.calls[0][2])["remember"] == ["1"]
+    assert parse_qs(_Service.calls[0][2])["scale"] == ["0.5"]
 
 
 def test_a_fixed_credential_may_not_set_a_header_the_login_sets(
