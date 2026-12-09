@@ -767,6 +767,8 @@ _POINTER_MESSAGE = (
 _TEMPLATE_NAME = re.compile(r"\{([A-Za-z][A-Za-z0-9_]{0,30})\}")
 _CAPTURE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,30}\Z")
 _COOKIE_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}\Z")
+# Headers that carry a credential by their name, beside the names `_CREDENTIAL_KEY` finds.
+_CREDENTIAL_HEADERS = {"authorization", "cookie", "proxy-authorization"}
 # Headers a login file may not set: the client sets them, and a wrong one breaks every request.
 _HEADERS_NOT_SET = {"accept-encoding", "content-length", "host", "transfer-encoding"}
 _LOGIN_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,500}\Z")  # RFC 3986 path characters
@@ -912,7 +914,9 @@ def _header_template(text: str, names: set[str]) -> tuple[str, str]:
     found = set(_TEMPLATE_NAME.findall(template))
     if not found <= names:
         raise AuthError("the login file's header holds a {name} that is not captured")
-    if not found:  # a header with no captured value would have to hold its secret in the file
+    if not found and (_CREDENTIAL_KEY.search(name) or name.lower() in _CREDENTIAL_HEADERS):
+        # A header that carries a credential would have to hold it in the file. One that does
+        # not (`X-Requested-With: XMLHttpRequest`) may be constant.
         raise AuthError(
             "the login file's header holds no {name}: a secret is captured, not written"
         )

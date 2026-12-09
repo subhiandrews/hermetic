@@ -253,6 +253,8 @@ def test_a_value_the_reply_does_not_give_or_cannot_be_sent_is_refused_by_name(
         ({"headers": ["X: {sid}", "Y: {nobody}"]}, "that is not captured"),
         ({"headers": ["X: {sid}"]}, "captures a value that no header uses"),
         ({"headers": ["X-Api-Key: a-literal", "C: {sid}{csrf}"]}, "holds no {name}"),
+        ({"headers": ["Authorization: Bearer abc", "C: {sid}{csrf}"]}, "holds no {name}"),
+        ({"headers": ["cookie: a=b", "C: {sid}{csrf}"]}, "holds no {name}"),
         ({"body": {"a": "\ud800"}}, "form body cannot be sent as text"),
         ({"body": {"\ud800": "x"}}, "form body cannot be sent as text"),
         ({"headers": ["Host: {sid}{csrf}"]}, "does not start with a header name"),
@@ -311,6 +313,12 @@ def test_a_header_of_the_older_form_keeps_any_other_braces_as_text(
     }
     auth = resolve([f"login={write(tmp_path, older)}"], service)
     assert auth.request_headers() == {"Authorization": "Bearer tok-1-abcdef/{other}"}
+
+
+def test_a_header_that_carries_no_credential_may_be_constant(service: str, tmp_path: Path) -> None:
+    headers = [*FORM["headers"], "X-Requested-With: XMLHttpRequest"]
+    auth = resolve([f"login={write(tmp_path, headers=headers)}"], service)
+    assert auth.request_headers()["X-Requested-With"] == "XMLHttpRequest"
 
 
 def test_a_form_body_may_hold_numbers(service: str, tmp_path: Path) -> None:
