@@ -243,10 +243,8 @@ def test_one_version_accepted_and_another_unknown_says_both(
     assert protocols.status == "failed" and "TLS 1.1 could not be checked" in protocols.warnings[0]
 
 
-def test_an_http_target_is_not_checked() -> None:
-    (found,) = check_tls("http://127.0.0.1:1", timeout=1.0)
-    assert (found.test_id, found.status) == ("service_check::tls", "skipped")
-    assert found.message == "not checked: the target is not https" and found.warnings == []
+def test_an_http_target_has_no_tls_result() -> None:
+    assert check_tls("http://127.0.0.1:1", timeout=1.0) == []
 
 
 def test_nothing_listening_is_not_a_pass_and_not_a_fault() -> None:

@@ -864,7 +864,7 @@ def run_once(tmp_path: Path, target: str, *extra: str, spec: bool = True) -> tup
     history = tmp_path / "history"
     command = [
         "run", str(suite), "--target", target, "--service", "svc", "--no-auth",
-        "--history-dir", str(history), "--no-service-checks", *extra,
+        "--history-dir", str(history), *extra,
     ]  # fmt: skip
     if spec:
         command += ["--spec", str(spec_path)]
@@ -918,7 +918,7 @@ def test_a_run_reports_a_body_labelled_json_that_does_not_parse_without_failing(
         app,
         [
             "run", str(suite), "--target", leaky, "--service", "svc", "--spec", str(spec_path),
-            "--auth", "bearer=CHECK_TOKEN", "--history-dir", str(history), "--no-service-checks",
+            "--auth", "bearer=CHECK_TOKEN", "--history-dir", str(history),
         ],
     )  # fmt: skip
     assert result.exit_code == 0, result.output  # a warning changes no count and no exit code

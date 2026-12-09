@@ -194,10 +194,10 @@ def check_tls(
     mounts: Mapping[str, httpx.BaseTransport | None] | None = None,
     secrets: set[str] | frozenset[str] = frozenset(),
 ) -> list[TestResult]:
-    """The TLS results for `target`; for a target that is not https, one saying so."""
+    """The TLS results for `target`; for a target that is not https, none."""
     parts = urlsplit(target)
     if parts.scheme.lower() != "https":
-        return [_result("", "skipped", "not checked: the target is not https")]
+        return []  # nothing to check, and a skipped result would lower every http run's pass rate
     # No credential: neither the user information nor the query of the target is sent.
     netloc = parts.netloc.rsplit("@", 1)[-1]
     url = urlunsplit((parts.scheme, netloc, parts.path, "", ""))

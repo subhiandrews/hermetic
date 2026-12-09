@@ -49,7 +49,7 @@ A committed `hermetic.toml` can record a service's spec, documents and suite fol
 
 `hermetic run` also checks health and telemetry beside the tests: the health probes the spec lists (`/healthz`, `/livez`, `/readyz`, `/health`, or paths you name with `--health`) must answer with success before and after the tests (one that answers 401 or 403 both times only warns), a listed `/metrics` should be readable, and with `--logs` the trace ids sent should show up. `--no-service-checks` turns it off.
 
-On an `https` target the same option checks TLS: a certificate the test client rejects (expired, wrong host, unknown issuer) and a server that accepts TLS 1.0 or 1.1 fail; a certificate within 14 days of expiring and a missing `Strict-Transport-Security` header warn. For a private CA, set `SSL_CERT_FILE` to its certificate. What could not be checked is reported as skipped, so an `http` target has one skipped result saying TLS was not checked.
+On an `https` target the same option checks TLS: a certificate the test client rejects (expired, wrong host, unknown issuer) and a server that accepts TLS 1.0 or 1.1 fail; a certificate within 14 days of expiring and a missing `Strict-Transport-Security` header warn. For a private CA, set `SSL_CERT_FILE` to its certificate. What could not be checked is reported as skipped. An `http` target has no TLS results.
 
 With `--spec`, `hermetic run` also checks the fields in the responses your tests receive. A `writeOnly` field that comes back, or a field that `additionalProperties: false` does not allow, fails; any other field the spec does not list is a warning. Each checked operation gets its own `security_response_fields::` result, which shows field names and never values. `--no-security` turns the check off.
 
