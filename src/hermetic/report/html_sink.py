@@ -35,6 +35,7 @@ from hermetic.report.markdown import (
     undocumented_note,
 )
 from hermetic.report.sinks import SinkContext
+from hermetic.report.tls_notice import tls_notice
 
 _STYLE = (
     "body{font:14px system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}"
@@ -155,6 +156,9 @@ def render_html(record: RunRecord) -> str:
     notice = auth_notice(record)
     if notice:
         parts.append(f"<p><strong>Auth:</strong> {escape(notice)}</p>")
+    rejected = tls_notice(record)
+    if rejected:
+        parts.append(f"<p><strong>TLS:</strong> {escape(rejected)}</p>")
     if record.spec_coverage:
         parts.append(_spec_coverage(record.spec_coverage))
     if record.code_coverage:

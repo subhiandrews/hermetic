@@ -86,7 +86,8 @@ def run_checks(
     logs: dict[str, Any] | None = None,
 ) -> list[TestResult]:
     checks.before()
-    return checks.after(results or [], datetime.now(UTC), logs or {})
+    found = checks.after(results or [], datetime.now(UTC), logs or {})
+    return [r for r in found if not r.test_id.startswith(f"{PREFIX}tls")]  # test_tls_checks.py
 
 
 # --- which paths -------------------------------------------------------------------------------
@@ -268,7 +269,7 @@ def suite_of(tmp_path: Path) -> Path:
     return suite
 
 
-@pytest.mark.parametrize(("flags", "total"), [([], 2), (["--no-service-checks"], 1)])
+@pytest.mark.parametrize(("flags", "total"), [([], 3), (["--no-service-checks"], 1)])
 def test_a_run_checks_listed_probes_by_default(
     service: str, tmp_path: Path, flags: list[str], total: int
 ) -> None:
@@ -280,7 +281,7 @@ def test_a_run_checks_listed_probes_by_default(
     store = FileRunStore(tmp_path / "h")
     record = store.get("svc", store.list()[0].run_id)
     assert len(record.results) == total
-    assert result.exit_code == (1 if total == 2 else 0), result.output
+    assert result.exit_code == (1 if total == 3 else 0), result.output
 
 
 @pytest.mark.parametrize(

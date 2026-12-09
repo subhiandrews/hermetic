@@ -15,9 +15,10 @@ matches in the spec, and the statuses that operation declares. First match wins:
    alternative of which the anonymous client cannot show it went without (`mutualTLS`, a scheme
    the spec does not define).
 2. `service`: the last request got a 5xx, or no answer (the connection was dropped, or nothing
-   accepted it); also any failed health probe (`service_check::`), whatever it was answered,
-   since a probe is no test. First of the rest, so a fault of the service is never hidden behind
-   a refused setup the test went on past.
+   accepted it); also any failed service check (`service_check::`: a health probe, whatever it
+   was answered, or a TLS fault), since a check is no test.
+   First of the rest, so a fault of the service is never hidden behind a refused setup the test
+   went on past.
 3. `test`: a request to another operation, made before the test's own operation was called,
    was refused (4xx): the test could not set up what it needed. A skipped test counts too,
    since such tests often skip when their setup fails.
@@ -88,7 +89,10 @@ def group_causes(results: Iterable[TestResult]) -> tuple[list[CauseGroup], int]:
     is one."""
     groups: dict[tuple[Cause, str | None, int | None, str | None], list[TestResult]] = {}
     for result in results:
-        if result.cause is None:
+        # A group line speaks of answers, and a TLS check got none to speak of: it is only
+        # listed by itself.
+        no_request = result.test_id.startswith(SERVICE_CHECK_PREFIX) and not result.exchanges
+        if result.cause is None or no_request:
             continue
         # A setup failure is one fault per setup operation; the others are one per status.
         operation = result.cause_operation if result.cause == "test" else None
@@ -119,23 +123,26 @@ def group_causes(results: Iterable[TestResult]) -> tuple[list[CauseGroup], int]:
 
 
 def _labelled(result: TestResult, routes: Routes, schemes: dict[str, SecurityScheme]) -> TestResult:
-    if (
-        result.status not in ("failed", "error", "skipped")
-        or not result.exchanges
-        or result.test_id.startswith(RESPONSE_CHECK_PREFIX)
+    if result.status not in ("failed", "error", "skipped") or result.test_id.startswith(
+        RESPONSE_CHECK_PREFIX
     ):
         return result
     if result.test_id.startswith(SERVICE_CHECK_PREFIX):
-        # A probe is no test: it failed because the service did not answer it with success.
-        last = result.exchanges[-1]
+        # A check is no test: it failed because of what the service did. A skipped one was not
+        # made, and a failed TLS one has no request to read a status from.
+        if result.status != "failed":
+            return result
+        status = result.exchanges[-1].status_code if result.exchanges else None
         return result.model_copy(
             update={
                 "cause": "service",
                 "cause_detail": result.message,
                 "cause_operation": result.operation_id,
-                "cause_status": last.status_code,
+                "cause_status": status,
             }
         )
+    if not result.exchanges:
+        return result
     found = _cause(result, routes, schemes)
     if found is None:
         return result

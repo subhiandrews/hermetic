@@ -40,7 +40,7 @@ def invoke(server: str, tmp_path: Path, suite: Path, *extra: str) -> tuple[int, 
         app,
         [
             "run", str(suite), "--target", server, "--service", "svc",
-            "--no-auth", "--history-dir", str(history), *extra,
+            "--no-auth", "--history-dir", str(history), "--no-service-checks", *extra,
         ],
     )  # fmt: skip
     return result.exit_code, result.output, history

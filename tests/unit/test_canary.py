@@ -770,7 +770,8 @@ def run(tmp_path: Path, service: Service, suite: Path, *extra: str) -> tuple[Any
         app,
         [
             "run", str(suite), "--target", service.url, "--service", "svc",
-            "--spec", str(model_file), "--no-auth", "--history-dir", str(history), *extra,
+            "--spec", str(model_file), "--no-auth", "--history-dir", str(history),
+            "--no-service-checks", *extra,
         ],
     )  # fmt: skip
     return result, FileRunStore(history)

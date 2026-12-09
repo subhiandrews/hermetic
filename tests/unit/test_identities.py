@@ -388,7 +388,7 @@ def test_an_identity_with_a_short_lived_token_gets_a_fresh_one_each_test(
 def run_args(server: str, tmp_path: Path, suite: Path, *extra: str) -> list[str]:
     return [
         "run", str(suite), "--target", server, "--service", "svc",
-        "--history-dir", str(tmp_path / "h"), *extra,
+        "--history-dir", str(tmp_path / "h"), "--no-service-checks", *extra,
     ]  # fmt: skip
 
 

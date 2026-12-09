@@ -191,8 +191,8 @@ def run_suite(
     `keep` says which request and response bodies and log lines the saved and published record
     holds (`keep.py`); it is applied last, so causes and coverage are read from all of them.
 
-    With `service_checks`, health and telemetry are checked beside the tests (`service_checks.py`;
-    `health` names more probe paths), and their results follow the tests'.
+    With `service_checks`, health, telemetry and TLS are checked beside the tests
+    (`service_checks.py`; `health` names more probe paths), and their results follow the tests'.
 
     The record keeps which credentials were used by variable name, never their values, and
     whether the run chose to go without any (`unauthenticated`). With a `model`, the fields of
