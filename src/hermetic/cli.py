@@ -879,10 +879,10 @@ def run(
             help="[IDENTITY=]FILE (repeatable): a JSON file with a `request` (POST /users) and a "
             '`body` ({"user": {"email": "${USER_EMAIL}", "password": "${USER_PASS}"}}) '
             "that makes this identity's test user. It is sent once, only when the identity's "
-            "login (an OAuth2 flow or a login file) is refused with a 4xx, and the login is "
-            "then tried again; a run whose user exists sends nothing. Without a name it is for "
-            "the --auth identity. The user is created in the service and left there; the run "
-            "record says so."
+            "login (an OAuth2 flow or a login file) is refused with a 4xx other than 408 or "
+            "429, and the login is then tried again; a run whose user exists sends nothing. "
+            "Without a name it is for the --auth identity. The user is created in the service "
+            "and left there; the run record says so."
         ),
     ] = None,
     seed_access_file: Annotated[
