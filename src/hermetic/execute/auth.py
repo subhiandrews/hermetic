@@ -767,11 +767,13 @@ def _with_file_login(
         raise AuthError("the login file's header is also given by --auth")
     if target is None:
         raise AuthError("a login needs --target")
-    # Every body is filled once now, so an unset variable stops the run before any request and the
-    # values sent are known (to be masked). A `{name}` is kept as it is, to be filled in a login.
+    # Every body is filled once now (the refresh's too, which would otherwise fail only when the
+    # token is due, and be answered by a login again), so an unset variable stops the run before
+    # any request and the values sent are known (to be masked). A `{name}` is kept as it is, to be
+    # filled in a login.
     used: dict[str, str] = {}
     keep = {name: "{" + name + "}" for name in plan.captures} if plan.substitutes else None
-    for step in plan.steps:
+    for step in (*plan.steps, *([plan.refresh] if plan.refresh is not None else [])):
         _fill(step.body, environ, used, keep)
     # What may come back in a reply: as JSON spells it, and as a form encodes it.
     sent = {
@@ -792,8 +794,12 @@ def _with_file_login(
 def login_file_requests(path: str) -> tuple[tuple[str, str], ...]:
     """(method, path under the target's base path) of every request a login file sends, in order,
     once the file is checked as `--auth login=FILE` checks it. For a tool that must know which
-    requests are the run's own login (each step of one, a GET that fetches a CSRF cookie too)."""
-    return tuple((step.method, step.path) for step in _load_login_file(path).steps)
+    requests are the run's own login (each step of one, a GET that fetches a CSRF cookie too, and
+    the refresh's request, which is sent when a token is about to expire)."""
+    plan = _load_login_file(path)
+    return tuple(
+        (s.method, s.path) for s in (*plan.steps, *([plan.refresh] if plan.refresh else []))
+    )
 
 
 @dataclass(frozen=True)
