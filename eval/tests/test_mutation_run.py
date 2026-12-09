@@ -392,6 +392,18 @@ def test_every_step_of_a_login_is_the_run_own_request(tmp_path: Path) -> None:
     assert found == {("GET", "/api/csrf"), ("POST", "/api/items")}
 
 
+def test_the_refresh_request_of_a_login_is_the_run_own_too(tmp_path: Path) -> None:
+    login = {
+        "steps": [{"request": "POST /items", "capture": {"t": "/id", "r": "/refresh"}}],
+        "headers": ["Authorization: Bearer {t}"],
+        "expires_in": "/expires_in",
+        "refresh": {"request": "POST /refresh", "body": {"r": "{r}"}, "capture": {"t": "/id"}},
+    }
+    (tmp_path / "refresh.json").write_text(json.dumps(login), encoding="utf-8")
+    found = login_requests([f"login={tmp_path / 'refresh.json'}"], "http://h:1/api")
+    assert found == {("POST", "/api/items"), ("POST", "/api/refresh")}
+
+
 def test_a_bad_login_file_is_a_one_line_error(tmp_path: Path) -> None:
     (tmp_path / "bad.json").write_text("{}")
     with pytest.raises(EvalError, match="--auth login="):

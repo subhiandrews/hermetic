@@ -11,7 +11,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from hermetic.execute.auth import Auth, AuthError, resolve_auth
+from hermetic.execute.auth import Auth, AuthError, login_file_requests, resolve_auth
 
 USER = "u1@example.com"
 ENV = {"APP_USER": USER}
@@ -190,6 +190,20 @@ def test_a_refresh_that_is_wrong_is_refused_before_any_request(
     with pytest.raises(AuthError, match=said):
         resolve(tmp_path, service, refresh=refresh)
     assert _Service.calls == []
+
+
+def test_a_variable_only_the_refresh_names_stops_the_run_before_any_request(
+    service: str, tmp_path: Path
+) -> None:
+    # It would otherwise fail when the token is due, be answered by a login, and never be said.
+    refresh = {**REFRESH, "body": {"refresh_token": "{rt}", "client": "${APP_CLIENT}"}}
+    with pytest.raises(AuthError, match="APP_CLIENT"):
+        resolve(tmp_path, service, refresh=refresh)
+    assert _Service.calls == []
+
+
+def test_a_tool_is_told_the_refresh_request_too(service: str, tmp_path: Path) -> None:
+    assert login_file_requests(write(tmp_path)) == (("POST", "/token"), ("POST", "/refresh"))
 
 
 def test_a_refresh_with_no_lifetime_to_make_the_token_due_is_refused(
