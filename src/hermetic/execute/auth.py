@@ -237,6 +237,7 @@ class FileLogin(Login):
                         raise AuthError("the login reply is not JSON") from exc
                 for name, source in step.captures.items():
                     values[name] = _captured(name, source, data, reply_headers)
+                    self._mask(values[name])  # now: a later failure must not leave it shown
         lifetime = None
         if self._plan.expires_in is not None:
             seconds = _find(data, self._plan.expires_in)
@@ -250,11 +251,13 @@ class FileLogin(Login):
         # Only a marker that a login has run (`ensure` and `headers` look at it): the steps form
         # may capture nothing a person would call a token, such as a CSRF cookie and a session id.
         self._token = next(iter(values.values()))  # a file captures at least one value
-        # A captured value may hold + / or =, and a reply may echo it as JSON or a form spells it.
-        self.secrets |= {*values.values(), *self._rendered().values()}
-        self.secrets |= {json.dumps(v)[1:-1] for v in values.values()}
-        self.secrets |= {q for v in values.values() for q in (quote_plus(v), quote(v, safe=""))}
+        self.secrets |= set(self._rendered().values())
         self._expires_at = None if lifetime is None else time.monotonic() + lifetime
+
+    def _mask(self, value: str) -> None:
+        """Keep `value`, and the forms JSON and a form spell it in (it may hold + / or =, and a
+        reply may echo it), among what is never shown."""
+        self.secrets |= {value, json.dumps(value)[1:-1], quote_plus(value), quote(value, safe="")}
 
 
 def _captured(name: str, source: str, data: Any, reply_headers: httpx.Headers) -> str:
@@ -957,6 +960,8 @@ def _load_steps(data: dict[str, Any]) -> _LoginFile:
     if not known:  # a login that gives nothing to send would have nothing to be logged in with
         raise AuthError("the login file captures nothing")
     refresh = _load_refresh(data["refresh"], known, used) if "refresh" in data else None
+    if refresh is not None and lifetime is None:  # a token is due only by `expires_in`
+        raise AuthError("the login file has a refresh but no expires_in, so it would never run")
     if known - used:
         raise AuthError("the login file captures a value that nothing uses")
     return _LoginFile(tuple(steps), headers, lifetime, True, refresh)

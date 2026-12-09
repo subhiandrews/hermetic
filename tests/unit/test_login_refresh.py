@@ -156,6 +156,8 @@ def test_a_refresh_that_does_not_say_when_it_ends_falls_back_to_a_login(
     auth = resolve(tmp_path, service)
     auth.ensure()
     assert _Service.calls == ["/token", "/refresh", "/token"]
+    # the refresh gave new tokens before it failed on the missing lifetime: they are masked too
+    assert {"at-2-abcdef", "rt-2-abcdef"} <= auth.all_secrets()
 
 
 def test_a_refresh_with_a_token_the_service_does_not_know_falls_back_to_a_login(
@@ -187,6 +189,14 @@ def test_a_refresh_that_is_wrong_is_refused_before_any_request(
 ) -> None:
     with pytest.raises(AuthError, match=said):
         resolve(tmp_path, service, refresh=refresh)
+    assert _Service.calls == []
+
+
+def test_a_refresh_with_no_lifetime_to_make_the_token_due_is_refused(
+    service: str, tmp_path: Path
+) -> None:
+    with pytest.raises(AuthError, match="a refresh but no expires_in"):
+        resolve(tmp_path, service, expires_in=None)
     assert _Service.calls == []
 
 
