@@ -218,6 +218,11 @@
             ],
             "title": "Name"
           },
+          "provisioned": {
+            "default": false,
+            "title": "Provisioned",
+            "type": "boolean"
+          },
           "scheme": {
             "enum": [
               "bearer",

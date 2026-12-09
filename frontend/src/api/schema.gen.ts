@@ -908,6 +908,11 @@ export interface components {
             /** Name */
             name?: string | null;
             /**
+             * Provisioned
+             * @default false
+             */
+            provisioned?: boolean;
+            /**
              * Scheme
              * @enum {string}
              */
