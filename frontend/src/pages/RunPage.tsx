@@ -9,6 +9,7 @@ import { CoveragePanel } from "../components/CoveragePanel";
 import { ChevronRight } from "../components/Icons";
 import { Breadcrumb, ErrorNote, Loading } from "../components/Parts";
 import { groupByCause, isKnownCause } from "../lib/causes";
+import { type Bundle, bundleInputChecks } from "../lib/inputChecks";
 import { formatMs, formatWhen, plural } from "../lib/format";
 import { useTitle } from "../lib/useTitle";
 import { versionLabel } from "./ServicesPage";
@@ -50,13 +51,48 @@ function firstLine(text: string): string {
   return line.length > 200 ? `${line.slice(0, 200)}…` : line;
 }
 
+/** Input checks that ended alike, closed until asked for. */
+function BundleRow({ bundle, service, runId }: { bundle: Bundle; service: string; runId: string }) {
+  return (
+    <li className="bundle">
+      <details>
+        <summary className="result">
+          <StatusDot status="failed" />
+          <span className="result-main">
+            <span className="strong wrap">{bundle.label}</span>
+            <span className="small muted-2">
+              {bundle.operation ? <b className="strong-2">{bundle.operation}</b> : null}
+              {bundle.operation ? " · " : null}
+              Input checks that ended the same way, often from one fault
+            </span>
+          </span>
+          <CauseTag cause={bundle.items[0]?.cause ?? null} />
+          <span className="ms" />
+          <span className="chev turns">
+            <ChevronRight />
+          </span>
+        </summary>
+        <ul>
+          {bundle.items.map((item) => (
+            <ResultRow key={item.position} item={item} service={service} runId={runId} />
+          ))}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
 function ResultList({ items, service, runId }: { items: ResultSummary[]; service: string; runId: string }) {
   return (
     <div className="card list">
       <ul>
-        {items.map((item) => (
-          <ResultRow key={item.position} item={item} service={service} runId={runId} />
-        ))}
+        {bundleInputChecks(items).map((entry) =>
+          "item" in entry ? (
+            <ResultRow key={entry.item.position} item={entry.item} service={service} runId={runId} />
+          ) : (
+            <BundleRow key={entry.bundle.key} bundle={entry.bundle} service={service} runId={runId} />
+          ),
+        )}
       </ul>
     </div>
   );

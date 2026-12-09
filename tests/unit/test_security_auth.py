@@ -726,3 +726,24 @@ def test_the_command_with_no_security_drops_the_probes_and_says_so(
     assert off.exit_code == 0, off.output
     assert "dropped: test_security_auth_a_" in off.output
     assert list(suite.glob("test_security_auth_*.py")) == []
+
+
+def test_a_list_or_object_goes_out_as_openapi_says_never_in_pythons_spelling(
+    tmp_path: Path,
+) -> None:
+    obj = {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}}
+    items = {"type": "array", "items": {"type": "integer"}}
+    op = secured(
+        "find",
+        parameters=[
+            param("filter", "query", obj),
+            param("many", "query", items),
+            param("X-Obj", "header", obj),
+            param("c", "cookie", items),
+            param("id", "path", items),
+        ],
+    )
+    probe = probe_of(tmp_path, op, "/things/{id}")
+    assert probe.params == {"a": "0", "many": ["0"]}
+    assert probe.headers == {"X-Obj": "a,0", "Cookie": "c=0"}
+    assert "[" not in probe.path and "{" not in probe.path

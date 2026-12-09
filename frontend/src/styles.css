@@ -745,6 +745,31 @@ code {
   border-bottom: 1px solid var(--border-soft);
   flex-wrap: wrap;
 }
+/* Input checks that ended alike: one row that opens onto its tests. */
+.bundle {
+  border-bottom: 1px solid var(--border-soft);
+}
+.bundle summary {
+  cursor: pointer;
+  border-bottom: 0;
+}
+.bundle summary:hover {
+  background: var(--surface-2);
+}
+.bundle summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.bundle .turns {
+  transition: transform 0.15s;
+}
+.bundle details[open] > summary .turns {
+  transform: rotate(90deg);
+}
+.bundle ul {
+  padding-left: 32px;
+  border-top: 1px solid var(--border-soft);
+}
 .list li:last-child {
   border-bottom: 0;
 }

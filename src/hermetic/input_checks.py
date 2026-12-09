@@ -37,6 +37,8 @@ from hermetic.security.auth import (
     BIG_ID,
     for_request,
     path_value,
+    put_query,
+    text_value,
     without_examples,
 )
 
@@ -288,20 +290,6 @@ def _safe_id(parameter: Parameter) -> bool:
         return False
 
 
-def _text(value: Any) -> str:
-    """A parameter's value as it goes into a path or a header (OpenAPI's `simple` style): a list
-    or an object is joined with commas, never written in Python's own spelling."""
-    if isinstance(value, list):
-        return ",".join(_text(item) for item in value)
-    if isinstance(value, dict):
-        return ",".join(f"{key},{_text(item)}" for key, item in value.items())
-    if value is None:
-        return "string"  # a schema with no type: a plain string
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
-
-
 def parameter_cases(
     parameters: list[Parameter], carriers: frozenset[str], *, writes: bool
 ) -> list[Case]:
@@ -332,11 +320,11 @@ def parameter_cases(
             bad += _bounds((where, name), schema, kind)
         for label, _, at, value in bad:
             if where == "path":
-                if _text(value) == "":
+                if text_value(value) == "":
                     continue  # an empty segment is another route, perhaps the whole collection
                 if writes and not label.startswith("wrong_type_"):
                     continue
-            found.append((label, "param_set", at, _text(value)))
+            found.append((label, "param_set", at, text_value(value)))
     return found
 
 
@@ -384,21 +372,15 @@ def _request(
         if where == "path":
             schema = parameter.json_schema
             drawn = _read_id(schema, value(schema)) if reads else path_value(schema)
-            ids[name] = _text(drawn)
+            ids[name] = text_value(drawn)
         elif not parameter.required or name.lower() in carriers:
             continue
         elif where == "query":
-            drawn = sent(parameter)
-            if isinstance(drawn, dict):  # OpenAPI's default for a query: a key of its own each
-                params.update({key: _text(item) for key, item in drawn.items()})
-            elif isinstance(drawn, list):  # and the name once for each item
-                params[name] = [_text(item) for item in drawn]
-            else:
-                params[name] = drawn
+            put_query(params, name, sent(parameter))
         elif where == "header":
-            headers[name] = _text(sent(parameter))
+            headers[name] = text_value(sent(parameter))
         else:
-            cookies.append(f"{name}={_text(sent(parameter))}")
+            cookies.append(f"{name}={text_value(sent(parameter))}")
     if cookies:
         headers["Cookie"] = "; ".join(cookies)
     return _Request(ids, params, headers)

@@ -91,6 +91,29 @@ describe("Run", () => {
     expect(screen.getByText("rate limited", { selector: ".tag" })).toBeInTheDocument();
   });
 
+  it("puts input checks that ended alike in one row that opens", async () => {
+    const check = (position: number) =>
+      result({
+        position,
+        test_id: `test_input_check_addPet_1.py::test_input_bad_request[case${position}]`,
+        operation_id: "addPet",
+        cause_status: 500,
+      });
+    stubApi({
+      "/api/services/petclinic/runs$": () => [run({ run_id: RUN })],
+      [`${BASE}/coverage`]: () => coverage(null),
+      [`${BASE}/canary`]: () => ({ canary: null }),
+      [`${BASE}/results`]: results({ failed: [check(0), check(1), check(2)], error: [], skipped: [], passed: [] }),
+    });
+    renderApp(`/services/petclinic/runs/${RUN}`);
+    const summary = (await screen.findByText("3 bad requests answered 500")).closest("summary") as HTMLElement;
+    const details = summary.closest("details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    await userEvent.setup().click(summary);
+    expect(details.open).toBe(true);
+    expect(screen.getAllByRole("link", { name: /test_input_bad_request/ })).toHaveLength(3);
+  });
+
   it("switches tabs on the same page", async () => {
     stubRun();
     renderApp(`/services/petclinic/runs/${RUN}`);
