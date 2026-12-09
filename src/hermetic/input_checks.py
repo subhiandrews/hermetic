@@ -44,6 +44,10 @@ PREFIX = "test_input_check_"
 MAX_CASES = 30
 MAX_DEPTH = 3  # how far into nested required objects fields are broken
 NO_SUCH_ID = "hermetic-no-such-record"
+# What a check reads of an answer before it stops: only the status is judged, and a response
+# that never ends must not hold the run.
+READ_BYTES = 64 * 1024
+READ_SECONDS = 5.0
 MAX_BOUND = 1_000  # no longer string than this is built to break a maxLength
 MAX_SOURCE_CHARS = 64 * 1024
 KIND = coded_tests.Kind(
@@ -474,6 +478,7 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
     lines = [
         MARKER,
         "import copy",
+        "import time",
         "import uuid",
         "from urllib.parse import quote",
         "",
@@ -492,6 +497,8 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         f"CASES = {found!r}",
         f"LEFT_OUT = {len(every) - len(found)}  # cases over the cap, not sent",
         f"NAMES = {names!r}",
+        f"READ_BYTES = {READ_BYTES}",
+        f"READ_SECONDS = {READ_SECONDS}",
         "_VALID = []  # the status the valid request got, once it has been sent",
         "",
         "",
@@ -516,9 +523,12 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "        path = path.replace('{' + name + '}', quote(value, safe=''))",
         "    sent = {'params': params, 'headers': headers, **body}",
         "    with client.stream(METHOD, path, **sent) as response:",
-        "        kind = response.headers.get('content-type', '')",
-        "        if 'event-stream' not in kind and 'ndjson' not in kind:  # those may never end",
-        "            response.read()",
+        "        if 'event-stream' not in response.headers.get('content-type', ''):",
+        "            until, size = time.monotonic() + READ_SECONDS, 0",
+        "            for chunk in response.iter_bytes():  # to the end, unless it goes on",
+        "                size += len(chunk)",
+        "                if size > READ_BYTES or time.monotonic() > until:",
+        "                    break",
         "    return response",
         "",
         "",

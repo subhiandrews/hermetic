@@ -740,11 +740,12 @@ def test_a_credential_parameter_is_never_got_wrong(tmp_path: Path) -> None:
 
 
 class _Streams(BaseHTTPRequestHandler):
-    """An event stream that never ends."""
+    """A response that goes on for 10 seconds, as the media type the path names."""
 
     def do_GET(self) -> None:
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        kind = "text/event-stream" if self.path.startswith("/events") else "application/json"
+        self.send_header("Content-Type", kind)
         self.end_headers()
         with contextlib.suppress(OSError):
             for _ in range(200):
@@ -756,17 +757,21 @@ class _Streams(BaseHTTPRequestHandler):
         pass
 
 
-def test_an_endless_stream_does_not_hold_the_run(tmp_path: Path) -> None:
+@pytest.mark.parametrize("path", ["/events", "/endless"])
+def test_an_endless_response_does_not_hold_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    monkeypatch.setattr("hermetic.input_checks.READ_SECONDS", 0.2)
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Streams)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         op = read_op(param("limit", "query", {"type": "integer"}), statuses=("200",))
-        model = model_of(tmp_path, {"/events": {"get": op}})
+        model = model_of(tmp_path, {path: {"get": op}})
         suite = tmp_path / "suite"
         apply(plan(model, suite), suite)
         started = time.monotonic()
         results = execute_suite(suite, f"http://127.0.0.1:{server.server_address[1]}")
-        assert time.monotonic() - started < 8  # reading each to its end would take 10 s each
+        assert time.monotonic() - started < 15  # three requests read to their end take 30 s
         assert {r.status for r in results} == {"passed"}
     finally:
         server.shutdown()
