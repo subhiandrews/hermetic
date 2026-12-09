@@ -168,36 +168,44 @@ class FileLogin(Login):
         super().__init__(url, {}, None, timeout, secrets)
         self._body = body
         self._plan = plan
+        self._values: dict[str, str] = {}  # what the last login captured, by name
 
     def headers(self) -> dict[str, str]:
-        return {self._plan.header_name: self._header_value()} if self._token else {}
+        return self._rendered() if self._token else {}
 
-    def _header_value(self) -> str:
-        return self._plan.template.replace("{token}", self._token)
+    def _rendered(self) -> dict[str, str]:
+        """The headers every request carries: each template with the captured values in it."""
+        # A `{name}` that is not a capture is text (the older form only replaces `{token}`).
+        return {
+            name: _TEMPLATE_NAME.sub(lambda m: self._values.get(m.group(1), m.group(0)), template)
+            for name, template in self._plan.headers
+        }
 
     def _login(self) -> None:
-        # Encoded here, the one place the body is sent from, in the form httpx's `json=` gives it
-        # (compact, UTF-8): whatever it cannot encode (a lone surrogate in the file, NaN,
-        # infinity) is a refusal and not a traceback at the first request. An environment value
-        # that is not valid text is already refused when it is read.
-        content = _json_content(self._body, "login")
-        status, body = _post(
-            self._url,
-            self._timeout,
-            content=content,
-            headers={"Content-Type": "application/json"},
-        )
-        if not 200 <= status < 300:
+        # The body is encoded here, the one place it is sent from. JSON is in the form httpx's
+        # `json=` gives it (compact, UTF-8): whatever it cannot encode (a lone surrogate in the
+        # file, NaN, infinity) is a refusal and not a traceback at the first request. A form is
+        # flat text. An environment value that is not valid text is refused when it is read.
+        if self._plan.format == "form":
+            request: dict[str, Any] = {"data": {k: str(v) for k, v in self._body.items()}}
+        else:
+            request = {
+                "content": _json_content(self._body, "login"),
+                "headers": {"Content-Type": "application/json"},
+            }
+        status, body, reply_headers = _send(self._url, self._timeout, "login", **request)
+        if not (status in self._plan.ok if self._plan.ok else 200 <= status < 300):
             raise LoginRefused(f"the login was refused with status {status}", status)
-        try:
-            data = json.loads(body)
-        except (ValueError, RecursionError) as exc:
-            raise AuthError("the login reply is not JSON") from exc
-        token = _find(data, self._plan.token)
-        if not isinstance(token, str) or not token:
-            raise AuthError("the login reply holds no non-empty string at the token pointer")
-        if not is_header_token(token) or len(token) < MIN_MASKED_LENGTH:
-            raise AuthError("the token cannot be sent in a header or hidden in reports")
+        data: Any = None
+        if self._plan.reads_json():  # a cookie or header login need not answer in JSON
+            try:
+                data = json.loads(body)
+            except (ValueError, RecursionError) as exc:
+                raise AuthError("the login reply is not JSON") from exc
+        values = {
+            name: _captured(name, source, data, reply_headers)
+            for name, source in self._plan.captures.items()
+        }
         lifetime = None
         if self._plan.expires_in is not None:
             seconds = _find(data, self._plan.expires_in)
@@ -207,9 +215,35 @@ class FileLogin(Login):
                     "the login reply holds no positive number at the expires_in pointer"
                 )
             lifetime = float(min(seconds, MAX_EXPIRES))
-        self._token = token
-        self.secrets |= {token, self._header_value()}
+        self._values = values
+        self._token = next(iter(values.values()))  # a login holds a token once it has a capture
+        self.secrets |= {*values.values(), *self._rendered().values()}
         self._expires_at = None if lifetime is None else time.monotonic() + lifetime
+
+
+def _captured(name: str, source: str, data: Any, reply_headers: httpx.Headers) -> str:
+    """The value a login file's `capture` entry names: a JSON pointer into the reply body, a
+    reply header (`header:NAME`) or a cookie the reply sets (`cookie:NAME`). Every value is a
+    secret, and goes into a header, so it must be printable ASCII with no space and long
+    enough to be hidden in reports."""
+    kind, _, key = source.partition(":")
+    if kind == "header" and key:
+        value: Any = reply_headers.get(key)
+    elif kind == "cookie" and key:
+        value = None
+        for line in reply_headers.get_list("set-cookie"):  # the last one wins, as a browser's does
+            cookie_name, _, cookie_value = line.split(";", 1)[0].partition("=")
+            if cookie_name.strip() == key:
+                value = cookie_value.strip()
+    else:
+        value = _find(data, source)
+        if not isinstance(value, str) or not value:
+            raise AuthError(f"the login reply holds no non-empty string at the {name} pointer")
+    if not isinstance(value, str) or not value:
+        raise AuthError(f"the login reply holds no non-empty value for {name}")
+    if not is_header_token(value) or len(value) < MIN_MASKED_LENGTH:
+        raise AuthError(f"the {name} cannot be sent in a header or hidden in reports")
+    return value
 
 
 def _json_content(body: Any, what: str) -> bytes:
@@ -223,9 +257,11 @@ def _json_content(body: Any, what: str) -> bytes:
         raise AuthError(f"the {what} body cannot be sent as JSON") from exc
 
 
-def _post(url: str, timeout: float, what: str = "login", **request: Any) -> tuple[int, bytes]:
-    """(status, capped body) of a login or setup request (`what` names it in an error), sent the
-    way a credentialed request is."""
+def _send(
+    url: str, timeout: float, what: str = "login", **request: Any
+) -> tuple[int, bytes, httpx.Headers]:
+    """(status, capped body, reply headers) of a login or setup request (`what` names it in an
+    error), sent the way a credentialed request is: no redirect, no proxy, a capped reply."""
     try:
         with (
             httpx.Client(
@@ -236,9 +272,15 @@ def _post(url: str, timeout: float, what: str = "login", **request: Any) -> tupl
             ) as client,
             client.stream("POST", url, **request) as response,
         ):
-            return response.status_code, _read_capped(response)
+            return response.status_code, _read_capped(response), response.headers
     except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL is not an HTTPError
         raise AuthError(f"the {what} request failed ({type(exc).__name__})") from exc
+
+
+def _post(url: str, timeout: float, what: str = "login", **request: Any) -> tuple[int, bytes]:
+    """`_send` without the reply headers."""
+    status, body, _ = _send(url, timeout, what, **request)
+    return status, body
 
 
 @dataclass(frozen=True)
@@ -578,7 +620,7 @@ class _Setup:
         never quoted: it may carry the new user's session token, and a message goes to a log.
         """
         self.used.clear()
-        body = _fill(self.template, self.environ, self.used, "setup file")
+        body = _fill(self.template, self.environ, self.used)
         status, reply = _post(
             self.url,
             self.timeout,
@@ -664,13 +706,20 @@ def _with_file_login(
     if not path:
         raise AuthError("--auth login= needs the path of a login file after its =")
     plan = _load_login_file(path)
-    if any(name.lower() == plan.header_name.lower() for name in fixed.headers):
+    given = {name.lower() for name in fixed.headers}
+    if any(name.lower() in given for name, _ in plan.headers):
         raise AuthError("the login file's header is also given by --auth")
     if target is None:
         raise AuthError("a login needs --target")
     used: dict[str, str] = {}
     body = _fill(plan.body, environ, used)
-    sent = {*used.values(), *(json.dumps(v)[1:-1] for v in used.values())}  # as JSON may echo it
+    # What may come back in a reply: as JSON spells it, and as a form encodes it.
+    sent = {
+        *used.values(),
+        *(json.dumps(v)[1:-1] for v in used.values()),
+        *(quote_plus(v) for v in used.values()),
+        *(quote(v, safe="") for v in used.values()),
+    }
     # The target carries the base path the spec's servers give, as it does for every test.
     login = FileLogin(target.rstrip("/") + plan.path, body, plan, timeout, frozenset(sent))
     created = _login_or_set_up(login, setup)
@@ -688,17 +737,40 @@ def login_file_path(path: str) -> str:
 
 @dataclass(frozen=True)
 class _LoginFile:
-    """What a login file says, checked; the body still holds its `${NAME}` placeholders."""
+    """What a login file says, checked; the body still holds its `${NAME}` placeholders.
+
+    The older form (`token` and `header`) is read as one capture, `token`, and one header.
+    """
 
     path: str
     body: Any
-    token: str
-    header_name: str
-    template: str
+    format: str  # "json" or "form"
+    ok: tuple[int, ...]  # the statuses that mean it worked; empty is any 2xx
+    captures: dict[str, str]  # name -> a JSON pointer, `header:NAME` or `cookie:NAME`
+    headers: tuple[tuple[str, str], ...]  # (name, template with {capture} placeholders)
     expires_in: str | None
 
+    def reads_json(self) -> bool:
+        """Whether the reply must be JSON: a capture or the lifetime points into its body."""
+        return self.expires_in is not None or any(
+            not source.startswith(("header:", "cookie:")) for source in self.captures.values()
+        )
 
-_LOGIN_KEYS = ("request", "body", "token", "header")  # required; `expires_in` may follow
+
+_LOGIN_KEYS = ("request", "body", "token", "header")  # the older form; `expires_in` may follow
+_LOGIN_NEW_KEYS = ("request", "body", "capture", "headers")  # the form with named captures
+_LOGIN_OPTIONAL = ("expires_in", "format", "ok")
+_POINTER_MESSAGE = (
+    "the login file's token, capture and expires_in are JSON pointers (RFC 6901); a capture may "
+    "also be header:NAME or cookie:NAME"
+)
+_TEMPLATE_NAME = re.compile(r"\{([A-Za-z][A-Za-z0-9_]{0,30})\}")
+_CAPTURE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,30}\Z")
+_COOKIE_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}\Z")
+# Headers that carry a credential by their name, beside the names `_CREDENTIAL_KEY` finds.
+_CREDENTIAL_HEADERS = {"authorization", "cookie", "proxy-authorization"}
+# Headers a login file may not set: the client sets them, and a wrong one breaks every request.
+_HEADERS_NOT_SET = {"accept-encoding", "content-length", "host", "transfer-encoding"}
 _LOGIN_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,500}\Z")  # RFC 3986 path characters
 _PLACEHOLDER = re.compile(r"\$\{([^}]{0,100})\}")
 _MISSING = object()
@@ -726,30 +798,143 @@ def _load_login_file(path: str) -> _LoginFile:
     No message quotes the path or anything the file holds: it describes a credential's use.
     """
     data = _login_file_json(path)
-    for key in _LOGIN_KEYS:
+    named = "capture" in data or "headers" in data  # the form with named captures
+    if named and ("token" in data or "header" in data):
+        raise AuthError("the login file gives token and header, or capture and headers, not both")
+    for key in _LOGIN_NEW_KEYS if named else _LOGIN_KEYS:
         if key not in data:
             raise AuthError(f"the login file has no {key!r}")
-    if set(data) - {*_LOGIN_KEYS, "expires_in"}:
+    known = {*(_LOGIN_NEW_KEYS if named else _LOGIN_KEYS), *_LOGIN_OPTIONAL}
+    if set(data) - known:
         raise AuthError("the login file has a key it does not know")
-    strings = {k: v for k, v in data.items() if k != "body"}
-    if not all(isinstance(v, str) for v in strings.values()):
-        raise AuthError("the login file's request, token, header and expires_in are strings")
-    route = _route(strings["request"], "login file")
-    name, _, template = strings["header"].partition(":")
+    texts = [data[k] for k in ("request", "token", "header", "expires_in", "format") if k in data]
+    if not all(isinstance(v, str) for v in texts):
+        raise AuthError(
+            "the login file's request, token, header, expires_in and format are strings"
+        )
+    route = _route(data["request"], "login file")
+    form = data.get("format", "json")
+    if form not in ("json", "form"):
+        raise AuthError("the login file's format is json or form")
+    if form == "form":
+        _check_flat_form(data["body"])
+    ok = _parse_ok(data.get("ok", []))
+    if named:
+        captures, headers = _named_shape(data)
+    else:
+        captures, headers = {"token": data["token"]}, (_older_header(data["header"]),)
+    for source in captures.values():
+        _check_source(source)
+    if "expires_in" in data and not _valid_pointer(data["expires_in"]):
+        raise AuthError(_POINTER_MESSAGE)
+    _check_no_literal_secret(data["body"])
+    _check_placeholders(data["body"], "login file")
+    return _LoginFile(route, data["body"], form, ok, captures, headers, data.get("expires_in"))
+
+
+def _check_flat_form(body: Any) -> None:
+    """A form body is one level of text and numbers: it is sent URL-encoded."""
+    if not isinstance(body, dict) or not all(
+        isinstance(v, str | int | float) and not isinstance(v, bool) for v in body.values()
+    ):
+        raise AuthError("the login file's form body is a flat object of strings and numbers")
+    try:  # a lone surrogate escape ("\ud800") parses, and cannot be URL-encoded
+        for key, value in body.items():
+            key.encode("utf-8")
+            if isinstance(value, str):
+                value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AuthError("the login file's form body cannot be sent as text") from exc
+
+
+def _parse_ok(value: Any) -> tuple[int, ...]:
+    """The statuses that mean a login worked, 200 to 399 (redirects are not followed, and a
+    cookie login often answers 302). Empty means any 2xx."""
+    if (
+        not isinstance(value, list)
+        or len(value) > 10
+        or not all(
+            isinstance(s, int) and not isinstance(s, bool) and 200 <= s <= 399 for s in value
+        )
+    ):
+        raise AuthError("the login file's ok is a list of at most 10 statuses from 200 to 399")
+    return tuple(value)
+
+
+def _older_header(text: str) -> tuple[str, str]:
+    """The `header` of the older form: a name, a colon and a template that holds {token} once."""
+    name, _, template = text.partition(":")
     template = template.lstrip(" ")
-    if not _HEADER.match(name) or name.lower() == "accept-encoding":
+    if not _HEADER.match(name) or name.lower() in _HEADERS_NOT_SET:
         raise AuthError("the login file's header does not start with a header name and a colon")
     if template.count("{token}") != 1 or not template.isascii() or not template.isprintable():
         raise AuthError(
             "the login file's header must hold {token} once and be printable ASCII on one line"
         )
-    pointers = [strings["token"], *([strings["expires_in"]] if "expires_in" in strings else [])]
-    if not all(_valid_pointer(p) for p in pointers):
-        raise AuthError("the login file's token and expires_in are JSON pointers (RFC 6901)")
-    _check_no_literal_secret(data["body"])
-    return _LoginFile(
-        route, data["body"], strings["token"], name, template, strings.get("expires_in")
-    )
+    return name, template
+
+
+def _named_shape(data: dict[str, Any]) -> tuple[dict[str, str], tuple[tuple[str, str], ...]]:
+    """`capture` (name -> source) and `headers` (templates that use the names), checked
+    against each other: every {name} is captured, every capture is used, no header twice."""
+    capture, headers = data["capture"], data["headers"]
+    if (
+        not isinstance(capture, dict)
+        or not 0 < len(capture) <= 10
+        or not all(_CAPTURE_NAME.match(k) and isinstance(v, str) for k, v in capture.items())
+    ):
+        raise AuthError(
+            "the login file's capture is an object of 1 to 10 names, each a string source"
+        )
+    if (
+        not isinstance(headers, list)
+        or not 0 < len(headers) <= 10
+        or not all(isinstance(h, str) for h in headers)
+    ):
+        raise AuthError("the login file's headers are a list of 1 to 10 strings")
+    parsed: list[tuple[str, str]] = []
+    for text in headers:
+        parsed.append(_header_template(text, set(capture)))
+    names = [name.lower() for name, _ in parsed]
+    if len(set(names)) != len(names):
+        raise AuthError("the login file's headers give a header twice")
+    used = {n for _, template in parsed for n in _TEMPLATE_NAME.findall(template)}
+    if set(capture) - used:
+        raise AuthError("the login file captures a value that no header uses")
+    return dict(capture), tuple(parsed)
+
+
+def _header_template(text: str, names: set[str]) -> tuple[str, str]:
+    name, _, template = text.partition(":")
+    template = template.lstrip(" ")
+    if not _HEADER.match(name) or name.lower() in _HEADERS_NOT_SET:
+        raise AuthError("the login file's header does not start with a header name and a colon")
+    if not template.isascii() or not template.isprintable():
+        raise AuthError("the login file's header must be printable ASCII on one line")
+    found = set(_TEMPLATE_NAME.findall(template))
+    if not found <= names:
+        raise AuthError("the login file's header holds a {name} that is not captured")
+    if not found and (_CREDENTIAL_KEY.search(name) or name.lower() in _CREDENTIAL_HEADERS):
+        # A header that carries a credential would have to hold it in the file. One that does
+        # not (`X-Requested-With: XMLHttpRequest`) may be constant.
+        raise AuthError(
+            "the login file's header holds no {name}: a secret is captured, not written"
+        )
+    return name, template
+
+
+def _check_source(source: str) -> None:
+    """A capture's source is a JSON pointer, `header:NAME` or `cookie:NAME`: refused when it is
+    none of them. (The lifetime's source, `expires_in`, is only a pointer.)"""
+    kind, _, key = source.partition(":")
+    if kind == "header" and key:
+        ok = bool(_HEADER.match(key))
+    elif kind == "cookie" and key:
+        ok = bool(_COOKIE_NAME.match(key))
+    else:
+        ok = _valid_pointer(source)
+    if not ok:
+        raise AuthError(_POINTER_MESSAGE)
 
 
 def _refuse_constant(name: str, kind: str = "login file") -> Any:
@@ -841,22 +1026,19 @@ def _check_no_literal_secret(
         )
 
 
-def _fill(
-    value: Any, environ: Mapping[str, str], used: dict[str, str], kind: str = "login file"
-) -> Any:
+def _fill(value: Any, environ: Mapping[str, str], used: dict[str, str]) -> Any:
     """`value` with each `${NAME}` in a string replaced by the variable NAME, in one pass.
 
     The replacement is done on the parsed value, never on the text, so what a variable holds
-    cannot change the structure, and is not looked at for placeholders again.
+    cannot change the structure, and is not looked at for placeholders again. The names were
+    checked with the file (`_check_placeholders`), before any variable is read.
     """
     if isinstance(value, str):
-        return _PLACEHOLDER.sub(lambda match: _expand(match.group(1), environ, used, kind), value)
+        return _PLACEHOLDER.sub(lambda match: _expand(match.group(1), environ, used), value)
     if isinstance(value, list):
-        return [_fill(item, environ, used, kind) for item in value]
+        return [_fill(item, environ, used) for item in value]
     if isinstance(value, dict):
-        return {
-            _fill(k, environ, used, kind): _fill(v, environ, used, kind) for k, v in value.items()
-        }
+        return {_fill(k, environ, used): _fill(v, environ, used) for k, v in value.items()}
     return value
 
 
@@ -876,9 +1058,7 @@ def _check_placeholders(value: Any, kind: str) -> None:
             _check_placeholders(item, kind)
 
 
-def _expand(name: str, environ: Mapping[str, str], used: dict[str, str], kind: str) -> str:
-    if not _VARIABLE.match(name):
-        raise AuthError(f"the {kind}'s body holds a ${{...}} that does not name a variable")
+def _expand(name: str, environ: Mapping[str, str], used: dict[str, str]) -> str:
     used[name] = _read(name, environ)
     return used[name]
 
