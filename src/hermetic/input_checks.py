@@ -12,7 +12,9 @@ and 404 unless it is the path that is wrong), the result says that nothing was s
 A bad write can be accepted and change data, so a PUT, PATCH or DELETE with no id in its path
 (it acts on whatever the caller is) is skipped. A write's path id is given a value no record is
 likely to have, and a write, a POST too, whose id cannot be made so (named values, a pattern, a
-maximum) is skipped. A GET changes nothing, so it is sent the spec's examples. The tests run
+maximum) is skipped, as is a POST with neither an id nor a JSON body. A GET is taken to change
+nothing (one whose name suggests otherwise is skipped), so it is sent the examples of its
+parameters' schemas. The tests run
 after every other test, so one that leaves the service broken does not fail the ones before it.
 """
 
@@ -25,6 +27,7 @@ from typing import Any, TypeGuard
 
 from hermetic import coded_tests
 from hermetic.diffing.manifest import file_name_for
+from hermetic.execute.canary import looks_like_it_has_an_effect
 from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation, Parameter
 from hermetic.provision.compose import ProvisionError
@@ -55,6 +58,11 @@ SKIPPED = (
     "not sent: with no id in the path this acts on the caller's own record, which a bad request "
     "that is accepted could change"
 )
+SKIPPED_ACTION = (
+    "not sent: with no id in the path and no JSON body this only performs an action, which a bad "
+    "request would still set off"
+)
+SKIPPED_EFFECT = "not sent: the name of this GET suggests it does something"
 SKIPPED_BUILD = (
     "not written: a bound in the spec is too large to sample, or the module would be too large"
 )
@@ -288,8 +296,14 @@ def _text(value: Any) -> str:
     return str(value)
 
 
-def parameter_cases(parameters: list[Parameter], carriers: frozenset[str]) -> list[Case]:
-    """The bad values for the path, query and header parameters. A credential is left alone."""
+def parameter_cases(
+    parameters: list[Parameter], carriers: frozenset[str], *, writes: bool
+) -> list[Case]:
+    """The bad values for the path, query and header parameters. A credential is left alone.
+
+    A write's path gets only a value that is not of the id's type: one outside a bound or a
+    length (1 where the minimum is 2) can still name a real record.
+    """
     found: list[Case] = []
     for parameter in parameters:
         where, name, schema = parameter.location, parameter.name, parameter.json_schema
@@ -311,8 +325,11 @@ def parameter_cases(parameters: list[Parameter], carriers: frozenset[str]) -> li
         elif kind is not None:
             bad += _bounds((where, name), schema, kind)
         for label, _, at, value in bad:
-            if where == "path" and _text(value) == "":
-                continue  # an empty segment is another route, perhaps the whole collection
+            if where == "path":
+                if _text(value) == "":
+                    continue  # an empty segment is another route, perhaps the whole collection
+                if writes and not label.startswith("wrong_type_"):
+                    continue
             found.append((label, "param_set", at, _text(value)))
     return found
 
@@ -329,12 +346,10 @@ class _Request:
 def _read_id(schema: Any, drawn: Any) -> Any:
     """The id a read asks for. The sampler's 0 is rarely a record, so 1 where the spec states no
     value of its own and allows it: a read that finds something shows more."""
-    if not isinstance(schema, dict) or {"example", "examples", "default", "enum"} & set(schema):
+    stated = {"example", "examples", "default", "enum", "const", "maximum", "exclusiveMaximum"}
+    if not isinstance(schema, dict) or stated & set(schema):
         return drawn
-    maximum = schema.get("maximum")
-    if _whole(drawn) and drawn == 0 and not (_whole(maximum) and maximum < 1):
-        return 1
-    return drawn
+    return 1 if _whole(drawn) and drawn == 0 else drawn
 
 
 def _request(
@@ -388,6 +403,13 @@ def _skipped(mark: list[str], reason: str) -> str:
     )
 
 
+def _in_turn(first: list[Case], second: list[Case]) -> list[Case]:
+    """Both lists taken in turn, so the cap does not leave one of them out altogether."""
+    mixed = [case for pair in zip(first, second, strict=False) for case in pair]
+    shorter = min(len(first), len(second))
+    return mixed + first[shorter:] + second[shorter:]
+
+
 def _identifier(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name)[:60]
 
@@ -409,21 +431,28 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
     carriers |= {"authorization"}
     mark = [f"@pytest.mark.operation({operation.operation_id!r})", "@pytest.mark.hermetic_last"]
     try:
+        writes = method != "GET"
         every: list[Case] = []
         if media:
             every.append(("broken_json", "raw", (), BROKEN_JSON))
-        every += parameter_cases(operation.parameters, carriers)
+        of_parameters = parameter_cases(operation.parameters, carriers, writes=writes)
+        of_body = []
         if media:
             assert body is not None  # it has a media type
-            every += cases(schema or {}, required_body=body.required)
+            of_body = cases(schema or {}, required_body=body.required)
+        every += _in_turn(of_parameters, of_body)
         if not every:
             return None
         parameters = operation.parameters
-        if method != "GET":
+        if not writes and looks_like_it_has_an_effect(operation):
+            return _skipped(mark, SKIPPED_EFFECT)
+        if writes:
             parameters = [_unlikely(p) for p in parameters]
             ids = [p for p in parameters if p.location == "path"]
             if method != "POST" and not ids:
                 return _skipped(mark, SKIPPED)
+            if not ids and not media:
+                return _skipped(mark, SKIPPED_ACTION)
             if not all(_safe_id(p) for p in ids):
                 return _skipped(mark, SKIPPED_ID)
         request = _request(operation, parameters, carriers)
@@ -485,7 +514,12 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "    path = PATH",
         "    for name, value in ids.items():",
         "        path = path.replace('{' + name + '}', quote(value, safe=''))",
-        "    return client.request(METHOD, path, params=params, headers=headers, **body)",
+        "    sent = {'params': params, 'headers': headers, **body}",
+        "    with client.stream(METHOD, path, **sent) as response:",
+        "        kind = response.headers.get('content-type', '')",
+        "        if 'event-stream' not in kind and 'ndjson' not in kind:  # those may never end",
+        "            response.read()",
+        "    return response",
         "",
         "",
         "def _valid(client):",
@@ -540,7 +574,15 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "        else:",
         "            _parent(body, where).pop(where[-1], None)",
         "        sent = {'json': body}",
-        "    status = _send(hermetic_client, ids, params, headers, **sent).status_code",
+        "    response = _send(hermetic_client, ids, params, headers, **sent)",
+        "    status = response.status_code",
+        "    if action == 'param_drop':",
+        "        place, key = where",
+        "        went = response.request",
+        "        there = went.url.params if place == 'query' else went.headers",
+        "        if key in there:  # the run or the client adds it, so it was not left out",
+        "            hermetic_warn(f'{name}: the run sends {key} itself, so it was not left out')",
+        "            return",
         "    assert status < 500, f'{name}: the service answered {status}'",
         "    if 200 <= status < 300:",
         "        accepted = f'{name}: the bad request was accepted with {status}'",

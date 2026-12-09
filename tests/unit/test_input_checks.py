@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -238,6 +240,9 @@ def test_a_read_is_sent_the_specs_examples_and_a_write_is_not(tmp_path: Path) ->
 def test_an_empty_value_is_never_put_in_a_path(tmp_path: Path, method: str) -> None:
     ident = param("id", "path", {"type": "string", "minLength": 1, "maxLength": 40})
     source = source_of(tmp_path, method, read_op(ident), "/users/{id}")
+    if method == "delete":
+        assert source is None  # a write's path gets only the wrong type, and text has none
+        return
     assert source is not None
     assert [case[0] for case in constant(source, "CASES")] == ["too_long_path_id"]
 
@@ -669,7 +674,7 @@ def test_a_parameter_with_no_type_and_a_boolean_body_schema_are_plain(tmp_path: 
     assert constant(source, "PARAMS") == {"q": "string"}
     assert constant(source, "HEADERS") == {"X-H": "string"}
     names = [case[0] for case in constant(source, "CASES")]
-    assert names == ["broken_json", "missing_query_q", "missing_header_X-H", "no_body"]
+    assert names == ["broken_json", "missing_query_q", "no_body", "missing_header_X-H"]
 
 
 @pytest.mark.parametrize(
@@ -679,6 +684,7 @@ def test_a_parameter_with_no_type_and_a_boolean_body_schema_are_plain(tmp_path: 
         ({"type": "integer", "maximum": 0}, "0"),
         ({"type": "integer", "default": 0}, "0"),
         ({"type": "integer", "minimum": 5}, "5"),
+        ({"type": "integer", "enum": [0]}, "0"),
         ({"type": "string"}, "string"),
     ],
 )
@@ -690,3 +696,90 @@ def test_a_read_asks_for_a_record_likely_to_exist(
         assert source is None  # a plain string path has nothing to get wrong
         return
     assert source is not None and constant(source, "IDS") == {"id": sent}
+
+
+@pytest.mark.parametrize("method", ["put", "patch", "delete", "post"])
+def test_a_write_never_puts_a_possible_record_in_its_path(tmp_path: Path, method: str) -> None:
+    ident = param("id", "path", {"type": "integer", "minimum": 2})
+    source = source_of(tmp_path, method, read_op(ident), "/users/{id}")
+    assert source is not None
+    assert [case[0] for case in constant(source, "CASES")] == ["wrong_type_path_id"]
+
+
+def test_a_post_that_only_performs_an_action_is_skipped(tmp_path: Path) -> None:
+    scope = param("scope", "query", {"type": "string"})
+    source = source_of(tmp_path, "post", read_op(scope), "/cache/purge")
+    assert source is not None and "only performs an action" in source and "client" not in source
+
+
+def test_a_get_whose_name_suggests_an_effect_is_skipped(tmp_path: Path) -> None:
+    op = read_op(param("limit", "query", {"type": "integer"})) | {"operationId": "logoutUser"}
+    source = source_of(tmp_path, "get", op, "/user/logout")
+    assert source is not None and "suggests it does something" in source
+
+
+def test_a_credential_parameter_is_never_got_wrong(tmp_path: Path) -> None:
+    op = read_op(
+        param("X-Key", "header", {"type": "integer"}),
+        param("Authorization", "header", {"type": "integer"}),
+        param("limit", "query", {"type": "integer"}),
+    )
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "T", "version": "1"},
+        "paths": {"/users": {"get": op}},
+        "components": {
+            "securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "X-Key"}}
+        },
+    }
+    (tmp_path / "s.json").write_text(json.dumps(spec))
+    model = ingest(tmp_path / "s.json")
+    source = render(model.operations[0], model)
+    assert source is not None
+    assert {case[2][1] for case in constant(source, "CASES")} == {"limit"}
+
+
+class _Streams(BaseHTTPRequestHandler):
+    """An event stream that never ends."""
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            for _ in range(200):
+                self.wfile.write(b"data: x\n\n")
+                self.wfile.flush()
+                time.sleep(0.05)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_an_endless_stream_does_not_hold_the_run(tmp_path: Path) -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Streams)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        op = read_op(param("limit", "query", {"type": "integer"}), statuses=("200",))
+        model = model_of(tmp_path, {"/events": {"get": op}})
+        suite = tmp_path / "suite"
+        apply(plan(model, suite), suite)
+        started = time.monotonic()
+        results = execute_suite(suite, f"http://127.0.0.1:{server.server_address[1]}")
+        assert time.monotonic() - started < 8  # reading each to its end would take 10 s each
+        assert {r.status for r in results} == {"passed"}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_value_the_run_adds_back_is_not_called_left_out(service: str, tmp_path: Path) -> None:
+    op = body_op("make", USER)
+    op["parameters"] = [param("Accept", "header", {"type": "string"})]
+    model = model_of(tmp_path, {"/users": {"post": op}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    results = execute_suite(suite, service)
+    (dropped,) = [r for r in results if "missing_header_Accept" in r.test_id]
+    assert dropped.status == "passed"
+    assert "the run sends Accept itself" in dropped.warnings[0]
