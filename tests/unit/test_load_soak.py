@@ -270,8 +270,8 @@ def _run(
 ) -> tuple[Result, LoadRun]:
     monkeypatch.setattr(command, "load_metric_source", lambda value: source)
     # These soaks run on the real clock, and their service answers at once: a shared CI machine
-    # that stalls must not read as a generator behind. Requests go unsent two ways (sent too
-    # late, or due before a step ended), so no share of unsent ones counts here.
+    # that stalls must not read as a generator behind. A request reached too late, or after its
+    # step ended, is dropped, so no share of unsent requests counts here.
     monkeypatch.setattr(detect, "SKIPPED_LIMIT", 1.0)
     transport = httpx.MockTransport(lambda request: httpx.Response(200))
     monkeypatch.setattr(command, "load", partial(command.load, transport=transport, sample_s=0.05))
