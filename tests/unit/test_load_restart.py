@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
@@ -379,3 +380,28 @@ def test_failures_that_end_before_the_restart_are_not_timed_from_it() -> None:
     buckets = [LoadBucket(second=12, errors={"503": 2})]
     notes = command._restart_notes("docker:api", hook, buckets, [], recovered=True)
     assert notes[-1] == "requests stopped failing before the restart"
+
+
+def test_an_interrupt_while_the_container_starts_again_waits_for_it() -> None:
+    interrupt: list[Any] = []  # what a Ctrl-C does to the run, once it is known
+
+    class Slow(_Container):
+        def start(self) -> None:
+            interrupt[0]()  # once the start is under way
+            time.sleep(0.05)
+            super().start()
+
+    container = Slow()
+    hook = Chaos(container, "docker:api", lambda line: None)
+
+    async def interrupted() -> str | None:
+        running = asyncio.current_task()
+        assert running is not None
+        loop = asyncio.get_running_loop()
+        interrupt.append(lambda: loop.call_soon_threadsafe(running.cancel))
+        await hook.before(Step(DOWN, 1, 1), lambda: 1.0)
+        return await command._restored(hook)
+
+    assert asyncio.run(interrupted()) is None  # not an error, and not an interrupt either
+    assert container.calls == ["kill", "start"] and not container.down
+    assert asyncio.run(command._restored(None)) is None

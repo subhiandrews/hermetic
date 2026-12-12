@@ -39,7 +39,7 @@ from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest import ServiceModel
 from hermetic.load import detect, engine
-from hermetic.load.chaos import ACT_TIMEOUT_S, Chaos, ChaosError, load_chaos_target
+from hermetic.load.chaos import ACT_TIMEOUT_S, Chaos, load_chaos_target
 from hermetic.load.metrics import MEMORY, MetricSource, MetricSourceError, load_metric_source
 from hermetic.load.profile import (
     GENERATOR_LIMIT,
@@ -372,13 +372,20 @@ async def _stop(sampling: asyncio.Task[None] | None) -> None:
 
 async def _restored(chaos: Chaos | None) -> str | None:
     """Start what the run killed and left down. When that fails, what went wrong: the load was
-    measured, so it is kept and says so, where an error would lose it."""
+    measured, so it is kept and says so, where an error would lose it. A Ctrl-C while it starts
+    does not lose the record either: the start is short, and is seen through."""
+    if chaos is None:
+        return None
+    starting = asyncio.ensure_future(chaos.restore())
     try:
-        if chaos is not None:
-            await chaos.restore()
-    except ChaosError as exc:
-        return str(exc)
-    return None
+        await asyncio.wait([starting])
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        assert task is not None
+        task.uncancel()
+        await asyncio.wait([starting])
+    fault = starting.exception()
+    return None if fault is None else str(fault)
 
 
 def _operation_name(operation: CanaryOperation) -> str:

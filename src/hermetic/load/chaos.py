@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import threading
 from collections.abc import Callable
 from typing import Protocol
 
@@ -111,7 +110,7 @@ class Chaos:
         self._target = target
         self._label = label
         self._say = say
-        self._lock = threading.Lock()  # a start never overtakes the kill it undoes
+        self._kill: asyncio.Future[None] | None = None  # kept: a start waits for it to end
         self.kill_asked = False  # true from before the kill: one cut short may have happened
         self._start_asked = False
         self.killed_at: float | None = None
@@ -121,7 +120,8 @@ class Chaos:
         """The engine's hook (`engine.Before`)."""
         if step.phase == DOWN:
             self.kill_asked = True  # first: a kill cut short may still have happened
-            await asyncio.to_thread(self._locked, self._target.kill)
+            self._kill = asyncio.ensure_future(asyncio.to_thread(self._target.kill))
+            await asyncio.shield(self._kill)  # cut short, it still runs to its end
             self.killed_at = elapsed()
             self._say(f"killed {self._label}")
         elif step.phase == AFTER and not self._start_asked:
@@ -136,14 +136,12 @@ class Chaos:
 
     async def _start(self) -> None:
         self._start_asked = True
+        assert self._kill is not None  # a start only ever follows a kill
+        await asyncio.wait([self._kill])  # never overtaken by the kill it undoes
         try:
-            await asyncio.to_thread(self._locked, self._target.start)
+            await asyncio.to_thread(self._target.start)
         except ChaosError as exc:
             raise ChaosError(
                 f"{self._label} was killed by this run and could not be started again, so it "
                 f"is still down: {exc}"
             ) from None
-
-    def _locked(self, act: Callable[[], None]) -> None:
-        with self._lock:
-            act()
