@@ -27,6 +27,8 @@ const STOPPED: Record<string, string> = {
   outage: "Service stopped answering",
   interrupted: "Stopped by the user",
   generator_limit: "Load generator limit",
+  recovered: "Recovered after the restart",
+  unhealthy: "Over its limits before the kill",
 };
 const FINDINGS: Record<string, string> = {
   outage: "Outage",

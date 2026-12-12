@@ -55,6 +55,13 @@ class Reply(NamedTuple):
 
 
 Send = Callable[[], Awaitable[Reply]]
+# Called before each step with it and the run's own clock (seconds since it began): what a run
+# does to the service between steps, such as killing a container (`chaos.py`).
+Before = Callable[[Step, Callable[[], float]], Awaitable[None]]
+
+
+async def nothing(step: Step, elapsed: Callable[[], float]) -> None:
+    return None
 
 
 class Kept(NamedTuple):
@@ -233,6 +240,7 @@ async def run_fleet(
     clock: Clock,
     on_step: Callable[[StepResult], None] = lambda result: None,
     drifted: Callable[[Sequence[StepResult]], bool] = lambda results: False,
+    before: Before = nothing,
 ) -> Outcome:
     """Run `plan` inside `budget_s`. Cut short by the budget or interrupted, the outcome is
     `partial` and says which."""
@@ -247,6 +255,7 @@ async def run_fleet(
         step = controller.next()
         index = 0
         while step is not None:
+            await before(step, elapsed)
             started = elapsed()
             stats = stats_of(await fleet.run_step(index, step))
             result = StepResult(step, int(started), stats, judge(stats, slo))
@@ -291,6 +300,7 @@ async def run(
     clock: Clock | None = None,
     on_step: Callable[[StepResult], None] = lambda result: None,
     drifted: Callable[[Sequence[StepResult]], bool] = lambda results: False,
+    before: Before = nothing,
 ) -> Outcome:
     """`run_fleet` with every request sent from this process."""
     clock = clock or MonotonicClock()
@@ -303,4 +313,5 @@ async def run(
         clock=clock,
         on_step=on_step,
         drifted=drifted,
+        before=before,
     )

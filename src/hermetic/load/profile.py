@@ -4,7 +4,9 @@ Pure code: no clock and no network. A `ramp` climbs from `start_rps` to `max_rps
 levels; a `step` holds `start_rps` and then jumps to `max_rps`. Both end by going back to
 `start_rps`, to see whether the service recovers (judged on the second half of that step).
 A `soak` holds `max_rps` for the whole budget, as windows of `step_seconds` judged one by one, to
-see what changes with time; it ends early on drift that is conclusive.
+see what changes with time; it ends early on drift that is conclusive. A `restart` holds `max_rps`
+too: one window before a container is killed, the time it stays down, then windows until one is
+back within the limits (`chaos.py` does the killing, between the steps).
 
 The first level that breaks the limits is run once more before it is believed. A run has that
 one confirmation only, so that it stays inside its time box: if it passes, the climb goes on,
@@ -23,24 +25,29 @@ RECOVERY_SHARE = 0.2  # of the budget, at most
 SLACK_S = 1.0  # left unplanned, so steps that run late do not cost the last one
 
 RAMP, CONFIRM, RECOVERY, SOAK = "ramp", "confirm", "recovery", "soak"
+BEFORE, DOWN, AFTER = "before", "down", "after"  # the steps of a `restart`
+RESTART = "restart"  # the shape
+MIN_AFTER = 2  # windows after the restart: the first usually holds the start-up itself
 # The fewest a soak can see a latency trend in: one is warm-up, and `detect.MIN_POINTS` remain.
 MIN_WINDOWS = 7
 BROKEN_WINDOWS = 2  # in a row, and the soak stops: the service is not holding the rate
 GENERATOR_LIMIT = "generator_limit"  # why a run stopped: it could not send as fast as asked
+RECOVERED = "recovered"  # a window after the restart was within the limits
+UNHEALTHY = "unhealthy"  # over its limits before anything was killed, so nothing was
 
 
 @dataclass(frozen=True)
 class Step:
-    phase: str  # `ramp`, `confirm` or `recovery`
+    phase: str  # `ramp`, `confirm`, `recovery`, `soak`, or `before`, `down`, `after`
     rps: float
     seconds: float
 
 
 @dataclass(frozen=True)
 class Plan:
-    levels: tuple[Step, ...]  # the climb, in order; a soak's windows
+    levels: tuple[Step, ...]  # the climb, in order; the windows of a soak or a restart
     confirm_seconds: float
-    recovery: Step | None  # a soak has none: it never leaves its rate
+    recovery: Step | None  # a soak and a restart have none: they never leave their rate
 
     @property
     def longest_s(self) -> float:
@@ -58,10 +65,11 @@ def plan(
     budget_s: float,
     hold_seconds: float = 0,
     stall_s: float = 0,
+    down_seconds: float = 0,
 ) -> Plan:
     """The plan, or `ValueError` when it cannot be run inside `budget_s`. A confirmation and the
     recovery are set aside first, so a long climb cannot starve them."""
-    numbers = (start_rps, max_rps, step_seconds, budget_s, hold_seconds)
+    numbers = (start_rps, max_rps, step_seconds, budget_s, hold_seconds, down_seconds)
     if not all(math.isfinite(n) for n in numbers) or hold_seconds < 0:
         raise ValueError("rates and times must be finite numbers, and a hold cannot be negative")
     if not 0 < start_rps <= max_rps:
@@ -70,6 +78,8 @@ def plan(
         raise ValueError("a step must last at least a second")
     if shape == "soak":
         return _soak(max_rps, step_seconds, budget_s, stall_s)
+    if shape == RESTART:
+        return _restart(max_rps, step_seconds, down_seconds, budget_s, stall_s)
     recovery_s = min(DEFAULT_RECOVERY_S, budget_s * RECOVERY_SHARE)
     # A request counts as hung once it has waited `stall_s`: a shorter level would never see one.
     if min(step_seconds, (shape == "step" and hold_seconds) or step_seconds) <= stall_s:
@@ -112,6 +122,23 @@ def _soak(rps: float, window_s: float, budget_s: float, stall_s: float) -> Plan:
     return Plan(tuple(Step(SOAK, rps, window_s) for _ in range(count)), 0, None)
 
 
+def _restart(rps: float, window_s: float, down_s: float, budget_s: float, stall_s: float) -> Plan:
+    if window_s <= stall_s:
+        raise ValueError(f"a level must last longer than {stall_s:g}s, the wait for an answer")
+    if down_s < 1:
+        raise ValueError("the container must stay down for at least a second")
+    if rps * min(window_s, down_s) < 2:
+        raise ValueError("the rate is too low for a window to send anything to judge")
+    count = int((budget_s - SLACK_S - window_s - down_s) // window_s)
+    if count < MIN_AFTER:
+        raise ValueError(
+            f"the budget is too short for a window before the kill, the time down and "
+            f"{MIN_AFTER} windows of --step-seconds after the restart"
+        )
+    after = tuple(Step(AFTER, rps, window_s) for _ in range(count))
+    return Plan((Step(BEFORE, rps, window_s), Step(DOWN, rps, down_s), *after), 0, None)
+
+
 def least_step_budget(step_seconds: float) -> float:
     """The smallest budget a `step` profile with no hold fits, the waits for hung requests
     aside."""
@@ -146,6 +173,8 @@ class Controller:
             return self._give(self._plan.levels[0])
         if last.phase == SOAK:
             return self._next_window(broke, outage, limited, drifted)
+        if last.phase in (BEFORE, DOWN, AFTER):
+            return self._next_of_restart(last.phase, broke or outage, limited)
         if last.phase == RECOVERY:
             return None
         if outage:  # nothing to confirm: only whether it comes back
@@ -173,6 +202,20 @@ class Controller:
             (limited, GENERATOR_LIMIT),
             (drifted, "drift_confirmed"),
         )
+        return self._following(reasons)
+
+    def _next_of_restart(self, phase: str, bad: bool, limited: bool) -> Step | None:
+        """What was seen while the container was down decides nothing. A run whose windows after
+        the restart are all bad ends as `completed`: it never came back."""
+        reasons = (
+            (phase == BEFORE and bad, UNHEALTHY),
+            (phase != DOWN and limited and not bad, GENERATOR_LIMIT),
+            (phase == AFTER and not bad, RECOVERED),
+        )
+        return self._following(reasons)
+
+    def _following(self, reasons: tuple[tuple[bool, str], ...]) -> Step | None:
+        """The next window, unless one of `reasons` to stop is met or none is left."""
         for met, why in reasons:
             if met:
                 self.stopped_because = why
@@ -183,7 +226,7 @@ class Controller:
         return None
 
     def _recover(self) -> Step:
-        assert self._plan.recovery is not None  # only a soak has none, and it does not come here
+        assert self._plan.recovery is not None  # a soak and a restart do not come here
         return self._give(self._plan.recovery)
 
     def _give(self, step: Step) -> Step:
