@@ -39,7 +39,7 @@ from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest import ServiceModel
 from hermetic.load import detect, engine
-from hermetic.load.chaos import Chaos, load_chaos_target
+from hermetic.load.chaos import Chaos, ChaosError, load_chaos_target
 from hermetic.load.metrics import MEMORY, MetricSource, MetricSourceError, load_metric_source
 from hermetic.load.profile import (
     GENERATOR_LIMIT,
@@ -321,8 +321,13 @@ def _restart_notes(
     series: Sequence[LoadBucket],
     results: Sequence[detect.StepResult],
     recovered: bool,
+    restored: bool = True,
 ) -> list[str]:
-    """What happened to the container and to the requests sent from its kill on."""
+    """What happened to the container and to the requests sent from its kill on. `restored`: a
+    container the run left down was started again once the load was over."""
+    again = "it was started again afterwards" if restored else "it could not be started again"
+    if chaos.killed_at is None and chaos.kill_asked:  # the kill was cut short: done or not
+        return [f"{label} may have been killed as the run stopped; {again}"]
     if chaos.killed_at is None:
         why = "; ".join(results[0].verdict.evidence) if results else ""
         return [f"{label} was not killed: the run stopped first" + (f" ({why})" if why else "")]
@@ -331,8 +336,7 @@ def _restart_notes(
     notes = [
         f"{label} was killed {killed}s into the run and started again at {started:.0f}s"
         if started is not None
-        else f"{label} was killed {killed}s into the run, which ended while it was down; it "
-        "was started again afterwards"
+        else f"{label} was killed {killed}s into the run, which ended while it was down; {again}"
     ]
     failed: Counter[str] = Counter()
     bad = []
@@ -349,10 +353,24 @@ def _restart_notes(
     classes = ", ".join(detect.error_classes(failed))
     notes.append(f"requests failed from {bad[0]}s to {bad[-1]}s of the run ({classes})"[:MAX_TEXT])
     if recovered and started is not None:
+        late = bad[-1] + 1 - started
         notes.append(
-            f"requests stopped failing {max(0.0, bad[-1] + 1 - started):.0f}s after the restart"
+            f"requests stopped failing {late:.0f}s after the restart"
+            if late > 0
+            else "requests stopped failing before the restart"
         )
     return notes
+
+
+async def _restored(chaos: Chaos | None) -> str | None:
+    """Start what the run killed and left down. When that fails, what went wrong: the load was
+    measured, so it is kept and says so, where an error would lose it."""
+    try:
+        if chaos is not None:
+            await chaos.restore()
+    except ChaosError as exc:
+        return str(exc)
+    return None
 
 
 def _operation_name(operation: CanaryOperation) -> str:
@@ -535,9 +553,11 @@ async def run_load(
                     drifted=drifted,
                     before=before,
                 )
-        finally:  # however the load ended, what it killed runs again
+        except BaseException:  # the load failed: what it killed still runs again
             if chaos is not None:
                 await chaos.restore()
+            raise
+        still_down = await _restored(chaos)
         if sampling is not None:
             sampling.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -557,7 +577,19 @@ async def run_load(
         notes += _soak_notes(used, found, source is not None, failed_samples)
     if chaos is not None:
         recovered = outcome.stopped_because == RECOVERED
-        notes += _restart_notes(label, chaos, series, outcome.results, recovered)
+        notes += _restart_notes(
+            label, chaos, series, outcome.results, recovered, restored=still_down is None
+        )
+    if still_down is not None:
+        say(f"error: {still_down}")
+        found.insert(
+            0,
+            LoadFinding(
+                kind="still_down",
+                title=f"{label} is still down"[:MAX_TITLE],
+                detail=still_down[:MAX_TEXT],
+            ),
+        )
     if outcome.stopped_because == GENERATOR_LIMIT:
         notes.insert(0, _behind_note(outcome.results))
     return LoadRun(

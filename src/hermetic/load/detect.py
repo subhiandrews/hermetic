@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from hermetic.contract.load import LoadFinding, LoadSLO
 from hermetic.contract.record import NoResponse
-from hermetic.load.profile import AFTER, BEFORE, CONFIRM, RAMP, RECOVERY, SOAK, Step
+from hermetic.load.profile import AFTER, BEFORE, CONFIRM, MIN_AFTER, RAMP, RECOVERY, SOAK, Step
 from hermetic.load.series import STALLED, StepStats
 
 SKIPPED_LIMIT = 0.1  # of what a step should have sent
@@ -238,9 +238,10 @@ def _soak_findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFind
 
 def _restart_findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFinding]:
     """A service still over its limits in the last window after its container came back. What
-    failed while the container was down is expected, and is not a finding."""
+    failed while the container was down is expected, and is not a finding; nor is a run cut short
+    in the first window after the restart, which usually holds the start-up itself."""
     after = [r for r in results if r.step.phase == AFTER]
-    if not after or not (after[-1].verdict.broke or after[-1].verdict.outage):
+    if len(after) < MIN_AFTER or not (after[-1].verdict.broke or after[-1].verdict.outage):
         return []
     last = after[-1]
     waited = last.started_second + last.step.seconds - after[0].started_second

@@ -38,6 +38,7 @@ const FINDINGS: Record<string, string> = {
   no_recovery: "No recovery",
   unconfirmed_breach: "Unconfirmed breach",
   drift: "Drift",
+  still_down: "Container still down",
 };
 
 const word = (words: Record<string, string>, key: string): string =>

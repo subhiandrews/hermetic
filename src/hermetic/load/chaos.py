@@ -20,7 +20,7 @@ from typing import Protocol
 from hermetic.load.profile import AFTER, DOWN, Step
 from hermetic.logs.docker import READ_TIMEOUT_SECONDS, OutputReader, read_output
 from hermetic.logs.sources import MAX_WHERE_CHARS, LogSourceError
-from hermetic.provision.validate import printable
+from hermetic.text import printable
 
 _CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")  # never an option of `docker`
 _LIMIT = 4096  # of what one `docker` command prints
@@ -112,7 +112,7 @@ class Chaos:
         self._label = label
         self._say = say
         self._lock = threading.Lock()  # a start never overtakes the kill it undoes
-        self._kill_asked = False
+        self.kill_asked = False  # true from before the kill: one cut short may have happened
         self._start_asked = False
         self.killed_at: float | None = None
         self.started_at: float | None = None
@@ -120,7 +120,7 @@ class Chaos:
     async def before(self, step: Step, elapsed: Callable[[], float]) -> None:
         """The engine's hook (`engine.Before`)."""
         if step.phase == DOWN:
-            self._kill_asked = True  # first: a kill cut short may still have happened
+            self.kill_asked = True  # first: a kill cut short may still have happened
             await asyncio.to_thread(self._locked, self._target.kill)
             self.killed_at = elapsed()
             self._say(f"killed {self._label}")
@@ -131,7 +131,7 @@ class Chaos:
 
     async def restore(self) -> None:
         """Start the target if this run killed it and has not started it since."""
-        if self._kill_asked and self.started_at is None:
+        if self.kill_asked and self.started_at is None:
             await self._start()
 
     async def _start(self) -> None:

@@ -90,7 +90,9 @@ def test_only_a_service_that_is_not_back_at_the_end_is_a_finding() -> None:
     assert findings(down, lambda rps: "again") == []  # cut short before the restart
     back = [*down, _window(AFTER, 30, ("errors",)), _window(AFTER, 50)]
     assert findings(back, lambda rps: "again") == []
-    gone = [*down, _window(AFTER, 30, ("errors",)), _window(AFTER, 50, ("errors",))]
+    starting = [*down, _window(AFTER, 30, ("errors",))]
+    assert findings(starting, lambda rps: "again") == []  # cut short during the start-up
+    gone = [*starting, _window(AFTER, 50, ("errors",))]
     (found,) = findings(gone, lambda rps: f"again at {rps:g}")
     assert found.kind == "no_recovery" and found.at_second == 30
     assert found.title == "not back within its limits 40s after the restart"
@@ -188,13 +190,15 @@ class _Container:
 
     def kill(self) -> None:
         self.calls.append("kill")
+        if self.fails in ("cut", "cut and start"):  # Ctrl-C while docker runs
+            raise asyncio.CancelledError
         if self.fails == "kill":
             raise ChaosError("docker kill failed: no")
         self.down = self.depends
 
     def start(self) -> None:
         self.calls.append("start")
-        if self.fails == "start":
+        if self.fails in ("start", "cut and start"):
             raise ChaosError("docker start failed: no")
         self.down = self.down and not self.comes_back
 
@@ -341,3 +345,37 @@ def test_a_run_that_ends_while_the_container_is_down_starts_it_again() -> None:
     assert command._restart_notes("docker:api", untouched, [], [], recovered=False) == [
         "docker:api was not killed: the run stopped first"
     ]
+
+
+def test_a_kill_cut_short_is_not_said_to_have_not_happened(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    container = _Container(fails="cut")
+    result, saved = _run(monkeypatch, tmp_path, container)
+    assert result.exit_code == 2, result.output
+    assert saved is not None and container.calls == ["kill", "start"]
+    assert (saved.stopped_because, saved.partial, saved.findings) == ("interrupted", True, [])
+    assert saved.notes[-1] == (
+        "docker:api may have been killed as the run stopped; it was started again afterwards"
+    )
+
+
+def test_a_measured_run_whose_container_stays_down_is_kept_and_exits_1(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, saved = _run(monkeypatch, tmp_path, _Container(fails="cut and start"))
+    assert result.exit_code == 1, result.output
+    assert "error: docker:api was killed by this run and could not be started" in result.output
+    assert saved is not None and saved.partial
+    (found,) = saved.findings
+    assert found.kind == "still_down" and found.title == "docker:api is still down"
+    assert "docker start failed: no" in found.detail
+    assert saved.notes[-1].endswith("as the run stopped; it could not be started again")
+
+
+def test_failures_that_end_before_the_restart_are_not_timed_from_it() -> None:
+    hook = Chaos(_Container(), "docker:api", lambda line: None)
+    hook.killed_at, hook.started_at = 10.0, 21.0
+    buckets = [LoadBucket(second=12, errors={"503": 2})]
+    notes = command._restart_notes("docker:api", hook, buckets, [], recovered=True)
+    assert notes[-1] == "requests stopped failing before the restart"
