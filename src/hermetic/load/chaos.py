@@ -25,7 +25,7 @@ from hermetic.text import printable
 _CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")  # never an option of `docker`
 _LIMIT = 4096  # of what one `docker` command prints
 _MAX_SAID_CHARS = 300
-ACT_TIMEOUT_S = 30.0  # for a kill or a start, which wait for the container
+ACT_TIMEOUT_S = 15.0  # for a kill or a start, which wait for the container
 
 
 class ChaosError(ValueError):

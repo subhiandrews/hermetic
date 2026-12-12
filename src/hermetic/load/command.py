@@ -39,7 +39,7 @@ from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest import ServiceModel
 from hermetic.load import detect, engine
-from hermetic.load.chaos import Chaos, ChaosError, load_chaos_target
+from hermetic.load.chaos import ACT_TIMEOUT_S, Chaos, ChaosError, load_chaos_target
 from hermetic.load.metrics import MEMORY, MetricSource, MetricSourceError, load_metric_source
 from hermetic.load.profile import (
     GENERATOR_LIMIT,
@@ -68,7 +68,7 @@ from hermetic.text import printable
 
 KIND = "stress"
 KINDS = {"soak": "soak", RESTART: "recovery"}  # of a run, by the shape of its profile
-CHAOS_S = 10.0  # of the budget, set aside for the kill and the start themselves
+CHAOS_S = 2 * ACT_TIMEOUT_S  # of the budget, set aside for the kill and the start at their slowest
 MAX_BUDGET_S = float(MAX_SERIES)  # the record holds a bucket a second
 MAX_RPS = 5000.0
 MAX_CONCURRENCY = 1000
@@ -362,6 +362,14 @@ def _restart_notes(
     return notes
 
 
+async def _stop(sampling: asyncio.Task[None] | None) -> None:
+    """End the reading of the metrics, if there is one."""
+    if sampling is not None:
+        sampling.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sampling
+
+
 async def _restored(chaos: Chaos | None) -> str | None:
     """Start what the run killed and left down. When that fails, what went wrong: the load was
     measured, so it is kept and says so, where an error would lose it."""
@@ -554,14 +562,12 @@ async def run_load(
                     before=before,
                 )
         except BaseException:  # the load failed: what it killed still runs again
+            await _stop(sampling)
             if chaos is not None:
                 await chaos.restore()
             raise
+        await _stop(sampling)
         still_down = await _restored(chaos)
-        if sampling is not None:
-            sampling.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await sampling
         exemplars = _exemplars(outcome.kept, sender)
         login_problem = sender.login_problem or outcome.login_problem
     series, series_omitted = outcome.recorder.buckets()

@@ -226,7 +226,7 @@ def _run(
     spec.write_text(json.dumps(SPEC))
     arguments = ["load", "--spec", str(spec), "--target", "http://localhost"]
     arguments += ["--profile", "restart", "--chaos", "docker=api", "--down-seconds", "2"]
-    arguments += ["--step-seconds", "2", "--budget", "30s", "--max-rps", "10"]
+    arguments += ["--step-seconds", "2", "--budget", "60s", "--max-rps", "10"]
     arguments += ["--history-dir", str(tmp_path / "runs"), "--report-dir", str(tmp_path / "r")]
     result = CliRunner().invoke(cli.app, [*arguments, *options])
     store = open_load_store(tmp_path / "runs")
