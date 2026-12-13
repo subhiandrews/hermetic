@@ -27,6 +27,8 @@ const STOPPED: Record<string, string> = {
   outage: "Service stopped answering",
   interrupted: "Stopped by the user",
   generator_limit: "Load generator limit",
+  recovered: "Recovered after the restart",
+  unhealthy: "Over its limits before the kill",
 };
 const FINDINGS: Record<string, string> = {
   outage: "Outage",
@@ -36,6 +38,7 @@ const FINDINGS: Record<string, string> = {
   no_recovery: "No recovery",
   unconfirmed_breach: "Unconfirmed breach",
   drift: "Drift",
+  still_down: "Container still down",
 };
 
 const word = (words: Record<string, string>, key: string): string =>

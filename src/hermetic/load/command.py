@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -25,6 +26,7 @@ from hermetic.contract.load import (
     MAX_SERIES,
     MAX_TEXT,
     MAX_TITLE,
+    LoadBucket,
     LoadExemplar,
     LoadFinding,
     LoadProfile,
@@ -37,10 +39,13 @@ from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest import ServiceModel
 from hermetic.load import detect, engine
+from hermetic.load.chaos import ACT_TIMEOUT_S, Chaos, load_chaos_target
 from hermetic.load.metrics import MEMORY, MetricSource, MetricSourceError, load_metric_source
 from hermetic.load.profile import (
     GENERATOR_LIMIT,
+    RECOVERED,
     RECOVERY,
+    RESTART,
     Plan,
     least_step_budget,
     plan,
@@ -62,6 +67,8 @@ from hermetic.runner import new_run_id
 from hermetic.text import printable
 
 KIND = "stress"
+KINDS = {"soak": "soak", RESTART: "recovery"}  # of a run, by the shape of its profile
+CHAOS_S = 2 * ACT_TIMEOUT_S  # of the budget, set aside for the kill and the start at their slowest
 MAX_BUDGET_S = float(MAX_SERIES)  # the record holds a bucket a second
 MAX_RPS = 5000.0
 MAX_CONCURRENCY = 1000
@@ -90,6 +97,8 @@ class Settings:
     max_concurrency: int = 50
     workers: int | None = None  # processes that send; None: as many as the top rate needs
     metrics: str | None = None  # `KIND=WHERE`, read while the load runs
+    chaos: str | None = None  # `KIND=WHERE`, what a restart kills and starts again
+    down_seconds: float = 10  # how long it stays down
     slo: str = "p99=1000ms,errors=1%"
     auth: tuple[str, ...] = ()
     no_auth: bool = False
@@ -162,14 +171,23 @@ def check_remote(target: str, allowed: str | None) -> None:
 
 def make_plan(settings: Settings) -> Plan:
     """The plan inside what the budget leaves once the operations are checked."""
+    restart = settings.shape == RESTART
+    if restart != (settings.chaos is not None):
+        raise ValueError(
+            "--profile restart needs --chaos docker=NAME, and --chaos is for that profile only"
+        )
     return plan(
         settings.shape,
         start_rps=settings.start_rps,
         max_rps=settings.max_rps,
         step_seconds=settings.step_seconds,
         hold_seconds=settings.hold_seconds,
-        budget_s=settings.budget_s - _preflight_s(settings.budget_s) - _startup_s(settings),
+        budget_s=settings.budget_s
+        - _preflight_s(settings.budget_s)
+        - _startup_s(settings)
+        - (CHAOS_S if restart else 0),
         stall_s=engine.stall_after(settings.limits),
+        down_seconds=settings.down_seconds,
     )
 
 
@@ -193,6 +211,8 @@ def command_line(settings: Settings) -> str:
         words += ["--workers", str(settings.workers)]
     if settings.metrics:
         words += ["--metrics", settings.metrics]
+    if settings.chaos:
+        words += ["--chaos", settings.chaos, "--down-seconds", f"{settings.down_seconds:g}"]
     for value in settings.auth:
         words += ["--auth", value]
     for scope in settings.scopes:
@@ -214,8 +234,8 @@ def _bounded(line: str) -> str | None:
 def repro_for(settings: Settings, rps: float) -> str | None:
     """The command that goes from the starting rate straight to `rps` and back: a step profile,
     with the budget raised when its three levels need more. None when that cannot be run. A soak
-    is seen again only by soaking again."""
-    if settings.shape == "soak":
+    or a restart is seen again only by running it again."""
+    if settings.shape in ("soak", RESTART):
         return _bounded(command_line(settings))
     climb = least_step_budget(settings.step_seconds)
     needed = min(climb / (1 - PREFLIGHT_SHARE), climb + PREFLIGHT_S)  # `_preflight_s`, undone
@@ -293,6 +313,79 @@ def _soak_notes(
     if failures:
         notes.append(f"{len(failures)} readings of the metrics failed: {failures[-1]}"[:MAX_TEXT])
     return notes
+
+
+def _restart_notes(
+    label: str,
+    chaos: Chaos,
+    series: Sequence[LoadBucket],
+    results: Sequence[detect.StepResult],
+    recovered: bool,
+    restored: bool = True,
+) -> list[str]:
+    """What happened to the container and to the requests sent from its kill on. `restored`: a
+    container the run left down was started again once the load was over."""
+    again = "it was started again afterwards" if restored else "it could not be started again"
+    if chaos.killed_at is None and chaos.kill_asked:  # the kill was cut short: done or not
+        return [f"{label} may have been killed as the run stopped; {again}"]
+    if chaos.killed_at is None:
+        why = "; ".join(results[0].verdict.evidence) if results else ""
+        return [f"{label} was not killed: the run stopped first" + (f" ({why})" if why else "")]
+    killed = int(chaos.killed_at)
+    started = chaos.started_at
+    notes = [
+        f"{label} was killed {killed}s into the run and started again at {started:.0f}s"
+        if started is not None
+        else f"{label} was killed {killed}s into the run, which ended while it was down; {again}"
+    ]
+    failed: Counter[str] = Counter()
+    bad = []
+    for bucket in series:
+        if bucket.second >= killed and bucket.errors:
+            failed.update(bucket.errors)
+            bad.append(bucket.second)
+    if not bad:
+        notes.append(
+            f"no request failed while {label} was down: the target does not depend on it, or "
+            "something else answered for it"
+        )
+        return notes
+    classes = ", ".join(detect.error_classes(failed))
+    notes.append(f"requests failed from {bad[0]}s to {bad[-1]}s of the run ({classes})"[:MAX_TEXT])
+    if recovered and started is not None:
+        late = bad[-1] + 1 - started
+        notes.append(
+            f"requests stopped failing {late:.0f}s after the restart"
+            if late > 0
+            else "requests stopped failing before the restart"
+        )
+    return notes
+
+
+async def _stop(sampling: asyncio.Task[None] | None) -> None:
+    """End the reading of the metrics, if there is one."""
+    if sampling is not None:
+        sampling.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sampling
+
+
+async def _restored(chaos: Chaos | None) -> str | None:
+    """Start what the run killed and left down. When that fails, what went wrong: the load was
+    measured, so it is kept and says so, where an error would lose it. A Ctrl-C while it starts
+    does not lose the record either: the start is short, and is seen through."""
+    if chaos is None:
+        return None
+    starting = asyncio.ensure_future(chaos.restore())
+    try:
+        await asyncio.wait([starting])
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        assert task is not None
+        task.uncancel()
+        await asyncio.wait([starting])
+    fault = starting.exception()
+    return None if fault is None else str(fault)
 
 
 def _operation_name(operation: CanaryOperation) -> str:
@@ -375,6 +468,11 @@ async def run_load(
     source = None  # built on a thread: finding the container takes `docker` a few seconds
     if settings.metrics is not None:
         source = await asyncio.to_thread(load_metric_source, settings.metrics)
+    chaos = None  # the container is looked at before the load, so a wrong name costs nothing
+    label = (settings.chaos or "").replace("=", ":", 1)
+    if settings.chaos is not None:
+        chaos = Chaos(await asyncio.to_thread(load_chaos_target, settings.chaos), label, say)
+    before = engine.nothing if chaos is None else chaos.before
     if len(redact_url(settings.target)) > MAX_TEXT:  # found out before the load, not after
         raise ValueError(f"--target is longer than the {MAX_TEXT} characters a record holds")
     auth = credentials or Auth({}, {}, frozenset(), ())
@@ -425,52 +523,58 @@ async def run_load(
                 )
             )
 
-        if workers == 1:
-            watch()
-            outcome = await engine.run(
-                planned,
-                sender,
-                slo=settings.limits,
-                max_concurrency=settings.max_concurrency,
-                budget_s=settings.budget_s - (time.monotonic() - started),
-                clock=clock,
-                on_step=report,
-                drifted=drifted,
-            )
-        else:
-            fleet = Workers(launch or launch_process)
-            await fleet.open(
-                jobs_for(
-                    sender.operations,
-                    settings.target,
-                    auth,
-                    settings.limits,
-                    settings.max_concurrency,
-                    workers,
-                ),
-                settings.budget_s - (time.monotonic() - started),
-            )
-            ticking = engine.MonotonicClock()  # the one every worker reads
-            try:  # until `run_fleet`, which closes them, has them
-                say(f"sending from {workers} processes")
-                fleet.go(ticking.now())
+        try:
+            if workers == 1:
                 watch()
-            except BaseException:
-                await fleet.close()
-                raise
-            outcome = await engine.run_fleet(
-                planned,
-                fleet,
-                slo=settings.limits,
-                budget_s=settings.budget_s - (time.monotonic() - started),
-                clock=ticking,
-                on_step=report,
-                drifted=drifted,
-            )
-        if sampling is not None:
-            sampling.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await sampling
+                outcome = await engine.run(
+                    planned,
+                    sender,
+                    slo=settings.limits,
+                    max_concurrency=settings.max_concurrency,
+                    budget_s=settings.budget_s - (time.monotonic() - started),
+                    clock=clock,
+                    on_step=report,
+                    drifted=drifted,
+                    before=before,
+                )
+            else:
+                fleet = Workers(launch or launch_process)
+                await fleet.open(
+                    jobs_for(
+                        sender.operations,
+                        settings.target,
+                        auth,
+                        settings.limits,
+                        settings.max_concurrency,
+                        workers,
+                    ),
+                    settings.budget_s - (time.monotonic() - started),
+                )
+                ticking = engine.MonotonicClock()  # the one every worker reads
+                try:  # until `run_fleet`, which closes them, has them
+                    say(f"sending from {workers} processes")
+                    fleet.go(ticking.now())
+                    watch()
+                except BaseException:
+                    await fleet.close()
+                    raise
+                outcome = await engine.run_fleet(
+                    planned,
+                    fleet,
+                    slo=settings.limits,
+                    budget_s=settings.budget_s - (time.monotonic() - started),
+                    clock=ticking,
+                    on_step=report,
+                    drifted=drifted,
+                    before=before,
+                )
+        except BaseException:  # the load failed: what it killed still runs again
+            await _stop(sampling)
+            if chaos is not None:
+                await chaos.restore()
+            raise
+        await _stop(sampling)
+        still_down = await _restored(chaos)
         exemplars = _exemplars(outcome.kept, sender)
         login_problem = sender.login_problem or outcome.login_problem
     series, series_omitted = outcome.recorder.buckets()
@@ -484,12 +588,27 @@ async def run_load(
     if soak:
         used = time.monotonic() - started if clock is None else outcome.elapsed_s
         notes += _soak_notes(used, found, source is not None, failed_samples)
+    if chaos is not None:
+        recovered = outcome.stopped_because == RECOVERED
+        notes += _restart_notes(
+            label, chaos, series, outcome.results, recovered, restored=still_down is None
+        )
+    if still_down is not None:
+        say(f"error: {still_down}")
+        found.insert(
+            0,
+            LoadFinding(
+                kind="still_down",
+                title=f"{label} is still down"[:MAX_TITLE],
+                detail=still_down[:MAX_TEXT],
+            ),
+        )
     if outcome.stopped_because == GENERATOR_LIMIT:
         notes.insert(0, _behind_note(outcome.results))
     return LoadRun(
         load_id=new_run_id(started_at),
         service=service,
-        kind="soak" if soak else KIND,
+        kind=KINDS.get(settings.shape, KIND),
         target=redact_url(settings.target),
         started_at=started_at.isoformat(),
         finished_at=datetime.now(UTC).isoformat(),

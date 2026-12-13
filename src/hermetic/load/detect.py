@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from hermetic.contract.load import LoadFinding, LoadSLO
 from hermetic.contract.record import NoResponse
-from hermetic.load.profile import CONFIRM, RAMP, RECOVERY, SOAK, Step
+from hermetic.load.profile import AFTER, BEFORE, CONFIRM, MIN_AFTER, RAMP, RECOVERY, SOAK, Step
 from hermetic.load.series import STALLED, StepStats
 
 SKIPPED_LIMIT = 0.1  # of what a step should have sent
@@ -49,7 +49,7 @@ class StepResult:
     verdict: Verdict
 
 
-def _classes(errors: dict[str, int]) -> list[str]:
+def error_classes(errors: dict[str, int]) -> list[str]:
     """`class: count`, the commonest first, the rest added up."""
     ranked = sorted(errors.items(), key=lambda item: (-item[1], item[0]))
     shown = [f"{name}: {count}" for name, count in ranked[:_CLASSES_SHOWN]]
@@ -65,7 +65,7 @@ def judge(stats: StepStats, slo: LoadSLO) -> Verdict:
         evidence.append(f"p99 {stats.p99_ms:.0f} ms, over {slo.p99_ms:.0f} ms")
     if slo.error_rate is not None and stats.error_rate > slo.error_rate:
         broke.append(ERRORS)
-        classes = ", ".join(_classes(stats.errors))
+        classes = ", ".join(error_classes(stats.errors))
         evidence.append(f"{stats.error_rate:.1%} errors, over {slo.error_rate:.1%} ({classes})")
     planned = stats.sent + stats.skipped
     limited = False
@@ -236,13 +236,40 @@ def _soak_findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFind
     return found
 
 
+def _restart_findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFinding]:
+    """A service still over its limits in the last window after its container came back. What
+    failed while the container was down is expected, and is not a finding; nor is a run cut short
+    in the first window after the restart, which usually holds the start-up itself."""
+    after = [r for r in results if r.step.phase == AFTER]
+    if len(after) < MIN_AFTER or not (after[-1].verdict.broke or after[-1].verdict.outage):
+        return []
+    last = after[-1]
+    waited = last.started_second + last.step.seconds - after[0].started_second
+    return [
+        LoadFinding(
+            kind="no_recovery",
+            title=f"not back within its limits {waited:.0f}s after the restart",
+            detail="The container was killed and started again, and the last window of the run "
+            "was still over the limits.",
+            at_second=after[0].started_second,
+            evidence=list(last.verdict.evidence),
+            probable_causes=[
+                "the service does not connect again to a dependency that went away",
+                "a slow start: a warm-up, migrations or a cache to fill",
+                "state the service needs was lost with the process",
+            ],
+            repro=repro(last.step.rps),
+        )
+    ]
+
+
 def _outage(gone: StepResult, repro: Repro) -> LoadFinding:
     return LoadFinding(
         kind="outage",
         title=f"stopped answering at {_rate(gone.step.rps)}",
         detail="Every request of the step was dropped or refused a connection.",
         at_second=gone.started_second,
-        evidence=_classes(gone.stats.errors),
+        evidence=error_classes(gone.stats.errors),
         repro=repro(gone.step.rps),
     )
 
@@ -251,6 +278,8 @@ def findings(results: Sequence[StepResult], repro: Repro) -> list[LoadFinding]:
     """What a run found, the most serious first."""
     if results and results[0].step.phase == SOAK:
         return _soak_findings(results, repro)
+    if results and results[0].step.phase == BEFORE:
+        return _restart_findings(results, repro)
     found: list[LoadFinding] = []
     gone = next((r for r in results if r.verdict.outage), None)
     if gone is not None:

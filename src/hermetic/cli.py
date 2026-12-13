@@ -63,7 +63,7 @@ from hermetic.ingest import ingest as run_ingest
 from hermetic.keep import DEFAULT_KEEP, trim_load
 from hermetic.load import command as load_command
 from hermetic.load import report as load_report
-from hermetic.load.profile import GENERATOR_LIMIT
+from hermetic.load.profile import GENERATOR_LIMIT, UNHEALTHY
 from hermetic.logs import LogSourceError, load_log_sources
 from hermetic.net import LOOPBACK_NAMES, is_header_token
 from hermetic.provision import (
@@ -1218,7 +1218,9 @@ def load(
         typer.Option(
             help="ramp: climb in equal levels from --start-rps to --max-rps. step: hold the "
             "start, then jump to the maximum. soak: hold --max-rps for the whole budget, in "
-            "windows of --step-seconds, looking for what drifts."
+            "windows of --step-seconds, looking for what drifts. restart: hold --max-rps, kill "
+            "the container --chaos names, start it again and see whether the service comes "
+            "back within its limits."
         ),
     ] = "ramp",
     start_rps: Annotated[float, typer.Option(help="Requests a second to start at.")] = 5,
@@ -1231,7 +1233,7 @@ def load(
         str | None,
         typer.Option(
             help="The time box for the load, such as 90s, 5m or 1h (the most). Default: 5m, "
-            "and 10m for a soak."
+            "10m for a soak and 3m for a restart."
         ),
     ] = None,
     max_concurrency: Annotated[
@@ -1282,6 +1284,16 @@ def load(
             "keeps rising."
         ),
     ] = None,
+    chaos: Annotated[
+        str | None,
+        typer.Option(
+            help="With --profile restart: the one container to kill and start again, as "
+            "docker=NAME. It may be the service's own or one it depends on."
+        ),
+    ] = None,
+    down_seconds: Annotated[
+        float, typer.Option(help="With --profile restart: how long the container stays down.")
+    ] = 10,
     keep_bodies: KeepBodiesOption = DEFAULT_KEEP,
 ) -> None:
     """Find the rate at which a service breaks its limits. Never part of `run`.
@@ -1290,6 +1302,10 @@ def load(
     when a limit was broken (one bad step that did not repeat is not), even if the run could then
     not be kept or reported; else 2 when it could not be done, kept or reported, was cut short,
     or could not send as fast as asked.
+
+    `--profile restart --chaos docker=NAME` kills that one container under a steady load and
+    starts it again: exit code 1 when the service is not back within its limits by the end, 2
+    when it was over them before the kill (nothing is killed then).
     """
     keep = keep_choice(keep_bodies)
     formats = report or ["stdout"]
@@ -1307,10 +1323,14 @@ def load(
             max_rps=max_rps,
             step_seconds=step_seconds,
             hold_seconds=hold_seconds,
-            budget_s=load_command.parse_duration(budget or ("10m" if profile == "soak" else "5m")),
+            budget_s=load_command.parse_duration(
+                budget or {"soak": "10m", "restart": "3m"}.get(profile, "5m")
+            ),
             max_concurrency=max_concurrency,
             workers=workers,
             metrics=metrics,
+            chaos=chaos,
+            down_seconds=down_seconds,
             slo=slo,
             limits=load_command.parse_slo(slo),
             auth=tuple(auth or []),
@@ -1369,7 +1389,7 @@ def load(
         failed = True
     if any(finding.kind != "unconfirmed_breach" for finding in record.findings):
         raise typer.Exit(code=1)
-    if failed or record.partial or record.stopped_because == GENERATOR_LIMIT:
+    if failed or record.partial or record.stopped_because in (GENERATOR_LIMIT, UNHEALTHY):
         raise typer.Exit(code=2)
 
 
