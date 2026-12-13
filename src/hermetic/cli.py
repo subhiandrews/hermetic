@@ -1220,7 +1220,8 @@ def load(
             "start, then jump to the maximum. soak: hold --max-rps for the whole budget, in "
             "windows of --step-seconds, looking for what drifts. restart: hold --max-rps, kill "
             "the container --chaos names, start it again and see whether the service comes "
-            "back within its limits."
+            "back within its limits. volume: no load at all; page through each list the spec "
+            "lets be paged, one request at a time, and read every other safe GET once."
         ),
     ] = "ramp",
     start_rps: Annotated[float, typer.Option(help="Requests a second to start at.")] = 5,
@@ -1306,6 +1307,12 @@ def load(
     `--profile restart --chaos docker=NAME` kills that one container under a steady load and
     starts it again: exit code 1 when the service is not back within its limits by the end, 2
     when it was over them before the kill (nothing is killed then).
+
+    `--profile volume` writes nothing and takes no rate: it reads each list page by page to its
+    end, or as far as its share of the time box goes. Exit code 1 when a page failed, the paging
+    did not work as the spec says, pages got slower with depth or one was over the latency
+    limit, or a list with no paging answered with 1000 items or 1 MB; 2 when a list was not
+    read to its end.
     """
     keep = keep_choice(keep_bodies)
     formats = report or ["stdout"]
@@ -1340,7 +1347,7 @@ def load(
             allow_remote=allow_remote_load,
             service=given.service,
         )
-        load_command.make_plan(settings)  # a plan that cannot run is refused before any request
+        load_command.check(settings)  # a run that cannot be done is refused before any request
         model = run_ingest(spec, None)
         service_id = resolve_service(model.title, given.service)
         check_target(target)

@@ -17,13 +17,14 @@ from hermetic.contract.record import Exchange, LogExcerpt
 from hermetic.contract.service import SERVICE_PATTERN
 
 # `kind` is a plain string, not a Literal, so a new kind is an additive change that an older reader
-# still parses. Known kinds: stress, soak, concurrency, recovery.
+# still parses. Known kinds: stress, soak, concurrency, recovery, volume.
 # `stopped_because` is a plain string too. Known values: completed (the profile ran to its end),
 # budget (the time box ran out), breakpoint_found (a break was confirmed, or a second level broke),
 # drift_confirmed (a soak saw a conclusive slope), outage (the service stopped answering),
 # interrupted (the user stopped it), generator_limit (the load could not be sent as fast as asked,
 # so the rates above what was sent were not tested), recovered (a restart run saw the service back
 # within its limits), unhealthy (it was over them before anything was killed, so nothing was).
+# A volume run ends as completed, budget (a list was not read to its end) or interrupted.
 
 # Caps on the lists of one record. A producer cuts to them and counts what it left out in
 # `series_omitted`, `samples_omitted` and `findings_omitted`; a record past a cap is refused.

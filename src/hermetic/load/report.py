@@ -31,6 +31,8 @@ def _nothing_found(run: LoadRun) -> str:
         if run.stopped_because == RECOVERED:
             return "the service came back within its limits"
         return "the restart was not seen through, so nothing is known of the recovery"
+    if run.kind == "volume":
+        return "nothing was found in the lists that were read"
     reached = "reached" if run.stopped_because == GENERATOR_LIMIT else "run"
     return f"no limit was broken at the rates that were {reached}"
 

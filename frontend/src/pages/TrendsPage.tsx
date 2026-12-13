@@ -84,8 +84,10 @@ function loadCharts(kind: string, loads: LoadSummary[]): TrendChart[] {
       line(loads, "At the end", "s2", (load) => scaled(load.memory_end_bytes, 1 / MB)),
     ],
   };
-  // A soak or a recovery run holds the rate it was asked for, so its peak says nothing about the service.
-  if (kind === "soak" || kind === "recovery") return [latency, errors, memory, findings];
+  // A soak or a recovery run holds the rate it was asked for, and a volume run asks for none, so
+  // its peak says nothing about the service.
+  if (kind === "soak" || kind === "recovery" || kind === "volume")
+    return [latency, errors, memory, findings];
   const rate: TrendChart = {
     title: "Peak rate without errors",
     unit: "req/s",

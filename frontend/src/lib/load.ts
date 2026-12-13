@@ -18,6 +18,7 @@ const KINDS: Record<string, string> = {
   soak: "Soak",
   concurrency: "Concurrency",
   recovery: "Recovery",
+  volume: "Volume",
 };
 const STOPPED: Record<string, string> = {
   completed: "Ran to the end",
@@ -39,6 +40,13 @@ const FINDINGS: Record<string, string> = {
   unconfirmed_breach: "Unconfirmed breach",
   drift: "Drift",
   still_down: "Container still down",
+  page_error: "Page failed",
+  paging_ignored: "Paging ignored",
+  repeated_items: "Repeated items",
+  oversized_page: "Oversized page",
+  slow_deep_pages: "Slower with depth",
+  slow_page: "Slow page",
+  unpaged_list: "List without paging",
 };
 
 const word = (words: Record<string, string>, key: string): string =>
