@@ -1,0 +1,28 @@
+name: code-check-mention
+# Reviews a pull request when someone with write access starts a comment line with
+# `@code-check review [full] [security] [performance]`. Posts as code-check-review[bot].
+# code-check.yml still reviews every push. GitHub runs this file only from the default branch.
+
+# Anyone can comment and this event has the repository's secrets, so the called workflow checks write
+# access before it uses them for a review, reads the comment only as data, and never runs PR code.
+on:
+  issue_comment: # zizmor: ignore[dangerous-triggers] see above
+    types: [created]
+
+permissions: {}
+
+jobs:
+  code-check:
+    permissions:
+      contents: read
+      pull-requests: write
+    # It also refuses forks and drafts, and runs one review per PR at a time. It runs the action at a
+    # fixed commit, so this SHA pins both.
+    uses: subhiandrews/code-check-action/.github/workflows/review.yml@f3fd6d936ae573b9ce35ddc220ac8154a8673610 # code-check-action#3, not released yet
+    with:
+      # code-check-pin.yml updates only code-check.yml: move this one by hand to match it.
+      code-check-ref: 12dfe3d64181f049a99c6141e5089c79a0c5d6ca # v1.9.12
+      app-client-id: ${{ vars.CODE_CHECK_APP_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.CODE_CHECK_APP_PRIVATE_KEY }}
+      claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
