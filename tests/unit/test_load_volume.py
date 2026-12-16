@@ -146,6 +146,78 @@ def test_a_refusal_past_the_last_page_ends_the_list_and_one_at_the_first_is_note
     ]
 
 
+@pytest.mark.parametrize(
+    ("answer", "how"),
+    [
+        (httpx.Response(400), "offset=20 was answered with 400"),
+        (httpx.Response(302), "offset=20 was answered with 302"),
+        (httpx.Response(200, text="<html>"), "an answer was too large, compressed or not JSON"),
+        (httpx.Response(200, json=["x" * 900]), "an answer was too large, compressed or not JSON"),
+    ],
+)
+def test_a_later_page_that_does_not_show_the_end_makes_the_run_partial(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: httpx.Response, how: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        deep = int(request.url.params.get("offset", 0)) >= 20
+        return answer if deep else httpx.Response(200, json=_rows(request, 90))
+
+    monkeypatch.setattr(pages, "MAX_PAGE_BYTES", 500)
+    monkeypatch.setattr("hermetic.load.sender.MAX_BODY_CHARS", 500)
+    result, saved = _volume(monkeypatch, tmp_path, {"/pets": OFFSET}, handler)
+    assert result.exit_code == 2, result.output
+    assert (saved.stopped_because, saved.partial, saved.findings) == ("completed", True, [])
+    assert saved.notes == [f"GET /pets: 2 page(s), 20 item(s), not read to its end: {how}"]
+
+
+@pytest.mark.parametrize("status", [404, 410, 416])
+def test_a_status_that_says_there_is_no_such_page_ends_the_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
+) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        rows = _rows(request, 20)
+        return httpx.Response(200, json=rows) if rows else httpx.Response(status)
+
+    result, saved = _volume(monkeypatch, tmp_path, {"/pets": OFFSET}, answer)
+    assert result.exit_code == 0, result.output
+    assert saved.notes == ["GET /pets: 2 page(s), 20 item(s), read to the end"]
+
+
+def test_a_service_that_caps_its_pages_is_read_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/owners":  # three in all, and a 400 past them
+            offset = int(request.url.params.get("offset", 0))
+            return httpx.Response(400) if offset else httpx.Response(200, json=_rows(request, 3))
+        return httpx.Response(200, json=_rows(request, 23)[:5])
+
+    result, saved = _volume(monkeypatch, tmp_path, {"/pets": OFFSET, "/owners": OFFSET}, answer)
+    assert result.exit_code == 0, result.output
+    assert saved.notes == [
+        "GET /pets: 5 page(s), 23 item(s), read to the end",
+        "GET /owners: 1 page(s), 3 item(s), read to the end",
+    ]
+
+
+def test_the_paging_is_read_from_the_get_when_another_method_comes_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spec = _spec({"/pets": OFFSET})
+    responses = {"201": {"description": "made"}}
+    spec["paths"]["/pets"] = {"post": {"responses": responses}, **spec["paths"]["/pets"]}
+    result = _invoke(
+        monkeypatch,
+        tmp_path,
+        "--profile",
+        "volume",
+        handler=lambda request: httpx.Response(200, json=_rows(request, 25)),
+        spec=spec,
+    )
+    assert result.exit_code == 0, result.output
+    assert _saved(tmp_path).notes == ["GET /pets: 3 page(s), 25 item(s), read to the end"]
+
+
 def test_a_page_that_fails_is_a_finding_with_the_request_and_exits_1(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

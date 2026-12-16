@@ -3,8 +3,8 @@
 `hermetic load --profile volume` sends the spec's safe reads one at a time. A read whose spec
 gives it a paging parameter (an integer query parameter named like `page`, `offset` or `skip`,
 with one named like `limit` or `per_page` for the size) is followed from its first page until a
-page comes back empty or short, the service refuses the next one, or its share of the time box
-runs out. Every other read is sent once, to see how much one answer holds.
+page comes back empty or shorter than the first, the service says there is no such page, or its
+share of the time box runs out. Every other read is sent once, to see how much one answer holds.
 
 What is looked for: a page that fails, pages that get slower the deeper they are, a page over the
 latency limit, a parameter that changes nothing, items that come back on more than one page, a
@@ -50,18 +50,24 @@ OFFSETS = frozenset({"offset", "skip"})
 PAGES = frozenset({"page", "pagenumber", "pageno", "pagenum", "pageindex"})
 SIZES = frozenset({"limit", "pagesize", "perpage", "size", "take", "top", "count", "maxresults"})
 
-END = "end"  # how a walk ended: an empty or short page, or a refusal past the last one
+# How a walk ended. Only what shows the end of a list is END; `UNFINISHED` makes a run partial.
+END = "end"  # an empty or short page, or no such page
 CUT = "cut"  # its time ran out, or the run was stopped
 ERROR = "error"
 IGNORED = "ignored"  # the next page was the same page
 REFUSED = "refused"  # the first page was not answered with success
 NO_LIST = "no_list"  # the answer holds no list that could be read
+STOPPED = "stopped"  # a later page was refused with a status that does not say the list ended
+UNREAD = "unread"  # an answer was not held, or a later one is not JSON
+UNFINISHED = frozenset({CUT, STOPPED, UNREAD})
+PAST_THE_END = frozenset({404, 410, 416})  # statuses that say there is no such page
 _HOW = {
     END: "read to the end",
     CUT: "not read to its end: the time ran out",
     ERROR: "stopped at a page that failed",
     IGNORED: "stopped: the paging parameter changed nothing",
     NO_LIST: "not paged: its answer holds no list that could be read",
+    UNREAD: "not read to its end: an answer was too large, compressed or not JSON",
 }
 
 
@@ -97,7 +103,7 @@ class Walk:
     failed: tuple[int, str, int] | None = None  # (position, error class, second of the run)
     same: tuple[int, int] | None = None  # two positions that gave one page
     oversized: tuple[int, int] | None = None  # (asked for, came back)
-    refused: int | None = None  # the status that was not a success
+    refused: tuple[int, int | None] | None = None  # (position, the status that was no success)
 
 
 @dataclass
@@ -171,12 +177,15 @@ def _at(body: object, path: tuple[str, ...]) -> list[Any] | None:
     return body if isinstance(body, list) else None
 
 
+_NOT_JSON = object()
+
+
 def _json(content: bytes | None) -> object:
-    """The answer as JSON, or None when it is none, or was not held."""
+    """The answer as JSON: None when it is empty, `_NOT_JSON` when it is something else."""
     try:
-        return None if content is None else json.loads(content)
+        return json.loads(content) if content else None
     except (ValueError, RecursionError):
-        return None
+        return _NOT_JSON
 
 
 def _digest(item: object) -> bytes:
@@ -230,7 +239,7 @@ async def _walk(
     position = paging.start if paging else 0
     before = position
     path: tuple[str, ...] | None = None
-    expected = paging.size if paging else None
+    expected: int | None = None  # items in a full page
     previous: list[bytes] = []
     seen: set[bytes] = set()
     while elapsed() < deadline:
@@ -244,11 +253,20 @@ async def _walk(
         if error is not None:
             walk.failed, walk.ended = (position, error, second), ERROR
             return
-        if status is None or not 200 <= status < 300:  # past the last page, some answer 404
-            walk.refused, walk.ended = status, END if walk.pages else REFUSED
+        if status is None or not 200 <= status < 300:
+            walk.refused = (position, status)
+            # After one page shorter than was asked for, any refusal says that was all of it.
+            short = paging and paging.size and walk.pages == 1 and walk.items < paging.size
+            if not walk.pages:
+                walk.ended = REFUSED
+            else:
+                walk.ended = END if short or status in PAST_THE_END else STOPPED
             return
         walk.largest = max(walk.largest, fetched.size)
         body = _json(fetched.content)
+        if paging and (fetched.content is None or (walk.pages and body is _NOT_JSON)):
+            walk.ended = UNREAD
+            return
         if path is None:
             path = max(_lists(body), key=lambda found: len(found[1]), default=((), []))[0]
         items = _at(body, path)
@@ -276,7 +294,8 @@ async def _walk(
         walk.pages += 1
         walk.items += len(items)
         walk.latencies.append(took)
-        expected = expected or len(items)
+        if expected is None:  # a service may cap a page below the size asked for
+            expected = min(len(items), paging.size or len(items))
         if len(items) < expected:
             walk.ended = END
             return
@@ -286,7 +305,14 @@ async def _walk(
 
 def line(walk: Walk) -> str:
     """One line of progress, and of the record's notes."""
-    how = _HOW.get(walk.ended) or f"not paged: the first page was answered with {walk.refused}"
+    how = _HOW.get(walk.ended, "")
+    if walk.refused and walk.paging and not how:
+        position, status = walk.refused
+        how = (
+            f"not read to its end: {walk.paging.position}={position} was answered with {status}"
+            if walk.ended == STOPPED
+            else f"not paged: the first page was answered with {status}"
+        )
     return f"{walk.operation}: {walk.pages} page(s), {walk.items} item(s), {how}"[:MAX_TEXT]
 
 
@@ -300,16 +326,19 @@ async def run(
     say: Callable[[str], None],
 ) -> Outcome:
     """Read every operation inside `budget_s`: those with no paging once, then each paged one for
-    an equal share of the time that is left. Cut short or interrupted, the outcome is `partial`
-    and says which."""
+    an equal share of the time that is left. Cut short, interrupted or with a list not read to its
+    end, the outcome is `partial`."""
     outcome = Outcome()
     origin = clock.now()
 
     def elapsed() -> float:
         return clock.now() - origin
 
-    spec = {printable(o.path)[:MAX_CANARY_TEXT]: o for o in reversed(model.operations)}
-    todo = [(o, Walk(o.name, paging_of(spec[o.template], o))) for o in operations]
+    spec = {
+        (o.method.upper(), printable(o.path)[:MAX_CANARY_TEXT]): o
+        for o in reversed(model.operations)
+    }
+    todo = [(o, Walk(o.name, paging_of(spec[o.method, o.template], o))) for o in operations]
     todo.sort(key=lambda pair: pair[1].paging is not None)  # the single reads first: they are short
     outcome.walks = [walk for _, walk in todo]
     reader = _Reader(fetch, outcome, elapsed)
@@ -333,7 +362,9 @@ async def run(
         outcome.stopped_because = "interrupted"
     if outcome.stopped_because == "completed" and any(w.ended == CUT for w in outcome.walks):
         outcome.stopped_because = "budget"
-    outcome.partial = outcome.stopped_because != "completed"
+    outcome.partial = outcome.stopped_because != "completed" or any(
+        walk.ended in UNFINISHED for walk in outcome.walks
+    )
     outcome.kept = reader.kept()
     outcome.elapsed_s = elapsed()
     return outcome
