@@ -25,7 +25,8 @@ from hermetic.contract.service import SERVICE_PATTERN
 # so the rates above what was sent were not tested), recovered (a restart run saw the service back
 # within its limits), unhealthy (it was over them before anything was killed, so nothing was).
 # A volume run ends as completed, budget (the time ran out before a list's end) or interrupted; one
-# that completed is still `partial` when a page was refused or unreadable before a list's end.
+# that completed is still `partial` when, before a list's end, a later page was refused or was not
+# JSON, or any page was too large or compressed.
 
 # Caps on the lists of one record. A producer cuts to them and counts what it left out in
 # `series_omitted`, `samples_omitted` and `findings_omitted`; a record past a cap is refused.

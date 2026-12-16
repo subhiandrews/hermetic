@@ -200,6 +200,21 @@ def test_a_service_that_caps_its_pages_is_read_on(
     ]
 
 
+def test_a_redirect_after_a_short_page_is_no_end_and_the_specs_text_is_escaped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        deep = request.url.params.get("off\x1bset", "0") != "0"
+        return httpx.Response(302) if deep else httpx.Response(200, json=_rows(request, 3))
+
+    paths: Paths = {"/pets": [("off\x1bset", {}), ("limit", {"default": 10})]}
+    result, saved = _volume(monkeypatch, tmp_path, paths, answer)
+    assert result.exit_code == 2, result.output
+    assert "\x1b" not in result.output
+    (note,) = saved.notes
+    assert note.endswith("not read to its end: off\\x1bset=3 was answered with 302")
+
+
 def test_the_paging_is_read_from_the_get_when_another_method_comes_first(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

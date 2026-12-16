@@ -51,7 +51,7 @@ PAGES = frozenset({"page", "pagenumber", "pageno", "pagenum", "pageindex"})
 SIZES = frozenset({"limit", "pagesize", "perpage", "size", "take", "top", "count", "maxresults"})
 
 # How a walk ended. Only what shows the end of a list is END; `UNFINISHED` makes a run partial.
-END = "end"  # an empty or short page, or no such page
+END = "end"  # an empty or short page, no such page, or a 4xx after one short page
 CUT = "cut"  # its time ran out, or the run was stopped
 ERROR = "error"
 IGNORED = "ignored"  # the next page was the same page
@@ -255,12 +255,13 @@ async def _walk(
             return
         if status is None or not 200 <= status < 300:
             walk.refused = (position, status)
-            # After one page shorter than was asked for, any refusal says that was all of it.
+            # After one page shorter than was asked for, any 4xx is taken to say that was all.
             short = paging and paging.size and walk.pages == 1 and walk.items < paging.size
             if not walk.pages:
                 walk.ended = REFUSED
             else:
-                walk.ended = END if short or status in PAST_THE_END else STOPPED
+                refusal = status is not None and status >= 400  # not a redirect
+                walk.ended = END if (short and refusal) or status in PAST_THE_END else STOPPED
             return
         walk.largest = max(walk.largest, fetched.size)
         body = _json(fetched.content)
@@ -313,7 +314,8 @@ def line(walk: Walk) -> str:
             if walk.ended == STOPPED
             else f"not paged: the first page was answered with {status}"
         )
-    return f"{walk.operation}: {walk.pages} page(s), {walk.items} item(s), {how}"[:MAX_TEXT]
+    text = f"{walk.operation}: {walk.pages} page(s), {walk.items} item(s), {how}"
+    return printable(text)[:MAX_TEXT]  # the parameter's name is the spec's own text
 
 
 async def run(
