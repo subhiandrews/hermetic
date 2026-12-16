@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import statistics
 from collections.abc import Awaitable, Callable, Iterator, Sequence
@@ -32,6 +33,8 @@ from hermetic.load.engine import Clock, Kept
 from hermetic.load.sender import Fetched
 from hermetic.load.series import Recorder, error_class
 from hermetic.text import printable
+
+_logger = logging.getLogger(__name__)
 
 VOLUME = "volume"  # the profile's shape, and the kind of its record
 MAX_PAGE_BYTES = 16 * 1024 * 1024  # of one answer that is read; a larger one is only measured
@@ -205,11 +208,17 @@ class _Reader:
 
     async def page(
         self, index: int, operation: CanaryOperation
-    ) -> tuple[Fetched, str | None, int, float]:
+    ) -> tuple[Fetched | None, str | None, int, float]:
         """(the answer, its error class, the second it was sent in, how long it took in ms)."""
         started = self._elapsed()
         token = self._outcome.recorder.sent(index, started, target_rps=0)
-        fetched = await self._fetch(operation, keep=MAX_PAGE_BYTES)
+        try:
+            fetched = await self._fetch(operation, keep=MAX_PAGE_BYTES)
+        except Exception as fault:  # as in `engine`: counted, and the record is still written
+            _logger.warning("a page could not be read: %s", type(fault).__name__)
+            ended = self._elapsed()
+            self._outcome.recorder.done(token, ended, "other")
+            return None, "other", int(started), (ended - started) * 1000
         ended = self._elapsed()
         error = error_class(fetched.reply.status, fetched.reply.no_response)
         self._outcome.recorder.done(token, ended, error)
@@ -249,10 +258,10 @@ async def _walk(
         if paging and paging.size_name and paging.size:
             query[paging.size_name] = str(paging.size)
         fetched, error, second, took = await reader.page(index, replace(operation, query=query))
-        status = fetched.reply.status
-        if error is not None:
-            walk.failed, walk.ended = (position, error, second), ERROR
+        if fetched is None or error is not None:
+            walk.failed, walk.ended = (position, error or "other", second), ERROR
             return
+        status = fetched.reply.status
         if status is None or not 200 <= status < 300:
             walk.refused = (position, status)
             # After one page shorter than was asked for, any 4xx is taken to say that was all.

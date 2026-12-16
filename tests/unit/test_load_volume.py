@@ -402,6 +402,33 @@ def test_ctrl_c_keeps_what_was_read(tmp_path: Path) -> None:
     assert outcome.walks[0].pages == 1 and said == []
 
 
+def test_a_fault_on_a_page_is_a_failure_and_the_other_lists_are_still_read(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    model = _model(tmp_path, {"/pets": OFFSET, "/owners": OFFSET})
+
+    async def fetch(operation: Any, *, keep: int) -> Fetched:
+        offset = int(operation.query["offset"])
+        if operation.template == "/pets" and offset:
+            raise RuntimeError("secret")
+        return _fetched(json.dumps([{"id": n} for n in range(offset, 10)]).encode())
+
+    outcome = asyncio.run(
+        pages.run(
+            safe_reads(model, has_credential=False),
+            model,
+            fetch,
+            budget_s=60,
+            clock=FakeClock(),
+            say=lambda line: None,
+        )
+    )
+    assert [(w.pages, w.ended) for w in outcome.walks] == [(1, pages.ERROR), (1, pages.END)]
+    (found,) = findings(outcome.walks, LoadSLO(), None)
+    assert (found.kind, found.title) == ("page_error", "GET /pets: offset=10 answered other")
+    assert "RuntimeError" in caplog.text and "secret" not in caplog.text
+
+
 def test_a_request_that_outlasts_the_time_box_is_cut(tmp_path: Path) -> None:
     model = _model(tmp_path, {"/pets": OFFSET})
 
