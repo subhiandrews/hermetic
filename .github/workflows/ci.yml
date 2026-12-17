@@ -31,7 +31,8 @@ jobs:
 
   integration:
     # Starts real containers (Postgres, MySQL, Redis, Mongo, WireMock) from the generated compose
-    # files and talks to them. Needs the Docker daemon the runner already has.
+    # files and talks to them. Needs the Docker daemon the runner already has. Also races the
+    # concurrency profile against a deliberately racy local service (no Docker).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
