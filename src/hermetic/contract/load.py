@@ -26,7 +26,8 @@ from hermetic.contract.service import SERVICE_PATTERN
 # within its limits), unhealthy (it was over them before anything was killed, so nothing was).
 # A volume run ends as completed, budget (the time ran out before a list's end) or interrupted; one
 # that completed is still `partial` when, before a list's end, a later page was refused or was not
-# JSON, or any page was too large or compressed.
+# JSON, or any page was too large or compressed. A concurrency run ends as completed, budget (a
+# write was not tried in time) or interrupted.
 
 # Caps on the lists of one record. A producer cuts to them and counts what it left out in
 # `series_omitted`, `samples_omitted` and `findings_omitted`; a record past a cap is refused.

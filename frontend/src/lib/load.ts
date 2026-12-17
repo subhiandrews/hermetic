@@ -47,6 +47,10 @@ const FINDINGS: Record<string, string> = {
   slow_deep_pages: "Slower with depth",
   slow_page: "Slow page",
   unpaged_list: "List without paging",
+  burst_error: "Failed in a burst",
+  duplicate_create: "Duplicate created",
+  key_not_honoured: "Idempotency key not honoured",
+  torn_update: "Mixed update",
 };
 
 const word = (words: Record<string, string>, key: string): string =>

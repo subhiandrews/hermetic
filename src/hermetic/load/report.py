@@ -9,6 +9,7 @@ from pathlib import Path
 from hermetic.contract.load import LoadRun
 from hermetic.load.pages import VOLUME
 from hermetic.load.profile import GENERATOR_LIMIT, RECOVERED
+from hermetic.load.races import CONCURRENCY
 from hermetic.report.markdown import _escape, _fence
 
 FORMATS = ("stdout", "markdown", "json")
@@ -34,6 +35,8 @@ def _nothing_found(run: LoadRun) -> str:
         return "the restart was not seen through, so nothing is known of the recovery"
     if run.kind == VOLUME:
         return "nothing was found in the lists that were read"
+    if run.kind == CONCURRENCY:
+        return "no race was found in the writes that were tried"
     reached = "reached" if run.stopped_because == GENERATOR_LIMIT else "run"
     return f"no limit was broken at the rates that were {reached}"
 

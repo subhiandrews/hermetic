@@ -62,6 +62,7 @@ from hermetic.ingest import IngestError, ServiceModel
 from hermetic.ingest import ingest as run_ingest
 from hermetic.keep import DEFAULT_KEEP, trim_load
 from hermetic.load import command as load_command
+from hermetic.load import races
 from hermetic.load import report as load_report
 from hermetic.load.profile import GENERATOR_LIMIT, UNHEALTHY
 from hermetic.logs import LogSourceError, load_log_sources
@@ -1208,7 +1209,10 @@ def load(
     ],
     spec: Annotated[
         Path | None,
-        typer.Option(help="OpenAPI file: the load is the GETs it presents as safe."),
+        typer.Option(
+            help="OpenAPI file: the load is the GETs it presents as safe (with --profile "
+            "concurrency, its POSTs and PUTs)."
+        ),
     ] = None,
     service: Annotated[
         str | None, typer.Option(help="The microservice under test; default: the --spec title.")
@@ -1221,7 +1225,10 @@ def load(
             "windows of --step-seconds, looking for what drifts. restart: hold --max-rps, kill "
             "the container --chaos names, start it again and see whether the service comes "
             "back within its limits. volume: no load at all; page through each list the spec "
-            "lets be paged, one request at a time, and read every other safe GET once."
+            "lets be paged, one request at a time, and read every other safe GET once. "
+            "concurrency: WRITES. Send each create, keyed POST and update the spec allows as a "
+            "burst of --max-concurrency requests at once, and look for duplicates, keys not "
+            "honoured and updates that mix; the records made are left in the service."
         ),
     ] = "ramp",
     start_rps: Annotated[float, typer.Option(help="Requests a second to start at.")] = 5,
@@ -1234,12 +1241,16 @@ def load(
         str | None,
         typer.Option(
             help="The time box for the load, such as 90s, 5m or 1h (the most). Default: 5m, "
-            "10m for a soak and 3m for a restart."
+            "10m for a soak, 3m for a restart and 2m for concurrency."
         ),
     ] = None,
     max_concurrency: Annotated[
-        int, typer.Option(help="The most requests waiting for an answer at once.")
-    ] = 50,
+        int | None,
+        typer.Option(
+            help="The most requests waiting for an answer at once; default 50. With --profile "
+            "concurrency, the requests of one burst; default 10."
+        ),
+    ] = None,
     slo: Annotated[
         str,
         typer.Option(help="The limits a level must stay within; errors default to 1%."),
@@ -1313,8 +1324,15 @@ def load(
     did not work as the spec says, pages got slower with depth or one was over the latency
     limit, or a list with no paging answered with 1000 items or 1 MB; 2 when a list was not
     read to its end.
+
+    `--profile concurrency` writes: each create, keyed POST and update is sent as a burst of
+    identical or competing requests at once. Exit code 1 when a burst got a server error, a
+    duplicate was created that a lone request is refused, an idempotency key got different
+    answers, or a record holds the values of several updates; 2 when not every write was tried.
     """
     keep = keep_choice(keep_bodies)
+    if max_concurrency is None:
+        max_concurrency = races.DEFAULT_BURST if profile == races.CONCURRENCY else 50
     formats = report or ["stdout"]
     try:
         given = _inputs(config, service, spec=spec)
@@ -1331,7 +1349,8 @@ def load(
             step_seconds=step_seconds,
             hold_seconds=hold_seconds,
             budget_s=load_command.parse_duration(
-                budget or {"soak": "10m", "restart": "3m"}.get(profile, "5m")
+                budget
+                or {"soak": "10m", "restart": "3m", races.CONCURRENCY: "2m"}.get(profile, "5m")
             ),
             max_concurrency=max_concurrency,
             workers=workers,

@@ -196,32 +196,41 @@ def _digest(item: object) -> bytes:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()[:16]
 
 
-class _Reader:
-    """Sends the pages of a run, counts them and keeps the requests worth showing."""
+class Reader:
+    """Sends the requests of a run one by one, counts them and keeps the ones worth showing: the
+    first failure of each class and the slowest answer. Also the sender of `races.py`."""
 
-    def __init__(self, fetch: Fetch, outcome: Outcome, elapsed: Callable[[], float]) -> None:
+    def __init__(
+        self,
+        fetch: Fetch,
+        recorder: Recorder,
+        elapsed: Callable[[], float],
+        *,
+        keep: int | None = None,  # bytes of an answer held; None: `MAX_PAGE_BYTES`
+    ) -> None:
         self._fetch = fetch
-        self._outcome = outcome
+        self._recorder = recorder
         self._elapsed = elapsed
+        self._keep = MAX_PAGE_BYTES if keep is None else keep
         self._failures: dict[str, Kept] = {}
         self._slowest: Kept | None = None
 
-    async def page(
+    async def send(
         self, index: int, operation: CanaryOperation
     ) -> tuple[Fetched | None, str | None, int, float]:
         """(the answer, its error class, the second it was sent in, how long it took in ms)."""
         started = self._elapsed()
-        token = self._outcome.recorder.sent(index, started, target_rps=0)
+        token = self._recorder.sent(index, started, target_rps=0)
         try:
-            fetched = await self._fetch(operation, keep=MAX_PAGE_BYTES)
+            fetched = await self._fetch(operation, keep=self._keep)
         except Exception as fault:  # as in `engine`: counted, and the record is still written
-            _logger.warning("a page could not be read: %s", type(fault).__name__)
+            _logger.warning("a request could not be sent: %s", type(fault).__name__)
             ended = self._elapsed()
-            self._outcome.recorder.done(token, ended, "other")
+            self._recorder.done(token, ended, "other")
             return None, "other", int(started), (ended - started) * 1000
         ended = self._elapsed()
         error = error_class(fetched.reply.status, fetched.reply.no_response)
-        self._outcome.recorder.done(token, ended, error)
+        self._recorder.done(token, ended, error)
         kept = Kept("slowest", int(started), fetched.reply, ended - started)
         if error is not None and len(self._failures) < MAX_EXEMPLARS - 1:
             self._failures.setdefault(error, kept._replace(reason=f"first {error}"))
@@ -236,7 +245,7 @@ class _Reader:
 
 
 async def _walk(
-    reader: _Reader,
+    reader: Reader,
     index: int,
     operation: CanaryOperation,
     walk: Walk,
@@ -257,7 +266,7 @@ async def _walk(
             query[paging.position] = str(position)
         if paging and paging.size_name and paging.size:
             query[paging.size_name] = str(paging.size)
-        fetched, error, second, took = await reader.page(index, replace(operation, query=query))
+        fetched, error, second, took = await reader.send(index, replace(operation, query=query))
         if fetched is None or error is not None:
             walk.failed, walk.ended = (position, error or "other", second), ERROR
             return
@@ -352,7 +361,7 @@ async def run(
     todo = [(o, Walk(o.name, paging_of(spec[o.method, o.template], o))) for o in operations]
     todo.sort(key=lambda pair: pair[1].paging is not None)  # the single reads first: they are short
     outcome.walks = [walk for _, walk in todo]
-    reader = _Reader(fetch, outcome, elapsed)
+    reader = Reader(fetch, outcome.recorder, elapsed)
 
     async def read() -> None:
         for index, (operation, walk) in enumerate(todo):
