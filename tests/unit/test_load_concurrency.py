@@ -699,7 +699,9 @@ def test_the_id_an_answer_gives_its_record() -> None:
     # The record's own id, not that of an object inside it, wherever it comes in the answer.
     assert record_id(b'{"author": {"id": 7}, "id": 42}', "id") == "42"
     assert record_id(b'{"note": {"author": {"slug": "a"}, "slug": "b"}}', "slug") == "b"
-    assert record_id(b'{"a": {"id": 1}, "b": {"id": 2}}', "id") == "1"
+    assert record_id(b'{"a": {"id": 1}, "b": {"id": 2}}', "id") is None  # neither is the record
+    assert record_id(b'{"data": {"note": {"id": 3}}}', "id") == "3"
+    assert record_id(b'{"note": {"uuid": "u", "author": {"id": 7}}}', "noteId") is None
     assert record_id(b'{"id": ".."}', "id") is None  # it would leave the record's path
-    assert record_id(b'{"id": ".", "note": {"id": "n"}}', "id") == "n"
+    assert record_id(b'{"note": {"id": ".."}}', "id") is None
     assert record_id(b'{"author": {"petId": 7}, "id": 42}', "petId") == "42"

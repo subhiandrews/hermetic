@@ -323,24 +323,25 @@ def _normal(name: str) -> str:
 
 def record_id(content: bytes | None, name: str) -> str | None:
     """The id an answer gives its record: the field named as the path parameter is, or `id` for
-    a parameter whose name ends in id, at most two objects deep. The shallowest is taken, so the
-    id of an object inside the record (its author's) is not taken for the record's own."""
+    a parameter whose name ends in id. It is looked for in the answer, then in an object that is
+    the only field of the answer (`{"article": {...}}`), at most two such wrappers deep: never in
+    an object beside the record's fields, whose id (its author's) names another record."""
     wanted = _normal(name)
     names = [wanted, "id"] if wanted.endswith("id") else [wanted]
-    body = _json(content)
-    level: list[dict[Any, Any]] = [body] if isinstance(body, dict) else []
+    found = _json(content)
     for _ in range(_KEY_DEPTH + 1):
-        found = {
+        if not isinstance(found, dict):
+            return None
+        fields = {
             _normal(str(key)): str(item)
-            for each in reversed(level)
-            for key, item in reversed(each.items())
+            for key, item in reversed(found.items())  # reversed, so the first of a name is kept
             if isinstance(item, (str, int))
             and not isinstance(item, bool)
             and str(item).strip(".")  # `.` or `..` would leave the record's path
-        }  # reversed, so the first of a name at this depth is kept
-        if hit := next((found[n] for n in names if n in found), None):
+        }
+        if hit := next((fields[n] for n in names if n in fields), None):
             return hit
-        level = [item for each in level for item in each.values() if isinstance(item, dict)]
+        (found,) = found.values() if len(found) == 1 else [None]
     return None
 
 
