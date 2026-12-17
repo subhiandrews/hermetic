@@ -15,7 +15,7 @@ uv sync --group dev --all-extras
 uv run pytest -n 12 --cov                        # full suite in parallel; fails under 100% line+branch coverage
 uv run pytest tests/unit/test_cli.py::test_version_prints_package_version   # single test
 uv run pytest -m live                            # opt-in tests that call the real Claude API
-uv run pytest -m integration                     # opt-in tests that start real containers (needs Docker)
+uv run pytest -m integration                     # opt-in tests that start real containers (needs Docker) or local services
 uv run ruff check . && uv run ruff format --check .
 uv run mypy                                      # strict, covers src and tests
 docker build -f docker/Dockerfile -t hermetic:dev . && docker run --rm hermetic:dev version
