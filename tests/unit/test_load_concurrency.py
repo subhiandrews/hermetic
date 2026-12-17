@@ -258,6 +258,26 @@ def test_a_service_that_lets_one_in_has_no_finding(
     assert "no race was found in the writes that were tried" in result.output
 
 
+def test_a_password_is_new_for_each_burst_and_the_same_within_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    plain = json.dumps(USER)
+    secret = json.loads(plain.replace('"password": {', '"password": {"format": "password", '))
+    spec = _spec({"/users": {"post": {"requestBody": _json(secret), "responses": OK}}})
+    sent: list[str] = []
+
+    def sign_up(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["user"]["password"])
+        return httpx.Response(201 if len(sent) == 1 else 409)
+
+    for run in ("first", "second"):
+        result, _ = _race(monkeypatch, tmp_path / run, spec, sign_up)
+        assert result.exit_code == 0, result.output
+    first, second = set(sent[:11]), set(sent[11:])
+    assert len(sent) == 22 and len(first) == len(second) == 1  # the requests of a burst alike
+    assert first != second and "string" not in first | second
+
+
 def test_a_duplicate_that_fails_with_a_server_error_is_a_finding(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

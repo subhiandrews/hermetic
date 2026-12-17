@@ -282,10 +282,26 @@ def test_a_bound_too_large_to_sample_is_listed_as_skipped(
 def test_fields_that_may_be_new_each_time_are(tmp_path: Path) -> None:
     schema = {
         "type": "object",
-        "required": ["name", "email", "code", "short", "when", "kind", "n"],
+        "required": [
+            "name",
+            "email",
+            "secret",
+            "long",
+            "mail",
+            "tight",
+            "code",
+            "short",
+            "when",
+            "kind",
+            "n",
+        ],
         "properties": {
             "name": {"type": "string"},
             "email": {"type": "string", "format": "email"},
+            "secret": {"type": "string", "format": "password"},
+            "long": {"type": "string", "minLength": 16, "maxLength": 16},
+            "mail": {"type": "string", "format": "email", "minLength": 28},
+            "tight": {"type": "string", "minLength": 16, "maxLength": 15},
             "code": {"type": "string", "pattern": "^[0-9]+$"},
             "short": {"type": "string", "maxLength": 3},
             "when": {"type": "string", "format": "date"},
@@ -296,7 +312,10 @@ def test_fields_that_may_be_new_each_time_are(tmp_path: Path) -> None:
     }
     source = source_of(tmp_path, "post", body_op("make", schema))
     assert source is not None
-    assert "UNIQUE = [(('name',), 'h{}'), (('email',), 'h{}@example.com')]" in source
+    assert (
+        "UNIQUE = [(('name',), 'h{}'), (('email',), 'h{}@example.com'), (('secret',), 'h{}'), "
+        "(('long',), 'h000{}'), (('mail',), 'h000{}@example.com')]"
+    ) in source
 
 
 def test_case_names_stay_apart(tmp_path: Path) -> None:
