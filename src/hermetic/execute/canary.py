@@ -94,6 +94,7 @@ class CanaryOperation:
     # `strict`: a documented 2xx is healthy. `tolerant`: it asks for an id that cannot exist, and
     # any answer below 500 is healthy (a 404 or 400 is what a service that works answers).
     kind: Literal["strict", "tolerant"] = "strict"
+    body: bytes | None = None  # sent as it is; only a load's writes (`load/races.py`) have one
 
     @property
     def name(self) -> str:
@@ -124,7 +125,7 @@ SIDE_EFFECT_WORDS = frozenset(
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 
 
-def _words(text: str) -> set[str]:
+def name_words(text: str) -> set[str]:
     """The lower-cased words of an id or a path: split on anything that is not a letter or a
     digit, and at camelCase boundaries (`getUserByName` is get, user, by, name). Two words next
     to each other also count as one (`logOut`, `signIn`), so a camelCase spelling is caught."""
@@ -134,7 +135,8 @@ def _words(text: str) -> set[str]:
 
 def looks_like_it_has_an_effect(operation: Operation) -> bool:
     """Whether the operation's id or path names a side effect or a credential mint."""
-    return bool((_words(operation.operation_id) | _words(operation.path)) & SIDE_EFFECT_WORDS)
+    words = name_words(operation.operation_id) | name_words(operation.path)
+    return bool(words & SIDE_EFFECT_WORDS)
 
 
 def _skipped_note(model: ServiceModel) -> str:

@@ -232,15 +232,18 @@ def valid_body(fields: list[tuple[Field, dict[str, Any], bool]]) -> dict[str, An
     return body
 
 
-def unique_fields(schema: dict[str, Any]) -> list[tuple[Field, str]]:
-    """The required string fields that can take a new value each time, as templates.
+def unique_fields(schema: dict[str, Any], *, optional: bool = False) -> list[tuple[Field, str]]:
+    """The required string fields (and the optional ones, with `optional`) that can take a new
+    value each time, as templates.
 
     A service that refuses a duplicate name would otherwise refuse every request after the
     first, whatever is wrong with it.
     """
     found: list[tuple[Field, str]] = []
     for path, sub, required in walk_schema(schema).fields:
-        if not required or _type(sub)[0] != "string" or {"enum", "const", "pattern"} & set(sub):
+        if not (required or optional) or _type(sub)[0] != "string":
+            continue
+        if {"enum", "const", "pattern"} & set(sub):
             continue
         form = sub.get("format")
         template = "h{}@example.com" if form == "email" else "h{}" if form is None else None

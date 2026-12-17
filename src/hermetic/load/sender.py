@@ -272,6 +272,7 @@ class Sender:
             operation.path,
             params={**operation.query, **self._auth.params},
             headers=headers,
+            content=operation.body,
         )
         response: httpx.Response | None = None
         content: bytes | None = None
@@ -305,7 +306,10 @@ class Sender:
             body = omitted
             if response is not None and body is None:
                 body = capture_body(small, self._learn()).text
-            return self._exchange(request, response, body, no_response, duration_ms, sent_at)
+            sent = capture_body(operation.body or b"", self._learn())
+            return self._exchange(
+                request, response, body, no_response, duration_ms, sent_at, sent.text
+            )
 
         status = None if response is None else response.status_code
         held = content if size <= keep else None
@@ -324,6 +328,7 @@ class Sender:
         no_response: NoResponse | None,
         duration_ms: float,
         sent_at: str,
+        request_body: str | None = None,
     ) -> Exchange:
         url = str(request.url)
         self._learn()
@@ -334,7 +339,7 @@ class Sender:
             method=request.method,
             url=mask_secrets(redact_url(url), self._secrets),
             request_headers=self._headers(request.headers),
-            request_body=None,
+            request_body=request_body,
             status_code=None if response is None else response.status_code,
             response_headers={} if response is None else self._headers(response.headers),
             response_body=body,
@@ -364,5 +369,8 @@ class Sender:
                 "response_body": None
                 if exchange.response_body is None
                 else mask_secrets(exchange.response_body, known),
+                "request_body": None
+                if exchange.request_body is None
+                else mask_secrets(exchange.request_body, known),
             }
         )

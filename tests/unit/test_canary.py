@@ -37,11 +37,11 @@ from hermetic.execute.canary import (
     CanaryWatch,
     ProbeBudget,
     _candidate,
-    _words,
     choose_canary,
     choose_tolerant,
     has_default_credential,
     looks_like_it_has_an_effect,
+    name_words,
     no_answer_kind,
     unavailable,
 )
@@ -1364,11 +1364,11 @@ def test_the_reason_does_not_mention_names_when_none_was_skipped(tmp_path: Path)
 
 
 def test_whole_words_only_so_an_innocent_name_is_not_excluded(tmp_path: Path) -> None:
-    assert {"get", "user", "by", "name"} <= _words("getUserByName")
-    assert {"users", "user", "id"} <= _words("/users/{userId}")
-    assert "token" not in _words("/users/{userId}")
-    assert {"pet", "id"} <= _words("/pet/{petId}")
-    assert "login" in _words("/user/login")
+    assert {"get", "user", "by", "name"} <= name_words("getUserByName")
+    assert {"users", "user", "id"} <= name_words("/users/{userId}")
+    assert "token" not in name_words("/users/{userId}")
+    assert {"pet", "id"} <= name_words("/pet/{petId}")
+    assert "login" in name_words("/user/login")
     paths = {
         "/users/{userId}": get(param("userId", "path", {"type": "integer"})),
         "/pet/{petId}": get(param("petId", "path", {"type": "integer"})),

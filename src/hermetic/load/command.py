@@ -38,7 +38,7 @@ from hermetic.execute import ExecuteError
 from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest import ServiceModel
-from hermetic.load import detect, engine, pages
+from hermetic.load import detect, engine, pages, races
 from hermetic.load.chaos import ACT_TIMEOUT_S, Chaos, load_chaos_target
 from hermetic.load.metrics import MEMORY, MetricSource, MetricSourceError, load_metric_source
 from hermetic.load.pages import VOLUME
@@ -51,6 +51,7 @@ from hermetic.load.profile import (
     least_step_budget,
     plan,
 )
+from hermetic.load.races import CONCURRENCY
 from hermetic.load.sender import PREFLIGHT_S, LeftOut, Sender
 from hermetic.load.workers import (
     MAX_WORKERS,
@@ -72,6 +73,7 @@ KINDS = {
     "soak": "soak",
     RESTART: "recovery",
     VOLUME: VOLUME,
+    CONCURRENCY: CONCURRENCY,
 }  # of a run, by the shape of its profile
 CHAOS_S = 2 * ACT_TIMEOUT_S  # of the budget, set aside for the kill and the start at their slowest
 MAX_BUDGET_S = float(MAX_SERIES)  # the record holds a bucket a second
@@ -196,14 +198,18 @@ def make_plan(settings: Settings) -> Plan:
     )
 
 
+UNPACED = {
+    VOLUME: "--profile volume reads one page at a time",
+    CONCURRENCY: "--profile concurrency sends bursts of writes",
+}  # the profiles that send at no rate, and what they do instead
+
+
 def check(settings: Settings) -> None:
     """Refuse what cannot be run, before any request: `ValueError` says why."""
-    if settings.shape != VOLUME:
+    if settings.shape not in UNPACED:
         make_plan(settings)
     elif settings.metrics or settings.chaos or settings.workers:
-        raise ValueError(
-            "--profile volume reads one page at a time: it takes no --metrics, --chaos or --workers"
-        )
+        raise ValueError(f"{UNPACED[settings.shape]}: it takes no --metrics, --chaos or --workers")
 
 
 def _preflight_s(budget_s: float) -> float:
@@ -216,14 +222,14 @@ def command_line(settings: Settings) -> str:
     if settings.service:
         words += ["--service", settings.service]
     words += ["--profile", settings.shape]
-    paced = settings.shape != VOLUME  # a volume run sends one request at a time, at no rate
+    paced = settings.shape not in UNPACED
     if paced:
         words += ["--start-rps", f"{settings.start_rps:g}", "--max-rps", f"{settings.max_rps:g}"]
         words += ["--step-seconds", f"{settings.step_seconds:g}"]
     if paced and settings.hold_seconds:
         words += ["--hold-seconds", f"{settings.hold_seconds:g}"]
     words += ["--budget", f"{settings.budget_s:g}s", "--slo", settings.slo]
-    if paced:
+    if paced or settings.shape == CONCURRENCY:  # a concurrency run's burst
         words += ["--max-concurrency", str(settings.max_concurrency)]
     if settings.workers:
         words += ["--workers", str(settings.workers)]
@@ -531,6 +537,75 @@ async def _run_volume(
     )
 
 
+async def _run_concurrency(
+    settings: Settings,
+    model: ServiceModel,
+    service: str,
+    credentials: Auth | None,
+    say: Callable[[str], None],
+    clock: engine.Clock | None,
+    transport: httpx.AsyncBaseTransport | None,
+) -> LoadRun:
+    """Race the spec's writes (`races.py`) and return the record."""
+    writes, left_out = races.plan(model, has_credential=credentials is not None)
+    if not writes:
+        named = "; ".join(left_out[:_NOTED]) or "it has no POST or PUT with a JSON body"
+        raise ValueError(f"the spec has no write that can be raced: {named}"[:MAX_TEXT])
+    started_at = datetime.now(UTC)
+    started = time.monotonic()
+    async with Sender(
+        [write.base for write in writes],
+        settings.target,
+        credentials or Auth({}, {}, frozenset(), ()),
+        max_concurrency=settings.max_concurrency,
+        transport=transport,
+    ) as sender:
+        say(
+            f"racing {len(writes)} write(s), {settings.max_concurrency} requests at once, up to "
+            f"{settings.budget_s:.0f}s; the records made are left in the service (Ctrl-C stops "
+            "and keeps the results)"
+        )
+        outcome = await races.run(
+            writes,
+            sender.fetch,
+            burst=settings.max_concurrency,
+            budget_s=settings.budget_s - (time.monotonic() - started),
+            clock=clock or engine.MonotonicClock(),
+            say=say,
+        )
+        exemplars = _exemplars(outcome.kept, sender)
+        login_problem = sender.login_problem
+    again = _bounded(command_line(settings))
+    found = races.findings(outcome, again)
+    series, series_omitted = outcome.recorder.buckets()
+    return LoadRun(
+        load_id=new_run_id(started_at),
+        service=service,
+        kind=CONCURRENCY,
+        target=redact_url(settings.target),
+        started_at=started_at.isoformat(),
+        finished_at=datetime.now(UTC).isoformat(),
+        tool_version=__version__,
+        budget_s=settings.budget_s,
+        elapsed_s=time.monotonic() - started if clock is None else outcome.elapsed_s,
+        partial=outcome.partial,
+        stopped_because=outcome.stopped_because,
+        profile=LoadProfile(
+            shape=CONCURRENCY,
+            max_concurrency=settings.max_concurrency,
+            slo=settings.limits,
+            operations=[write.name[:MAX_TITLE] for write in writes][:MAX_ITEMS],
+            command=again,
+        ),
+        series=series,
+        findings=found[:MAX_FINDINGS],
+        exemplars=exemplars,
+        notes=[*_notes([], login_problem, len(writes)), *races.notes(outcome, left_out)],
+        series_omitted=series_omitted,
+        findings_omitted=max(0, len(found) - MAX_FINDINGS),
+    )
+
+
 async def run_load(
     settings: Settings,
     model: ServiceModel,
@@ -545,6 +620,9 @@ async def run_load(
 ) -> LoadRun:
     """Load the target and return the record. `ValueError` when there is nothing to load, and
     `AuthError` when the login fails."""
+    if settings.shape == CONCURRENCY:  # writes, not the safe reads
+        check(settings)
+        return await _run_concurrency(settings, model, service, credentials, say, clock, transport)
     operations = safe_reads(model, has_credential=credentials is not None)
     if not operations:
         raise ValueError(
