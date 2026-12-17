@@ -38,9 +38,10 @@ from hermetic.execute import ExecuteError
 from hermetic.execute.auth import Auth
 from hermetic.execute.canary import CanaryOperation, safe_reads
 from hermetic.ingest import ServiceModel
-from hermetic.load import detect, engine
+from hermetic.load import detect, engine, pages
 from hermetic.load.chaos import ACT_TIMEOUT_S, Chaos, load_chaos_target
 from hermetic.load.metrics import MEMORY, MetricSource, MetricSourceError, load_metric_source
+from hermetic.load.pages import VOLUME
 from hermetic.load.profile import (
     GENERATOR_LIMIT,
     RECOVERED,
@@ -67,7 +68,11 @@ from hermetic.runner import new_run_id
 from hermetic.text import printable
 
 KIND = "stress"
-KINDS = {"soak": "soak", RESTART: "recovery"}  # of a run, by the shape of its profile
+KINDS = {
+    "soak": "soak",
+    RESTART: "recovery",
+    VOLUME: VOLUME,
+}  # of a run, by the shape of its profile
 CHAOS_S = 2 * ACT_TIMEOUT_S  # of the budget, set aside for the kill and the start at their slowest
 MAX_BUDGET_S = float(MAX_SERIES)  # the record holds a bucket a second
 MAX_RPS = 5000.0
@@ -191,6 +196,16 @@ def make_plan(settings: Settings) -> Plan:
     )
 
 
+def check(settings: Settings) -> None:
+    """Refuse what cannot be run, before any request: `ValueError` says why."""
+    if settings.shape != VOLUME:
+        make_plan(settings)
+    elif settings.metrics or settings.chaos or settings.workers:
+        raise ValueError(
+            "--profile volume reads one page at a time: it takes no --metrics, --chaos or --workers"
+        )
+
+
 def _preflight_s(budget_s: float) -> float:
     return min(PREFLIGHT_S, budget_s * PREFLIGHT_SHARE)
 
@@ -201,12 +216,15 @@ def command_line(settings: Settings) -> str:
     if settings.service:
         words += ["--service", settings.service]
     words += ["--profile", settings.shape]
-    words += ["--start-rps", f"{settings.start_rps:g}", "--max-rps", f"{settings.max_rps:g}"]
-    words += ["--step-seconds", f"{settings.step_seconds:g}"]
-    if settings.hold_seconds:
+    paced = settings.shape != VOLUME  # a volume run sends one request at a time, at no rate
+    if paced:
+        words += ["--start-rps", f"{settings.start_rps:g}", "--max-rps", f"{settings.max_rps:g}"]
+        words += ["--step-seconds", f"{settings.step_seconds:g}"]
+    if paced and settings.hold_seconds:
         words += ["--hold-seconds", f"{settings.hold_seconds:g}"]
     words += ["--budget", f"{settings.budget_s:g}s", "--slo", settings.slo]
-    words += ["--max-concurrency", str(settings.max_concurrency)]
+    if paced:
+        words += ["--max-concurrency", str(settings.max_concurrency)]
     if settings.workers:
         words += ["--workers", str(settings.workers)]
     if settings.metrics:
@@ -444,6 +462,75 @@ def _pointed(finding: LoadFinding, exemplars: list[LoadExemplar]) -> LoadFinding
     return finding
 
 
+async def _run_volume(
+    settings: Settings,
+    model: ServiceModel,
+    service: str,
+    operations: list[CanaryOperation],
+    credentials: Auth | None,
+    say: Callable[[str], None],
+    clock: engine.Clock | None,
+    transport: httpx.AsyncBaseTransport | None,
+) -> LoadRun:
+    """Page through what the service holds (`pages.py`) and return the record."""
+    started_at = datetime.now(UTC)
+    started = time.monotonic()
+    async with Sender(
+        operations,
+        settings.target,
+        credentials or Auth({}, {}, frozenset(), ()),
+        max_concurrency=1,
+        transport=transport,
+    ) as sender:
+        left_out = await sender.preflight(_preflight_s(settings.budget_s))
+        for item in left_out:
+            say(f"not read: {item.operation} ({item.why})")
+        read = [_operation_name(o) for o in sender.operations]
+        say(
+            f"reading {len(read)} operation(s), up to {settings.budget_s:.0f}s "
+            "(Ctrl-C stops and keeps the results)"
+        )
+        outcome = await pages.run(
+            sender.operations,
+            model,
+            sender.fetch,
+            budget_s=settings.budget_s - (time.monotonic() - started),
+            clock=clock or engine.MonotonicClock(),
+            say=say,
+        )
+        exemplars = _exemplars(outcome.kept, sender)
+        login_problem = sender.login_problem
+    again = _bounded(command_line(settings))
+    found = pages.findings(outcome.walks, settings.limits, again)
+    series, series_omitted = outcome.recorder.buckets()
+    return LoadRun(
+        load_id=new_run_id(started_at),
+        service=service,
+        kind=VOLUME,
+        target=redact_url(settings.target),
+        started_at=started_at.isoformat(),
+        finished_at=datetime.now(UTC).isoformat(),
+        tool_version=__version__,
+        budget_s=settings.budget_s,
+        elapsed_s=time.monotonic() - started if clock is None else outcome.elapsed_s,
+        partial=outcome.partial,
+        stopped_because=outcome.stopped_because,
+        profile=LoadProfile(
+            shape=VOLUME,
+            max_concurrency=1,
+            slo=settings.limits,
+            operations=read[:MAX_ITEMS],
+            command=again,
+        ),
+        series=series,
+        findings=[_pointed(f, exemplars) for f in found[:MAX_FINDINGS]],
+        exemplars=exemplars,
+        notes=[*_notes(left_out, login_problem, len(read)), *pages.notes(outcome.walks)],
+        series_omitted=series_omitted,
+        findings_omitted=max(0, len(found) - MAX_FINDINGS),
+    )
+
+
 async def run_load(
     settings: Settings,
     model: ServiceModel,
@@ -464,6 +551,13 @@ async def run_load(
             "the spec has no operation that is safe to load: a GET whose parameters it gives "
             "values for"
         )
+    if len(redact_url(settings.target)) > MAX_TEXT:  # found out before the load, not after
+        raise ValueError(f"--target is longer than the {MAX_TEXT} characters a record holds")
+    if settings.shape == VOLUME:
+        check(settings)
+        return await _run_volume(
+            settings, model, service, operations, credentials, say, clock, transport
+        )
     planned = make_plan(settings)
     source = None  # built on a thread: finding the container takes `docker` a few seconds
     if settings.metrics is not None:
@@ -473,8 +567,6 @@ async def run_load(
     if settings.chaos is not None:
         chaos = Chaos(await asyncio.to_thread(load_chaos_target, settings.chaos), label, say)
     before = engine.nothing if chaos is None else chaos.before
-    if len(redact_url(settings.target)) > MAX_TEXT:  # found out before the load, not after
-        raise ValueError(f"--target is longer than the {MAX_TEXT} characters a record holds")
     auth = credentials or Auth({}, {}, frozenset(), ())
     started_at = datetime.now(UTC)
     started = time.monotonic()

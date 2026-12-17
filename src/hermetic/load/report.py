@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hermetic.contract.load import LoadRun
+from hermetic.load.pages import VOLUME
 from hermetic.load.profile import GENERATOR_LIMIT, RECOVERED
 from hermetic.report.markdown import _escape, _fence
 
@@ -31,6 +32,8 @@ def _nothing_found(run: LoadRun) -> str:
         if run.stopped_because == RECOVERED:
             return "the service came back within its limits"
         return "the restart was not seen through, so nothing is known of the recovery"
+    if run.kind == VOLUME:
+        return "nothing was found in the lists that were read"
     reached = "reached" if run.stopped_because == GENERATOR_LIMIT else "run"
     return f"no limit was broken at the rates that were {reached}"
 

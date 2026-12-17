@@ -45,6 +45,7 @@ describe("Trends", () => {
     stub([
       load({ load_id: "s", kind: "soak", memory_start_bytes: 1048576, memory_end_bytes: 3145728 }),
       load({ load_id: "r", kind: "recovery", stopped_because: "recovered" }),
+      load({ load_id: "v", kind: "volume" }),
       load({ load_id: "a" }),
     ]);
     renderApp(URL);
@@ -68,6 +69,8 @@ describe("Trends", () => {
     expect(within(soak).queryByRole("img", { name: /^Peak rate/ })).not.toBeInTheDocument();
     const recovery = screen.getByRole("region", { name: "Recovery runs" });
     expect(within(recovery).queryByRole("img", { name: /^Peak rate/ })).not.toBeInTheDocument();
+    const volume = screen.getByRole("region", { name: "Volume runs" });
+    expect(within(volume).queryByRole("img", { name: /^Peak rate/ })).not.toBeInTheDocument();
   });
 
   it("opens a run with Enter and from the table", async () => {

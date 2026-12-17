@@ -58,7 +58,7 @@ export function LoadsPage() {
       />
       <div>
         <h1>Load runs</h1>
-        <p className="lead">Stress, soak and recovery runs of {service}, newest first.</p>
+        <p className="lead">Stress, soak, recovery and volume runs of {service}, newest first.</p>
         <Link className="back" to={trendsPath(service)}>
           Trends →
         </Link>

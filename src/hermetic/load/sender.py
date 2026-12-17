@@ -90,22 +90,28 @@ async def _on_a_thread(work: Callable[[], None]) -> None:
     await done
 
 
-async def _read(response: httpx.Response) -> tuple[bytes, str | None]:
-    """(the body, None), or (nothing, why it is not kept). It is read to its end, so the time
-    includes it, but no more than the cap is held and nothing is decompressed."""
+class Fetched(NamedTuple):
+    """One answer with its body, for a caller that reads what came back (`pages.py`)."""
+
+    reply: Reply
+    content: bytes | None  # None: no answer, compressed, or more than was asked to be held
+    size: int  # of the body as it was sent, in bytes
+
+
+async def _read(response: httpx.Response, keep: int) -> tuple[bytes | None, int, bool]:
+    """(the body, its size, whether it is plain). It is read to its end, so the time includes it,
+    but no more than `keep` bytes are held (None past that) and nothing is decompressed."""
     plain = response.headers.get("content-encoding", "identity").lower() == "identity"
     chunks = response.aiter_bytes() if plain else response.aiter_raw()
     kept = bytearray()
     size = 0
     async for chunk in chunks:
         size += len(chunk)
-        if plain and size <= MAX_BODY_CHARS:
+        if plain and size <= keep:
             kept += chunk
-    if not plain:
-        return b"", f"<{size} bytes of compressed data, not kept>"
-    if size > MAX_BODY_CHARS:  # a part of a body cannot be masked by its fields
-        return b"", f"<{size} bytes, too large to keep>"
-    return bytes(kept), None
+        else:
+            kept.clear()
+    return (bytes(kept) if plain and size <= keep else None), size, plain
 
 
 class Sender:
@@ -217,7 +223,7 @@ class Sender:
         async def refusal(operation: CanaryOperation) -> str | None:
             try:
                 async with asyncio.timeout_at(deadline), gate:
-                    reply = await self._request(operation)
+                    reply = (await self._request(operation)).reply
             except TimeoutError:
                 return "not checked in time"
             except Exception as fault:  # an example in the spec that cannot be sent, say
@@ -242,9 +248,13 @@ class Sender:
         return left_out
 
     async def __call__(self) -> Reply:
-        return await self._request(next(self._turn))
+        return (await self._request(next(self._turn))).reply
 
-    async def _request(self, operation: CanaryOperation) -> Reply:
+    async def fetch(self, operation: CanaryOperation, *, keep: int) -> Fetched:
+        """Send `operation` as it is given and hand back its body too, up to `keep` bytes."""
+        return await self._request(operation, keep)
+
+    async def _request(self, operation: CanaryOperation, keep: int = MAX_BODY_CHARS) -> Fetched:
         self._keep_fresh()
         trace_id = new_trace_id()
         headers = httpx.Headers(operation.headers)
@@ -264,7 +274,8 @@ class Sender:
             headers=headers,
         )
         response: httpx.Response | None = None
-        content, omitted = b"", None
+        content: bytes | None = None
+        size, plain = 0, True
         no_response: NoResponse | None = None
         sent_at = datetime.now(UTC).isoformat()
         started = time.perf_counter()
@@ -272,7 +283,7 @@ class Sender:
         try:
             answer = await client.send(request, stream=True)
             try:
-                content, omitted = await _read(answer)
+                content, size, plain = await _read(answer, max(keep, MAX_BODY_CHARS))
             finally:
                 await answer.aclose()
             response = answer
@@ -283,14 +294,22 @@ class Sender:
             self._busy[slot] -= 1
         duration_ms = (time.perf_counter() - started) * 1000
 
+        omitted: str | None = None
+        if not plain:
+            omitted = f"<{size} bytes of compressed data, not kept>"
+        elif size > MAX_BODY_CHARS:  # a part of a body cannot be masked by its fields
+            omitted = f"<{size} bytes, too large to keep>"
+        small = content if content is not None and omitted is None else b""
+
         def exchange() -> Exchange:
             body = omitted
             if response is not None and body is None:
-                body = capture_body(content, self._learn()).text
+                body = capture_body(small, self._learn()).text
             return self._exchange(request, response, body, no_response, duration_ms, sent_at)
 
         status = None if response is None else response.status_code
-        return Reply(status, no_response, trace_id, exchange)
+        held = content if size <= keep else None
+        return Fetched(Reply(status, no_response, trace_id, exchange), held, size)
 
     def _learn(self) -> Secrets:
         """The values to hide, with every token received by now."""
