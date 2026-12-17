@@ -273,13 +273,17 @@ def test_a_duplicate_that_fails_with_a_server_error_is_a_finding(
     assert found.evidence[1] == "the same request alone after them was answered 500"
 
 
-def test_a_lone_repeat_that_fails_is_not_a_failure_of_the_burst(
+def test_a_lone_repeat_that_fails_is_said_apart_from_the_burst(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     users = Users(atomic=True, duplicate=500)
     result, saved = _race(monkeypatch, tmp_path, USERS, users, "--max-concurrency", "1")
-    assert result.exit_code == 0, result.output
-    assert saved.findings == []
+    assert result.exit_code == 1, result.output
+    (found,) = saved.findings
+    assert (found.kind, found.title) == (
+        "burst_error",
+        "POST /users: the same request sent alone after a burst failed (500)",
+    )
 
 
 def test_a_body_with_nothing_unique_is_accepted_every_time_and_is_no_finding(

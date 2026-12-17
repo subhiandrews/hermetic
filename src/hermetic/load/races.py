@@ -18,7 +18,8 @@ consent: the records it makes are left in the service. A burst is `--max-concurr
   (a slug made from a title) is left as it is in the race, or the first update to land would
   move the record from under the others.
 
-In each, an answer of 5xx (or 401, 403, 408, 429) or none at all is a `burst_error`. Writes are
+In each, an answer of 5xx (or 401, 403, 408, 429) or none at all is a `burst_error`, counted
+apart when it is the lone repeat's. Writes are
 judged by their names, as the canary's reads are: one whose name suggests an effect beyond its
 record is left out, by the canary's words (a login, a reset) and by `WRITE_EFFECT_WORDS` (a
 credential, a payment, a message sent to someone), plurals included (`POST /api-keys`).
@@ -585,11 +586,18 @@ def findings(outcome: Outcome, repro: str | None) -> list[LoadFinding]:
             evidence.append(f"the same request alone after them was answered {result.lone}")
         if failed := result.in_burst:
             size = result.sent if write.check == UPDATE else result.sent - 1  # not the lone one
+            title = (
+                f"{sum(failed.values())} of {size} requests sent at once failed "
+                f"({', '.join(sorted(failed))})"
+            )
+        else:  # only the lone repeat, if any, failed
+            failed = result.failed
+            title = f"the same request sent alone after a burst failed ({', '.join(failed)})"
+        if failed:
             add(
                 0,
                 "burst_error",
-                f"{sum(failed.values())} of {size} requests sent at once failed "
-                f"({', '.join(sorted(failed))})",
+                title,
                 result.at_second,
                 exemplar=failures.get(f"first {sorted(failed)[0]}"),
                 evidence=evidence,
