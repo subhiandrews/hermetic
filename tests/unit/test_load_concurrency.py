@@ -158,8 +158,12 @@ class Notes:
         reads: int = 200,
         refuse: int = 0,
         history: bool = False,
+        moves: bool = False,
+        large: bool = False,
     ) -> None:
         self.torn = torn
+        self.moves = moves
+        self.large = large
         self.history = history
         self.titles: list[str] = []
         self.renames = renames
@@ -178,8 +182,10 @@ class Notes:
             return httpx.Response(404)
         if request.method == "GET":
             kept = self.titles if self.history else ["a"]
+            pad = "x" * MAX_ANSWER_BYTES * self.large
             return httpx.Response(
-                self.reads, json={"note": {"slug": slug, "tags": kept, "views": 1, **note}}
+                self.reads,
+                json={"note": {"slug": slug, "tags": kept, "views": 1, "pad": pad, **note}},
             )
         sent = json.loads(request.content)["note"]
         if self.refuse:
@@ -190,8 +196,8 @@ class Notes:
         for _ in range(10 - self.updates if self.torn else 0):
             await asyncio.sleep(0)
         note["text"] = sent.get("text", note["text"])
-        if self.renames:
-            slug = note["title"]
+        if self.renames or (self.moves and self.updates == 1):
+            slug = note["title"] if self.renames else f"{slug}-2"
             self.notes = {slug: note}
         return httpx.Response(200, json={"note": {"slug": slug, **note}})
 
@@ -261,10 +267,19 @@ def test_a_duplicate_that_fails_with_a_server_error_is_a_finding(
     (found,) = saved.findings
     assert (found.kind, found.title) == (
         "burst_error",
-        "POST /users: 4 of 5 requests sent at once failed (500)",
+        "POST /users: 3 of 4 requests sent at once failed (500)",
     )
     assert saved.exemplars[found.exemplar or 0].reason == "first 500"
     assert found.evidence[1] == "the same request alone after them was answered 500"
+
+
+def test_a_lone_repeat_that_fails_is_not_a_failure_of_the_burst(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    users = Users(atomic=True, duplicate=500)
+    result, saved = _race(monkeypatch, tmp_path, USERS, users, "--max-concurrency", "1")
+    assert result.exit_code == 0, result.output
+    assert saved.findings == []
 
 
 def test_a_body_with_nothing_unique_is_accepted_every_time_and_is_no_finding(
@@ -334,6 +349,25 @@ def test_updates_written_whole_are_no_finding(
     result, saved = _race(monkeypatch, tmp_path, NOTES, Notes())
     assert result.exit_code == 0, result.output
     assert saved.findings == []
+
+
+def test_an_update_that_moves_its_record_is_raced_where_the_record_went(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, saved = _race(monkeypatch, tmp_path, NOTES, Notes(moves=True))
+    assert result.exit_code == 0, result.output
+    assert saved.notes[1] == "PUT /notes/{slug}: 10 updates sent at once: 10 accepted"
+
+
+def test_a_record_too_large_to_read_back_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, saved = _race(monkeypatch, tmp_path, NOTES, Notes(torn=True, large=True))
+    assert result.exit_code == 0, result.output
+    assert saved.notes[1] == (
+        "PUT /notes/{slug}: 10 updates sent at once: 10 accepted; 1 read-back(s) too large or "
+        "compressed to compare"
+    )
 
 
 def test_values_a_record_keeps_in_a_list_are_not_a_mixed_update(
@@ -516,8 +550,23 @@ def test_a_body_that_cannot_be_built_is_left_out(
 
     monkeypatch.setattr(races, "_body", body)
     writes, left_out = races.plan(_model(tmp_path, NOTES), has_credential=False)
-    assert any(why.endswith(": its body could not be built from the spec") for why in left_out)
+    assert any(why.endswith(": its request could not be built from the spec") for why in left_out)
     assert len(writes) == (0 if broken == "title" else 1)
+
+
+def test_a_request_that_cannot_be_built_is_left_out(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def request(*_: Any, **__: Any) -> Any:
+        raise ProvisionError("a bound in the spec is too large to sample")
+
+    monkeypatch.setattr(races, "_request", request)
+    writes, left_out = races.plan(_model(tmp_path, NOTES), has_credential=False)
+    assert writes == []
+    assert left_out == [
+        "POST /notes: its request could not be built from the spec",
+        "PUT /notes/{slug}: no create that is raced makes its record (a POST to /notes)",
+    ]
 
 
 def test_a_spec_with_nothing_to_race_is_refused(
@@ -614,7 +663,7 @@ def test_a_fault_is_a_failure_of_the_burst(tmp_path: Path) -> None:
         return _fetched(201)
 
     (found,) = races.findings(_run(tmp_path, fetch), "again")
-    assert found.title == "POST /users: 1 of 3 requests sent at once failed (other)"
+    assert found.title == "POST /users: 1 of 2 requests sent at once failed (other)"
     assert (found.repro, found.exemplar) == ("again", None)  # a fault has no request to show
 
 
@@ -647,4 +696,6 @@ def test_the_id_an_answer_gives_its_record() -> None:
     assert record_id(b'{"author": {"id": 7}, "id": 42}', "id") == "42"
     assert record_id(b'{"note": {"author": {"slug": "a"}, "slug": "b"}}', "slug") == "b"
     assert record_id(b'{"a": {"id": 1}, "b": {"id": 2}}', "id") == "1"
+    assert record_id(b'{"id": ".."}', "id") is None  # it would leave the record's path
+    assert record_id(b'{"id": ".", "note": {"id": "n"}}', "id") == "n"
     assert record_id(b'{"author": {"petId": 7}, "id": 42}', "petId") == "42"

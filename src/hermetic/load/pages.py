@@ -197,8 +197,9 @@ def _digest(item: object) -> bytes:
 
 
 class Reader:
-    """Sends the requests of a run one by one, counts them and keeps the ones worth showing: the
-    first failure of each class and the slowest answer. Also the sender of `races.py`."""
+    """Sends the requests of a run, counts them and keeps the ones worth showing: the first
+    failure of each class and the slowest answer. A volume run sends one at a time; `races.py`
+    sends its bursts through it at once."""
 
     def __init__(
         self,

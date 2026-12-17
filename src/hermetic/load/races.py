@@ -74,7 +74,7 @@ _KEPT_FAILURES = MAX_EXEMPLARS // 2  # the rest of the exemplars show the findin
 _HEADERS_LEFT_OUT = frozenset({"content-type", "content-length", "host"})
 _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
 # A write whose id or path holds one of these (or its plural) mints a credential, moves money,
-# reaches someone outside the service or sets off work: eleven of it are not sent.
+# reaches someone outside the service or sets off work: it is not raced.
 WRITE_EFFECT_WORDS = frozenset(
     {
         "token", "key", "apikey", "secret", "credential", "password", "session", "otp",
@@ -120,7 +120,8 @@ class Result:
     refused: Counter[int] = field(default_factory=Counter)  # other answers, by status
     lone: int | None = None  # the repeat on its own: its status
     answers: int = 0  # keyed: different successful answers, the lone repeat's included
-    unheld: int = 0  # keyed: successful answers too large or compressed to compare
+    unheld: int = 0  # keyed: answers, update: read-backs, too large or compressed to compare
+    in_burst: Counter[str] = field(default_factory=Counter)  # the failures of the burst alone
     mixed: int = 0  # update: requests whose values one record read back holds, at most
     at_second: int = 0
     shown: Kept | None = None  # the request that shows its finding
@@ -263,13 +264,13 @@ def plan(model: ServiceModel, *, has_credential: bool) -> tuple[list[Write], lis
 def _write(operation: Operation, name: str, carriers: frozenset[str]) -> Write | str:
     schema = _schema(operation)
     assert schema is not None  # `_unfit` saw it
-    base = _request(operation, carriers, write=True)
-    if base is None:
-        return "a required query parameter is a list"
     try:
+        base = _request(operation, carriers, write=True)
         body = _body(schema)
     except ProvisionError:
-        return "its body could not be built from the spec"
+        return "its request could not be built from the spec"
+    if base is None:
+        return "a required query parameter is a list"
     key = key_header(operation)
     check = KEYED if key else CREATE
     return Write(check, name, base, body, tuple(unique_fields(schema)), key=key)
@@ -297,14 +298,14 @@ def _update(
     fields = tuple(unique_fields(schema, optional=True))
     if not fields:
         return "no free-text field tells one update from another"
-    base = _request(operation, carriers, write=True)
-    back = _request(read, carriers, write=False)
-    if base is None or back is None:
-        return "a required query parameter is a list"
     try:
+        base = _request(operation, carriers, write=True)
+        back = _request(read, carriers, write=False)
         body = _body(schema)
     except ProvisionError:
-        return "its body could not be built from the spec"
+        return "its request could not be built from the spec"
+    if base is None or back is None:
+        return "a required query parameter is a list"
     return Write(UPDATE, name, base, body, fields, creator=creator, read=back, id_name=ids[0])
 
 
@@ -332,7 +333,9 @@ def record_id(content: bytes | None, name: str) -> str | None:
             _normal(str(key)): str(item)
             for each in reversed(level)
             for key, item in reversed(each.items())
-            if isinstance(item, (str, int)) and not isinstance(item, bool)
+            if isinstance(item, (str, int))
+            and not isinstance(item, bool)
+            and str(item).strip(".")  # `.` or `..` would leave the record's path
         }  # reversed, so the first of a name at this depth is kept
         if hit := next((found[n] for n in names if n in found), None):
             return hit
@@ -405,6 +408,7 @@ class _Race:
     async def _burst(self, result: Result, operations: Sequence[CanaryOperation]) -> list[Answer]:
         answers = list(await asyncio.gather(*(self.one(o, result) for o in operations)))
         result.at_second = min(second for _, second in answers)
+        result.in_burst = Counter(result.failed)
         return answers
 
     async def _create(self, result: Result) -> None:
@@ -451,6 +455,7 @@ class _Race:
             result.why_not = f"one update alone was answered {_status(alone)}"
             return
         record = record_id(alone.content, write.id_name) or record
+        path = _fill(write.base.path, {write.id_name: record})
         naming = [f for f in write.fields if values[f[0]] in record]
         if len(naming) == len(write.fields):
             result.why_not = f"every free-text field it takes names the record ({write.id_name})"
@@ -458,7 +463,6 @@ class _Race:
         if naming:
             result.fixed = tuple(".".join(path) for path, _ in naming)
             write = replace(write, fields=tuple(f for f in write.fields if f not in naming))
-            path = _fill(write.base.path, {write.id_name: record})
         requests, marks = [], []
         for _ in range(self._size):
             sent, values = body_of(write, _fresh())
@@ -473,6 +477,7 @@ class _Race:
         read_back: list[tuple[int, Answer]] = []
         for where in list(dict.fromkeys([n for n in named if n] or [record]))[:READ_BACK]:
             back = await self.one(replace(read, path=_fill(read.path, {write.id_name: where})))
+            result.unheld += sum(1 for f, _ in _accepted([back]) if f.content is None)
             held = {s for f, _ in _accepted([back]) for s in _strings(_json(f.content))}
             read_back.append((sum(1 for values in marks if values & held), back))
         result.mixed, back = max(read_back, key=lambda pair: pair[0])
@@ -551,6 +556,8 @@ def line(result: Result) -> str:
             said += f"; {', '.join(result.fixed)} left as it was, as it names the record"
         if result.single:
             said += "; one free-text field was varied, which cannot be torn: not read back"
+        if result.unheld:
+            said += f"; {result.unheld} read-back(s) too large or compressed to compare"
     else:
         burst = result.sent - 1
         said = f"{burst} sent at once, then 1 alone: {_statuses(result)}; alone: {result.lone}"
@@ -576,14 +583,15 @@ def findings(outcome: Outcome, repro: str | None) -> list[LoadFinding]:
         evidence = [_statuses(result)]
         if write.check != UPDATE:
             evidence.append(f"the same request alone after them was answered {result.lone}")
-        if result.failed:
+        if failed := result.in_burst:
+            size = result.sent if write.check == UPDATE else result.sent - 1  # not the lone one
             add(
                 0,
                 "burst_error",
-                f"{sum(result.failed.values())} of {result.sent} requests sent at once failed "
-                f"({', '.join(sorted(result.failed))})",
+                f"{sum(failed.values())} of {size} requests sent at once failed "
+                f"({', '.join(sorted(failed))})",
                 result.at_second,
-                exemplar=failures.get(f"first {sorted(result.failed)[0]}"),
+                exemplar=failures.get(f"first {sorted(failed)[0]}"),
                 evidence=evidence,
                 probable_causes=[
                     "a unique constraint the code does not catch when two inserts race",
