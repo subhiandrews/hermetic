@@ -237,7 +237,9 @@ def unique_fields(schema: dict[str, Any], *, optional: bool = False) -> list[tup
     value each time, as templates.
 
     A service that refuses a duplicate name would otherwise refuse every request after the
-    first, whatever is wrong with it.
+    first, whatever is wrong with it. A password (`format: password`) is one of them too: left
+    to the sampler, every account a check makes would share the same well-known one. A field
+    whose `minLength` is over the template's length is padded up to it.
     """
     found: list[tuple[Field, str]] = []
     for path, sub, required in walk_schema(schema).fields:
@@ -246,12 +248,15 @@ def unique_fields(schema: dict[str, Any], *, optional: bool = False) -> list[tup
         if {"enum", "const", "pattern"} & set(sub):
             continue
         form = sub.get("format")
-        template = "h{}@example.com" if form == "email" else "h{}" if form is None else None
-        if template is None:
+        tail = "@example.com" if form == "email" else "" if form in (None, "password") else None
+        if tail is None:
             continue
-        length = len(template.format("0" * 12))
         low, high = sub.get("minLength"), sub.get("maxLength")
-        if (_whole(low) and low > length) or (_whole(high) and high < length):
+        if _whole(low) and low > MAX_BOUND:  # a value no service needs, built in every body sent
+            continue
+        pad = max(0, low - len(f"h{'0' * 12}{tail}")) if _whole(low) else 0
+        template = f"h{'0' * pad}{{}}{tail}"
+        if _whole(high) and high < len(template.format("0" * 12)):
             continue
         found.append((path, template))
     return found
