@@ -457,6 +457,24 @@ def test_a_service_that_refuses_bad_bodies_passes_with_no_warning(
     assert len(names) > 3  # a new name in every request
 
 
+def test_a_password_made_for_a_check_is_masked_whatever_its_field_is_called(
+    service: str, tmp_path: Path
+) -> None:
+    pin = {"type": "string", "format": "password"}  # a password the redactor cannot name
+    schema = {"required": ["name", "pin"], "properties": {"name": {"type": "string"}, "pin": pin}}
+    model = model_of(tmp_path, {"/users": {"post": body_op("make", schema)}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    _Service.mode = "lax"
+    results = execute_suite(suite, service)
+    made = {b["pin"] for b in sent_bodies() if isinstance(b.get("pin"), str)}
+    assert len(made) > 2 and all(value.startswith("h") for value in made)  # a new one each time
+    kept = json.dumps([r.model_dump() for r in results])
+    assert not [value for value in made if value in kept]
+    recorded = [e.request_body for r in results for e in r.exchanges if e.request_body]
+    assert any('"pin"' in body for body in recorded)
+
+
 def test_accepting_bad_input_fails_where_the_spec_declares_a_refusal(
     service: str, tmp_path: Path
 ) -> None:

@@ -97,6 +97,9 @@ def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
     return {name: _redact_header(name, value) for name, value in headers.items()}
 
 
+# A request extension: values a generated check made up as secrets (a sign-up's password), which
+# the recorder masks as credentials before it keeps the exchange.
+SECRETS_MARK = "hermetic_secrets"
 MIN_MASKED_LENGTH = 4  # shorter values would mangle the text they are replaced in
 # A value read from a credential-like field of a body or a query string is masked in that
 # field whatever its length. Elsewhere in a request or response it is masked only from this

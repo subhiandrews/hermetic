@@ -49,6 +49,7 @@ from hermetic.ingest.models import Operation
 from hermetic.input_checks import (
     Field,
     is_json_media,
+    secret_fields,
     unique_fields,
     valid_body,
     valid_request,
@@ -107,6 +108,7 @@ class Write:
     creator: Write | None = None  # an update's: the create that makes its record
     read: CanaryOperation | None = None  # an update's: the GET of its record, path unfilled
     id_name: str = ""  # an update's: the path parameter that names the record
+    secret: frozenset[Field] = frozenset()  # fields the spec declares a password: masked
 
 
 @dataclass
@@ -164,6 +166,15 @@ def body_of(write: Write, token: str) -> tuple[bytes, dict[Field, str]]:
         values[path] = template.format(f"{token[:-2]}{index % 256:02x}")
         _put(body, path, values[path])
     return json.dumps(body).encode(), values
+
+
+def request_of(
+    write: Write, base: CanaryOperation, token: str, **more: Any
+) -> tuple[CanaryOperation, dict[Field, str]]:
+    """`base` with the body `body_of` makes, its passwords named so the sender masks them."""
+    body, values = body_of(write, token)
+    secrets = frozenset(value for path, value in values.items() if path in write.secret)
+    return replace(base, body=body, secrets=secrets, **more), values
 
 
 def _fill(template: str, ids: dict[str, str]) -> str:
@@ -274,7 +285,8 @@ def _write(operation: Operation, name: str, carriers: frozenset[str]) -> Write |
         return "a required query parameter is a list"
     key = key_header(operation)
     check = KEYED if key else CREATE
-    return Write(check, name, base, body, tuple(unique_fields(schema)), key=key)
+    secret = frozenset(secret_fields(schema))
+    return Write(check, name, base, body, tuple(unique_fields(schema)), key=key, secret=secret)
 
 
 def _update(
@@ -307,7 +319,10 @@ def _update(
         return "its request could not be built from the spec"
     if base is None or back is None:
         return "a required query parameter is a list"
-    return Write(UPDATE, name, base, body, fields, creator=creator, read=back, id_name=ids[0])
+    secret = frozenset(secret_fields(schema))
+    return Write(
+        UPDATE, name, base, body, fields, creator=creator, read=back, id_name=ids[0], secret=secret
+    )
 
 
 def _json(content: bytes | None) -> object:
@@ -415,11 +430,10 @@ class _Race:
 
     async def _create(self, result: Result) -> None:
         write = result.write
-        body, _ = body_of(write, _fresh())
         headers = dict(write.base.headers)
         if write.key:
             headers[write.key] = str(uuid.uuid4())
-        operation = replace(write.base, body=body, headers=headers)
+        operation, _ = request_of(write, write.base, _fresh(), headers=headers)
         accepted = _accepted(await self._burst(result, [operation] * self._size))
         alone = await self.one(operation, result)
         result.lone = _status(alone[0])
@@ -441,7 +455,7 @@ class _Race:
         write = result.write
         creator, read = write.creator, write.read
         assert creator is not None and read is not None  # `plan` gives an update both
-        made, _ = await self.one(replace(creator.base, body=body_of(creator, _fresh())[0]))
+        made, _ = await self.one(request_of(creator, creator.base, _fresh())[0])
         if made is None or not _ok(made):
             status = _status(made)
             result.why_not = f"the record to update was not made: {creator.name} answered {status}"
@@ -451,8 +465,8 @@ class _Race:
             result.why_not = f"the answer of {creator.name} gives no {write.id_name} for it"
             return
         path = _fill(write.base.path, {write.id_name: record})
-        sent, values = body_of(write, _fresh())
-        alone, _ = await self.one(replace(write.base, path=path, body=sent))
+        sent, values = request_of(write, write.base, _fresh(), path=path)
+        alone, _ = await self.one(sent)
         if alone is None or not _ok(alone):
             result.why_not = f"one update alone was answered {_status(alone)}"
             return
@@ -467,8 +481,8 @@ class _Race:
             write = replace(write, fields=tuple(f for f in write.fields if f not in naming))
         requests, marks = [], []
         for _ in range(self._size):
-            sent, values = body_of(write, _fresh())
-            requests.append(replace(write.base, path=path, body=sent))
+            sent, values = request_of(write, write.base, _fresh(), path=path)
+            requests.append(sent)
             marks.append(set(values.values()))
         answers = await self._burst(result, requests)
         if len(write.fields) < 2:

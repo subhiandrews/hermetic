@@ -30,6 +30,7 @@ from hermetic.input_checks import (
     SKIPPED_ID,
     is_json_media,
     is_safe_id,
+    secret_fields,
     unique_fields,
     unlikely_id,
     valid_body,
@@ -38,6 +39,7 @@ from hermetic.input_checks import (
 )
 from hermetic.provision.compose import ProvisionError
 from hermetic.provision.stubs import sample
+from hermetic.redact import SECRETS_MARK
 from hermetic.security.auth import for_request, without_examples
 
 MARKER = (
@@ -146,6 +148,9 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         f"HAS_BODY = {has_body!r}",
         f"BODY = {valid!r}  # the valid body",
         f"UNIQUE = {unique_fields(schema) if schema else []!r}  # given a new value each time",
+        f"SECRET = {secret_fields(schema) if schema else []!r}  # masked in what is recorded",
+        f"SECRETS_MARK = {SECRETS_MARK!r}",
+        "_SECRETS = set()  # the values made for SECRET so far",
         f"DECLARED = {declared!r}  # the statuses the spec declares for the operation",
         f"UNRELATED = {UNRELATED!r}  # refusals that say nothing of whether a repeat was safe",
         "",
@@ -161,7 +166,10 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "def _body():",
         "    body = copy.deepcopy(BODY)",
         "    for path, template in UNIQUE:",
-        "        _parent(body, path)[path[-1]] = template.format(uuid.uuid4().hex[:12])",
+        "        value = template.format(uuid.uuid4().hex[:12])",
+        "        _parent(body, path)[path[-1]] = value",
+        "        if path in SECRET:",
+        "            _SECRETS.add(value)",
         "    return body",
         "",
         "",
@@ -173,7 +181,8 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "    sent = {'params': PARAMS, 'headers': headers, **({'json': body} if HAS_BODY else {})}",
         "    # Only the status is judged, so the body is not read: an answer that never ends, or",
         "    # goes silent, must not hold the run. Hermetic records a small announced body itself.",
-        "    with client.stream(METHOD, path, **sent) as response:",
+        "    marks = {SECRETS_MARK: frozenset(_SECRETS)}  # the recorder masks them",
+        "    with client.stream(METHOD, path, extensions=marks, **sent) as response:",
         "        pass",
         "    return response.status_code",
         "",

@@ -278,6 +278,45 @@ def test_a_password_is_new_for_each_burst_and_the_same_within_one(
     assert first != second and "string" not in first | second
 
 
+def test_a_password_sent_in_any_write_is_masked_whatever_its_field_is_called(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pin = {"type": "string", "format": "password"}  # a password the redactor cannot name
+    text = {"type": "string"}
+    fields = {"title": text, "text": text, "pin": pin}
+    note = {"type": "object", "required": ["pin"], "properties": fields}
+    key = [
+        {"name": "Idempotency-Key", "in": "header", "required": True, "schema": {"type": "string"}}
+    ]
+    spec = _spec(
+        {
+            "/notes": {"post": {"requestBody": _json(note), "responses": OK}},
+            "/orders": {"post": {"parameters": key, "requestBody": _json(note), "responses": OK}},
+            "/notes/{slug}": {
+                "parameters": _id("slug"),
+                "get": {"responses": OK},
+                "put": {"requestBody": _json(note), "responses": OK},
+            },
+        }
+    )
+    made: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.content:
+            made.append(json.loads(request.content)["pin"])
+        return httpx.Response(201 if request.method == "POST" else 200, json={"slug": "a"})
+
+    result, saved = _race(monkeypatch, tmp_path, spec, answer, "--keep-bodies", "all")
+    assert result.exit_code == 0, result.output
+    routes = {n.split(":")[0] for n in saved.notes}
+    assert routes == {"POST /notes", "POST /orders", "PUT /notes/{slug}"}, saved.notes
+    assert len(set(made)) > 3 and "string" not in made
+    kept = saved.model_dump_json() + result.output
+    assert not [value for value in set(made) if value in kept]
+    bodies = [e.exchange.request_body for e in saved.exemplars if e.exchange.request_body]
+    assert any('"pin"' in body for body in bodies)
+
+
 def test_a_duplicate_that_fails_with_a_server_error_is_a_finding(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -273,6 +273,20 @@ def test_the_same_request_is_sent_twice_with_one_body_and_one_key(
     assert first[2] and json.loads(first[3])["name"]
 
 
+def test_a_password_made_for_the_repeat_is_masked_whatever_its_field_is_called(
+    service: str, tmp_path: Path
+) -> None:
+    pin = {"type": "string", "format": "password"}  # a password the redactor cannot name
+    body = {"type": "object", "required": ["pin"], "properties": {"pin": pin}}
+    model = model_of(tmp_path, {"/things": {"post": op("a", body=body, params=[KEY])}})
+    suite = tmp_path / "suite"
+    apply(plan(model, suite), suite)
+    (result,) = execute_suite(suite, service)
+    (made,) = {json.loads(raw)["pin"] for *_, raw in _Service.seen}  # one body, sent twice
+    assert made.startswith("h") and made not in json.dumps(result.model_dump())
+    assert len(result.exchanges) == 2
+
+
 def test_a_put_repeats_the_id_and_the_body(service: str, tmp_path: Path) -> None:
     run(tmp_path, service, "put")
     (first, second) = _Service.seen

@@ -32,6 +32,7 @@ from hermetic.ingest import ServiceModel
 from hermetic.ingest.models import Operation, Parameter
 from hermetic.provision.compose import ProvisionError
 from hermetic.provision.stubs import sample
+from hermetic.redact import SECRETS_MARK
 from hermetic.security.auth import (
     BIG_ID,
     for_request,
@@ -230,6 +231,13 @@ def valid_body(fields: list[tuple[Field, dict[str, Any], bool]]) -> dict[str, An
         # An object that is entered next must be a dict for its own fields to go into.
         parent[path[-1]] = value if isinstance(value, dict) or not _object(schema)[0] else {}
     return body
+
+
+def secret_fields(schema: dict[str, Any]) -> list[Field]:
+    """The fields the spec declares a password (`format: password`). The values made for them
+    are a sign-up's real password, so they are masked in what is recorded, whatever the field
+    is called: the redactor knows a password by its name only."""
+    return [p for p, sub, _ in walk_schema(schema).fields if sub.get("format") == "password"]
 
 
 def unique_fields(schema: dict[str, Any], *, optional: bool = False) -> list[tuple[Field, str]]:
@@ -491,6 +499,9 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         f"HAS_BODY = {has_body!r}",
         f"BODY = {valid!r}  # the valid body",
         f"UNIQUE = {unique_fields(schema) if schema else []!r}  # given a new value each time",
+        f"SECRET = {secret_fields(schema) if schema else []!r}  # masked in what is recorded",
+        f"SECRETS_MARK = {SECRETS_MARK!r}",
+        "_SECRETS = set()  # the values made for SECRET so far",
         f"DECLARES_REFUSAL = {refuses!r}  # the spec declares a 400, 422 or 4XX",
         f"UNRELATED = {UNRELATED!r}  # refusals that say nothing of what was wrong",
         f"CASES = {found!r}",
@@ -510,7 +521,10 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "def _body():",
         "    body = copy.deepcopy(BODY)",
         "    for path, template in UNIQUE:",
-        "        _parent(body, path)[path[-1]] = template.format(uuid.uuid4().hex[:12])",
+        "        value = template.format(uuid.uuid4().hex[:12])",
+        "        _parent(body, path)[path[-1]] = value",
+        "        if path in SECRET:",
+        "            _SECRETS.add(value)",
         "    return body",
         "",
         "",
@@ -521,7 +535,8 @@ def render(operation: Operation, model: ServiceModel) -> str | None:
         "    sent = {'params': params, 'headers': headers, **body}",
         "    # Only the status is judged, so the body is not read: an answer that never ends, or",
         "    # goes silent, must not hold the run. Hermetic records a small announced body itself.",
-        "    with client.stream(METHOD, path, **sent) as response:",
+        "    marks = {SECRETS_MARK: frozenset(_SECRETS)}  # the recorder masks them",
+        "    with client.stream(METHOD, path, extensions=marks, **sent) as response:",
         "        pass",
         "    return response",
         "",
