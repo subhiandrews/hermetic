@@ -253,6 +253,8 @@ def unique_fields(schema: dict[str, Any], *, optional: bool = False) -> list[tup
             continue
         low, high = sub.get("minLength"), sub.get("maxLength")
         pad = max(0, low - len(f"h{'0' * 12}{tail}")) if _whole(low) else 0
+        if pad > MAX_BOUND:  # a value no service needs, built in every body that is sent
+            continue
         template = f"h{'0' * pad}{{}}{tail}"
         if _whole(high) and high < len(template.format("0" * 12)):
             continue
