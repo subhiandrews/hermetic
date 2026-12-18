@@ -95,6 +95,7 @@ class CanaryOperation:
     # any answer below 500 is healthy (a 404 or 400 is what a service that works answers).
     kind: Literal["strict", "tolerant"] = "strict"
     body: bytes | None = None  # sent as it is; only a load's writes (`load/races.py`) have one
+    secrets: frozenset[str] = frozenset()  # values in `body` made up as secrets: masked when kept
 
     @property
     def name(self) -> str:

@@ -27,6 +27,7 @@ from hermetic.identity import DEFAULT_IDENTITY
 from hermetic.net import origin_of
 from hermetic.redact import (
     MAX_BODY_CHARS,
+    SECRETS_MARK,
     MaskWith,
     Secrets,
     capture_body,
@@ -138,6 +139,8 @@ class _Recording:
         except httpx.RequestNotRead:
             body = None
         self._learn(secret_values(request.headers) | url_secrets(str(request.url)))
+        made = request.extensions.get(SECRETS_MARK, ())  # a generated check's own secrets
+        self._learn(Secrets(credentials={value for value in made if isinstance(value, str)}))
         request.extensions["hermetic_started"] = time.perf_counter()
         known = self.known()
         captured = capture_body(body or b"", known)

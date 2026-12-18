@@ -274,6 +274,7 @@ class Sender:
             headers=headers,
             content=operation.body,
         )
+        self._secrets.update(Secrets(credentials=set(operation.secrets)))  # masked from now on
         response: httpx.Response | None = None
         content: bytes | None = None
         size, plain = 0, True
