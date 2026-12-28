@@ -27,7 +27,7 @@ jobs:
       CODE_CHECK_REVIEW__SECURITY: "true"
       CODE_CHECK_REVIEW__PERFORMANCE: "true"
     steps:
-      - uses: subhiandrews/code-check-action@c7ea220d8033092d50d1ff10306d84dd24d64aac # v1 (v0.1.3)
+      - uses: subhiandrews/code-check-action@b6de5f22de1cd77c5bb1a90b36ab4732318b1b72 # v1 (v0.1.3)
         with:
           code-check-ref: 8fec9e18c5a5bf30d6ed2a2acc3536386a07d033 # v1.10.0
           # Token from `claude setup-token`, stored as a repository secret.
